@@ -26,7 +26,10 @@
     "test:lead-outreach": "node scripts/run-with-env.js npx tsx scripts/test-lead-outreach.ts"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.112",
+    "@ai-sdk/openai": "^4.0.126",
     "@prisma/client": "^6.19.3",
+    "ai": "^7.0.186",
     "bcryptjs": "^3.0.3",
     "inngest": "^4.27.0",
     "next": "15.5.29",

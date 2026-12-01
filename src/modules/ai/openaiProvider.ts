@@ -1,36 +1,12 @@
 import OpenAI from "openai";
 import { env } from "@/lib/env";
+import { DRAFT_JSON_SCHEMA } from "@/modules/ai/draftSchema";
 import { AI_SYSTEM_PROMPT, buildFactPack } from "@/modules/ai/facts";
 import { parseAiDraftOutput } from "@/modules/ai/output";
 import type { AiProvider, DraftContext, GeneratedDraft } from "@/modules/ai/types";
 
 // Cap on how much of the raw model output is echoed back in an error.
 const MAX_RAW_IN_ERROR = 3000;
-
-const DRAFT_JSON_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: [
-    "message",
-    "personalizationReason",
-    "personalizationEvidence",
-    "confidence",
-  ],
-  properties: {
-    message: { type: "string" },
-    personalizationReason: { type: "string" },
-    personalizationEvidence: {
-      type: "array",
-      items: { type: "string" },
-      description:
-        'Each item cites one supplied field, prefixed "verified:" or "campaign:".',
-    },
-    confidence: {
-      type: "number",
-      description: "Number from 0 to 1.",
-    },
-  },
-};
 
 export class OpenAiRateLimitError extends Error {
   constructor() {

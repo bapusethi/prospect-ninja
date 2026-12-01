@@ -1,5 +1,6 @@
 import { env } from "@/lib/env";
 import { demoAiProvider } from "@/modules/ai/demoProvider";
+import { AIProviderImpl } from "@/modules/ai/aiProviderImpl";
 import { openaiProvider } from "@/modules/ai/openaiProvider";
 import type { AiProvider, MessageGenerator } from "@/modules/ai/types";
 
@@ -8,16 +9,12 @@ export function getAiProvider(): AiProvider {
   if (mode === "demo") {
     return demoAiProvider;
   }
-  if (mode === "openai") {
-    if (!env.openaiApiKey) {
-      return demoAiProvider;
-    }
+  if (mode === "legacy") {
+    // The original provider: OpenAI's own SDK instead of the AI SDK.
     return openaiProvider;
   }
-  if (env.openaiApiKey) {
-    return openaiProvider;
-  }
-  return demoAiProvider;
+  // AIProviderImpl picks OpenAI or Anthropic from AI_PROVIDER.
+  return new AIProviderImpl();
 }
 
 export function getMessageGenerator(): MessageGenerator {
@@ -31,4 +28,4 @@ export function getMessageGenerator(): MessageGenerator {
   };
 }
 
-export { demoAiProvider, openaiProvider };
+export { demoAiProvider };
