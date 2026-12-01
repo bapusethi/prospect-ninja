@@ -1,0 +1,231 @@
+# Prospect Ninja — Product Specification (baseline)
+
+- **Status:** Implemented (describes the system as of commit `f9d40cc`, 2026-12-01)
+- **Scope:** Whole product. New work gets its own spec in `specs/NNN-*.md` and is folded back here when shipped.
+
+---
+
+## 1. Overview
+
+Prospect Ninja is an AI-assisted LinkedIn prospecting tool with a **human-approved send workflow**. A user describes who they want to reach (a campaign / ICP), the system discovers matching prospects each day, an AI drafts a personalised message for each one, and **nothing is sent until a person approves the exact text**. Replies and accepted connections land in an inbox for triage.
+
+A separate, lighter **Leads CRM** lets users manage their own lead list (manual entry or CSV) and draft outreach for it, tracked manually.
+
+### 1.1 Goals
+
+- G1. Turn a plain-language campaign description into a steady, capped daily flow of relevant prospects.
+- G2. Produce personalised first messages grounded in real profile facts, never invented ones.
+- G3. Keep a human in control: every outbound message is approved by its author, and the approved text is exactly what goes out.
+- G4. Work end to end without paid integrations (demo mode), and never present demo output as real.
+
+### 1.2 Non-goals
+
+- Scraping LinkedIn, driving a browser, or collecting LinkedIn passwords.
+- Fully automatic sending without approval.
+- Multi-user teams / shared workspaces (every record belongs to one user).
+- Multi-step sequences and automatic follow-ups (not built yet).
+
+### 1.3 Glossary
+
+| Term | Meaning |
+| --- | --- |
+| Campaign | A targeting definition (ICP + messaging context). UI label: "Campaigns"; routes under `/targeting`. |
+| ICP | Ideal customer profile: titles, industries, locations, company size, keywords, exclusions, product, objective, tone. |
+| Prospect | A person found by discovery for a campaign. |
+| Outreach message | One AI draft per prospect, moved through the approval/send state machine. |
+| Lead | A CRM contact the user owns directly, independent of campaigns. |
+| Lead outreach | An AI draft for a lead, one per lead × message type. Tracked, not sent by the app. |
+| Provider | A pluggable adapter: discovery (demo, RocketReach), send (demo, HeyReach, Unipile), AI (demo, OpenAI, Anthropic). |
+
+---
+
+## 2. Architecture
+
+| Concern | Choice |
+| --- | --- |
+| App | Next.js 15 App Router, React 19, TypeScript, CSS Modules |
+| Data | PostgreSQL via Prisma (`prisma/schema.prisma`) |
+| Auth | Auth.js v5, email + password (bcrypt), JWT sessions |
+| AI | Vercel AI SDK (OpenAI or Anthropic), legacy OpenAI SDK, or local demo templates |
+| Discovery | RocketReach People Search, or demo catalog |
+| LinkedIn send / inbox | Unipile (linked account, webhooks), HeyReach (stub), or demo |
+| Background jobs | Inngest (cron fan-out, per-prospect draft generation); Vercel Cron fallback |
+| Hosting | Vercel + Supabase Postgres |
+
+Code layout: business logic in `src/modules/<domain>/service.ts`; HTTP in `src/app/api/v1/**`; pages in `src/app/(app)/**`; jobs in `src/inngest/**` and `src/jobs/**`.
+
+---
+
+## 3. Invariants
+
+These hold everywhere. Changing one requires its own approved spec.
+
+- **INV-1 Ownership.** Every read and write is scoped to the session user. A user can never see or act on another user's campaigns, prospects, messages, leads, connections or inbox items. Unknown or foreign IDs return "not found".
+- **INV-2 Approval before send.** A message is sent only if `status = approved`, `approvedAt` is set, and `approvedBodyHash` equals the hash of the current body.
+- **INV-3 Edits revoke approval.** Any edit to a draft clears `approvedAt` and `approvedBodyHash` and returns it to review.
+- **INV-4 Demo is never real.** Demo send provider results are stored as `demo_recorded`, never `sent`. Demo AI output is labelled `DEMO OUTPUT`. Demo prospects cannot be sent through a real (Unipile) account.
+- **INV-5 Daily cap.** At most 15 new prospects per campaign per UTC day, enforced under a per-campaign advisory lock.
+- **INV-6 No duplicates.** A prospect is unique per user by LinkedIn URL and by (provider, external ID).
+- **INV-7 Audit trail.** Every generate / edit / approve / reject / send attempt / outcome on a message writes an audit event with a body snapshot.
+- **INV-8 Secrets stay server-side.** API keys are never sent to client components.
+- **INV-9 Facts only.** AI drafts may use only facts from the prospect profile and campaign; they must not invent achievements, mutual connections or meetings.
+
+---
+
+## 4. Functional requirements
+
+### 4.1 Authentication — `AUTH`
+
+- **AUTH-1** Users register with name, email and password. Emails are unique. Passwords are stored as bcrypt hashes.
+- **AUTH-2** Registration is rate limited to 10 per IP per hour; login to 8 attempts per email per 15 minutes.
+- **AUTH-3** All app pages (`/dashboard`, `/targeting`, `/prospects`, `/drafts`, `/inbox`, `/leads`, `/outreach`, `/approval`, `/send`, `/analytics`, `/history`, `/settings`, `/connect-linkedin`) and `/api/v1/*` require a session. Unauthenticated page requests redirect to `/login`; API requests get 401.
+- **AUTH-4** Logout clears the session. A stale session (user deleted) is cleared and redirected to login.
+
+### 4.2 Campaigns — `CAMP`
+
+- **CAMP-1** A campaign has: name (2–120 chars), description (10–1000 chars), active flag, daily discover limit, and an ICP.
+- **CAMP-2** ICP fields: job titles, industries, locations, keywords, exclusions (each ≤ 40 items of ≤ 120 chars); company size (bucket `1-10 | 11-50 | 51-200 | 201-500 | 501+` or exact min/max, exact range wins); product/service (10–2000 chars); outreach objective (5–500); optional sender name; tone (`professional | friendly | conversational | direct`).
+- **CAMP-3** The daily discover limit is clamped to 1–15; missing or invalid values become 15.
+- **CAMP-4** When an AI key is configured, the system derives targeting (titles, locations, industry keywords, size range) from the description. It must only return criteria the description states or clearly implies.
+- **CAMP-5** Users can list, view, edit, pause/resume and delete their campaigns. Deleting cascades to prospects, runs and messages.
+- **CAMP-6** A paused campaign is skipped by scheduled discovery and rejects manual discovery with "Campaign is paused."
+
+### 4.3 Discovery — `DISC`
+
+- **DISC-1** Discovery uses RocketReach when `ROCKETREACH_API_KEY` is set, otherwise the demo catalog (prospects flagged `isDemo`).
+- **DISC-2** Before calling a paid provider, the system checks today's remaining quota and returns `quotaReached` without a search if it is zero.
+- **DISC-3** The search requests 2× the remaining quota (demo: 50) and excludes external IDs already stored for this user and provider.
+- **DISC-4** Each result is dropped if it matches any exclusion term, then scored: title +30, industry +25, location (city part) +20, company size +15, keywords +10. Score 0 is dropped. Match reasons are stored.
+- **DISC-5** Results are inserted in a transaction holding `pg_advisory_xact_lock(campaignId)`; the `DiscoveryRun` for (campaign, UTC date) tracks the count and status. Insertion stops at the remaining quota (INV-5). Duplicates are counted as `skippedDuplicates` (INV-6).
+- **DISC-6** The response reports: added, skipped duplicates, remaining, daily limit, used today, provider, demo flag, provider-returned count, and whether the provider returned nothing.
+- **DISC-7** Scheduled discovery runs daily at 08:00 UTC: Inngest fans out one `campaign/discover.requested` event per active campaign (deduped by campaign + day; retries 3; concurrency 2). Vercel Cron `GET /api/jobs/discover` with `Bearer $CRON_SECRET` is the fallback.
+- **DISC-8** Newly added prospects trigger `prospect/draft.requested` events (deduped by prospect). If Inngest is unreachable, discovery still succeeds and drafts can be generated manually.
+- **DISC-9** Users can trigger discovery manually per campaign and see the quota.
+
+### 4.4 Prospects — `PROS`
+
+- **PROS-1** Users can list prospects (filterable by campaign) and view a prospect's profile, match score, reasons and message status.
+- **PROS-2** The LinkedIn member ID resolved through Unipile is cached on the prospect after the first lookup.
+
+### 4.5 AI drafting — `AI`
+
+- **AI-1** `AI_PROVIDER`: `auto`/`openai` → OpenAI via AI SDK; `anthropic` → Anthropic; `legacy` → OpenAI SDK; `demo` → local templates. With no key, demo is used.
+- **AI-2** The prompt is built from a fact pack (prospect profile + campaign ICP). Placeholder product copy is ignored. Meetings are only proposed if the objective asks for one. (INV-9)
+- **AI-3** Output is validated against a schema: message, personalisation reason, evidence, confidence. Stored with provider and model.
+- **AI-4** Generation never overwrites a message that has been approved, rejected or processed.
+- **AI-5** Bulk generation per campaign skips prospects that already have a draft and reports succeeded / failed / skipped. OpenAI calls are throttled 350 ms apart. Background generation: retries 3, concurrency 3.
+- **AI-6** Drafts are labelled in the UI: Generating, Generated, Edited, Failed, or DEMO OUTPUT.
+
+### 4.6 Message review and send — `SEND`
+
+Message states:
+
+```
+draft ──edit──▶ pending_review ──approve──▶ approved ──send──▶ sent | invitation_sent | demo_recorded
+  │                   │                         │                 └──error──▶ failed (retryable)
+  └──reject──▶ rejected ◀─────────reject────────┘
+                  └──edit──▶ pending_review
+```
+
+- **SEND-1** One outreach message per prospect.
+- **SEND-2** Edit: allowed until processed; sets `pending_review`, clears approval (INV-3), records `edited`.
+- **SEND-3** Approve: forbidden from `rejected` ("Edit first") and processed states; sets `approvedAt` and `approvedBodyHash`.
+- **SEND-4** Reject: forbidden once processed.
+- **SEND-5** Send: requires INV-2. The active provider is chosen as: live Unipile account → HeyReach (if configured) → demo.
+- **SEND-6** Unipile send: if already connected, start/reuse a 1:1 chat. If not connected, send a connection request with the message as the note; the note must be ≤ 300 characters, otherwise fail with an instruction to shorten and re-approve. If a request is already pending, fail as retryable.
+- **SEND-7** Outcomes: success → `sent` or `invitation_sent` with `sentAt` and provider message ID; demo → `demo_recorded` ("Not sent — demo provider"); error → `failed` with the error in the audit log. Expired Unipile sessions mark the connection as needing reconnect.
+- **SEND-8** Draft queue (`/drafts`) shows `draft`, `pending_review` and `approved` messages, optionally per campaign, with a count badge in the nav.
+- **SEND-9** Approve & send in bulk: all queued drafts, or only selected IDs; one at a time, 1.5 s apart; already-approved items are re-sent; returns sent / simulated / failed with per-item errors.
+- **SEND-10** Mark as sent: an approved message can be recorded as sent manually (sent outside the app), audited as `marked_sent`.
+- **SEND-11** History (`/history`) lists `sent`, `invitation_sent`, `demo_recorded` and `failed` messages.
+
+### 4.7 LinkedIn connection (Unipile) — `LINK`
+
+- **LINK-1** Users connect their own LinkedIn account through Unipile's hosted auth link. The link carries a signed, expiring state bound to the user.
+- **LINK-2** The callback attaches the Unipile `account_id` (unique across users) and marks the connection `connected`; failures store `lastError`.
+- **LINK-3** Connection states shown in Settings: not connected, connected (live), needs reconnect, error. Users can disconnect.
+- **LINK-4** "Live send" is true only when the connection is connected, has an account ID, and Unipile is configured.
+
+### 4.8 Webhooks — `HOOK`
+
+- **HOOK-1** `POST /api/webhooks/unipile` stores every request as a `WebhookEvent` (verified or not) with the raw body (≤ 64 KB), parsed payload, headers minus cookie/authorization, and best-effort user and prospect matches. Events have no foreign keys so they survive deletions.
+- **HOOK-2** Verification: `unipile-signature: t=…,v0=…` is HMAC-SHA256 of `${t}.${body}` with `UNIPILE_WEBHOOK_SECRET`, timing-safe compared, rejected if older than 300 s. `UNIPILE_WEBHOOK_VERIFY=false` disables the check.
+- **HOOK-3** Handled types: `message.new` (counterparty = sender when `is_sender = false`) and `relation.new` (counterparty = new connection).
+
+### 4.9 Inbox — `INBX`
+
+- **INBX-1** The inbox lists, for the user's linked account, inbound messages and accepted connection requests from stored webhook events (latest 200), with name, headline, profile link, text, time, and the originating campaign / send time when matched.
+- **INBX-2** Triage status per LinkedIn member: `interested | not_now | meeting_booked` or none. It is shared by all of that member's items. Counts per status are shown.
+- **INBX-3** Users can reply from the inbox: 1–8000 characters, sent as a 1:1 LinkedIn message via Unipile. Expired sessions prompt a reconnect.
+
+### 4.10 Leads CRM — `LEAD`
+
+- **LEAD-1** A lead has first/last name, job title, company, email, phone, LinkedIn URL, website, industry, location, company size, source (`manual | csv | referral | website | linkedin | other`), status (`new | contacted | interested | qualified | not_interested | converted`) and notes.
+- **LEAD-2** Users can create, edit, change status, delete and bulk-delete leads, and filter/search the list. Stats by status are shown.
+- **LEAD-3** CSV import parses headers, reports row-level errors, and imports valid rows. CSV export respects the current filters.
+
+### 4.11 Lead outreach — `LOUT`
+
+- **LOUT-1** Message types: `connection_request`, `follow_up`, `professional`. At most one active draft per lead × type; history in `LeadOutreachEvent`.
+- **LOUT-2** States: `draft → approved → sent → replied`, plus `rejected`. Approved, sent and replied are locked against regeneration; existing edited or approved drafts are not overwritten.
+- **LOUT-3** Edits clear approval. Approve is forbidden from `rejected`.
+- **LOUT-4** "Mark as sent" requires INV-2 conditions. The app does **not** send lead outreach to LinkedIn; it is tracked only.
+- **LOUT-5** "Mark as replied" is allowed from approved or sent.
+- **LOUT-6** Bulk generation across selected leads, with optional campaign context.
+
+### 4.12 Dashboard and analytics — `ANLT`
+
+- **ANLT-1** Dashboard: KPIs (prospects, drafts, approved, sent, replies), campaign overview, and recent activity from audit events.
+- **ANLT-2** Analytics: 14-day time series and per-campaign performance.
+
+---
+
+## 5. API surface (`/api/v1`, session required)
+
+| Area | Routes |
+| --- | --- |
+| Campaigns | `GET/POST /campaigns`, `GET/PUT/PATCH/DELETE /campaigns/:id`, `POST /campaigns/:id/discover`, `GET /campaigns/:id/quota`, `POST /campaigns/:id/generate-messages` |
+| Prospects | `GET /prospects`, `GET /prospects/:id`, `POST /prospects/:id/generate` |
+| Messages | `GET /messages`, `GET/PATCH /messages/:id`, `POST /messages/:id/{generate,approve,reject,send,mark-sent}`, `POST /messages/approve-all` |
+| Inbox | `POST /inbox/:eventId/reply`, `PUT /inbox/:eventId/status` |
+| Integrations | `GET/POST /integrations`, `GET/DELETE /integrations/unipile`, `POST /integrations/unipile/link`, `GET /integrations/unipile/callback` |
+| Leads | `GET/POST /leads`, `GET/PUT/PATCH/DELETE /leads/:id`, `POST /leads/bulk-delete`, `POST /leads/import`, `GET /leads/export`, `GET /leads/stats`, `GET/POST /leads/:id/outreach` |
+| Lead outreach | `GET/POST /lead-outreach`, `GET/PATCH /lead-outreach/:id`, `POST /lead-outreach/:id/{generate,approve,reject,mark-sent,mark-replied}` |
+| Analytics | `GET /analytics` |
+| Public | `POST /register`, `POST /api/webhooks/unipile`, `GET/POST /api/jobs/discover` (cron secret), `/api/inngest` (Inngest signing key) |
+
+Errors are JSON `{ error: string }` with an HTTP status.
+
+---
+
+## 6. Data model
+
+See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `Lead`, `LeadOutreach`, `LeadOutreachEvent`. All user-owned rows cascade on user delete; webhook events do not.
+
+---
+
+## 7. Non-functional requirements
+
+- **NFR-1 Security.** INV-1 and INV-8; bcrypt passwords; HMAC webhook verification; signed link state; cron and Inngest endpoints authenticated by secret/signing key.
+- **NFR-2 Cost control.** Paid discovery is skipped when the quota is used up (DISC-2); requests are sized to need (DISC-3).
+- **NFR-3 Resilience.** Background jobs retry 3×; failure to enqueue never loses saved data (DISC-8); failed sends are retryable.
+- **NFR-4 Provider politeness.** Bulk sends throttled 1.5 s; OpenAI bulk generation throttled 350 ms.
+- **NFR-5 Configuration.** Runs with only `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET` (all integrations fall back to demo). See README for the full env table.
+- **NFR-6 Known limitation.** Rate limits are in-memory per instance, so they are not shared across serverless instances.
+
+---
+
+## 8. Verification
+
+Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:rocketreach`. New specs should name the script or manual check that proves each acceptance criterion.
+
+---
+
+## 9. Open questions / known gaps
+
+- Q1. HeyReach provider is a stub: keep, finish, or remove?
+- Q2. `/studio` (AI Message Studio) is hidden from the nav: retire or relaunch?
+- Q3. Lead outreach is tracked only; should it be sendable through Unipile like campaign messages?
+- Q4. Follow-up sequences after `invitation_sent` / connection accepted are not specified.
+- Q5. Rate limiting should move to a shared store (NFR-6).
+- Q6. Should `CAMP-4` targeting use the configured AI provider instead of OpenAI only?
