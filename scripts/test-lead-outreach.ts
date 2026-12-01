@@ -1,4 +1,5 @@
 import { prisma } from "../src/lib/db";
+import { env } from "../src/lib/env";
 import { getAiProvider } from "../src/modules/ai";
 import {
   approveLeadOutreach,
@@ -13,9 +14,13 @@ import {
 import { createLead } from "../src/modules/leads/service";
 
 async function main() {
+  // Run offline with demo drafts, whatever .env.local says: no real AI calls.
+  env.aiProvider = "demo";
+  env.openaiApiKey = undefined;
+
   const provider = getAiProvider();
   if (provider.id !== "demo") {
-    throw new Error("Tests expect demo AI when OPENAI_API_KEY is unset.");
+    throw new Error('AI_PROVIDER="demo" should select the demo AI provider.');
   }
 
   const suffix = Date.now().toString();
@@ -53,7 +58,7 @@ async function main() {
     throw new Error("Demo generation must label DEMO OUTPUT.");
   }
   if (first.aiProvider !== "demo") {
-    throw new Error("Missing OpenAI key must not claim an external model.");
+    throw new Error("Demo drafts must not claim an external model.");
   }
 
   try {

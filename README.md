@@ -51,7 +51,7 @@ Open http://localhost:3000, register, create an ICP campaign, then **Discover no
 | `AUTH_TRUST_HOST` | Yes on Vercel | `true` so Auth.js trusts the deployment host |
 | `OPENAI_API_KEY` | No | OpenAI drafts; demo AI is used when empty |
 | `OPENAI_MODEL` | No | Defaults to `gpt-4o-mini` |
-| `AI_PROVIDER` | No | `auto` (default), `openai`, or `demo` |
+| `AI_PROVIDER` | No | `auto` (default) or `openai`: OpenAI via the AI SDK; `anthropic`: Anthropic (needs `ANTHROPIC_API_KEY`); `legacy`: the original OpenAI SDK provider; `demo`: local templates |
 | `CRON_SECRET` | Yes for Vercel Cron | Bearer token for `/api/jobs/discover` |
 | `HEYREACH_API_KEY` | No | Official send later; demo provider is used when empty |
 | `HEYREACH_API_BASE_URL` | No | Only when HeyReach is wired |

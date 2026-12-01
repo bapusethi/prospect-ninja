@@ -1,4 +1,5 @@
 import { prisma } from "../src/lib/db";
+import { env } from "../src/lib/env";
 import { parseAiDraftOutput } from "../src/modules/ai/output";
 import { demoAiProvider } from "../src/modules/ai/demoProvider";
 import { getAiProvider } from "../src/modules/ai";
@@ -46,6 +47,10 @@ async function expectError(run: () => Promise<unknown>, snippet: string) {
 }
 
 async function main() {
+  // Run offline with demo drafts, whatever .env.local says: no real AI calls.
+  env.aiProvider = "demo";
+  env.openaiApiKey = undefined;
+
   parseAiDraftOutput({
     message: "Hello there, this is a valid structured sample message.",
     personalizationReason: "Uses the job title from stored data.",
@@ -64,7 +69,7 @@ async function main() {
 
   const provider = getAiProvider();
   if (provider.id !== "demo") {
-    throw new Error("Missing OPENAI_API_KEY should select the demo AI provider.");
+    throw new Error('AI_PROVIDER="demo" should select the demo AI provider.');
   }
   await expectError(
     () =>
