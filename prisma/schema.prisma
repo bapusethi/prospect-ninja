@@ -63,31 +63,34 @@ model IntegrationConnection {
 }
 
 model Prospect {
-  id           String   @id @default(cuid())
-  userId       String
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  campaignId   String
-  campaign     Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  provider     String
-  externalId   String
-  linkedinUrl  String
-  fullName     String
-  firstName    String   @default("")
-  lastName     String   @default("")
-  headline     String?
-  jobTitle     String?
-  companyName  String?
-  companySize  String?
-  location     String?
-  industry     String?
-  summary      String?
+  id                   String    @id @default(cuid())
+  userId               String
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaignId           String
+  campaign             Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  provider             String
+  externalId           String
+  linkedinUrl          String
+  fullName             String
+  firstName            String    @default("")
+  lastName             String    @default("")
+  headline             String?
+  jobTitle             String?
+  companyName          String?
+  companySize          String?
+  location             String?
+  industry             String?
+  summary              String?
   /// LinkedIn member id resolved through Unipile, cached after the first lookup.
-  linkedinProviderId String?
-  matchScore   Int      @default(0)
-  matchReasons Json
-  isDemo       Boolean  @default(true)
-  rawProfile   Json
-  discoveredAt DateTime @default(now())
+  linkedinProviderId   String?
+  /// Recent LinkedIn posts fetched through Unipile for drafting: [{ date, text, isRepost, url? }].
+  recentPosts          Json?
+  recentPostsFetchedAt DateTime?
+  matchScore           Int       @default(0)
+  matchReasons         Json
+  isDemo               Boolean   @default(true)
+  rawProfile           Json
+  discoveredAt         DateTime  @default(now())
 
   messages OutreachMessage[]
 
@@ -139,25 +142,27 @@ model OutreachMessage {
 }
 
 model Lead {
-  id           String   @id @default(cuid())
-  userId       String
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  firstName    String
-  lastName     String
-  jobTitle     String   @default("")
-  company      String   @default("")
-  email        String?
-  phone        String?
-  linkedinUrl  String?
-  website      String?
-  industry     String   @default("")
-  location     String   @default("")
-  companySize  String   @default("")
-  source       String   @default("manual")
-  status       String   @default("new")
-  notes        String   @default("")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  firstName   String
+  lastName    String
+  jobTitle    String   @default("")
+  company     String   @default("")
+  email       String?
+  phone       String?
+  linkedinUrl String?
+  website     String?
+  industry    String   @default("")
+  location    String   @default("")
+  companySize String   @default("")
+  source      String   @default("manual")
+  status      String   @default("new")
+  notes       String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  outreaches LeadOutreach[]
 
   @@index([userId])
   @@index([userId, status])
@@ -166,8 +171,6 @@ model Lead {
   @@index([userId, createdAt])
   @@index([userId, email])
   @@index([userId, linkedinUrl])
-
-  outreaches LeadOutreach[]
 }
 
 /// AI outreach drafts for CRM leads (separate from campaign Prospect messages).
@@ -268,14 +271,14 @@ enum LeadReplyStatusValue {
 
 /// Inbox reply status per LinkedIn member (shared by all their replies), per user.
 model LeadReplyStatus {
-  id                 String      @id @default(cuid())
+  id                 String               @id @default(cuid())
   userId             String
-  user               User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user               User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// LinkedIn provider id of the other member (Unipile sender.id / Prospect.linkedinProviderId).
   linkedinProviderId String
   status             LeadReplyStatusValue
-  createdAt          DateTime    @default(now())
-  updatedAt          DateTime    @updatedAt
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
 
   @@unique([userId, linkedinProviderId])
   @@index([userId, status])

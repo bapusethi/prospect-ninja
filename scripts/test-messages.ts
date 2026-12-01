@@ -1,6 +1,7 @@
 import { prisma } from "../src/lib/db";
 import { env } from "../src/lib/env";
 import { parseAiDraftOutput } from "../src/modules/ai/output";
+import { buildFactPack } from "../src/modules/ai/facts";
 import { demoAiProvider } from "../src/modules/ai/demoProvider";
 import { getAiProvider } from "../src/modules/ai";
 import {
@@ -65,6 +66,31 @@ async function main() {
   }
   if (!rejected) {
     throw new Error("Malformed AI output should be rejected.");
+  }
+
+  const factBase = {
+    prospectName: "Amina Cole",
+    campaignName: "Fact pack check",
+    icpTitles: [],
+    icpIndustries: [],
+    icpLocations: [],
+  };
+  const withPosts = buildFactPack({
+    ...factBase,
+    recentPosts: [
+      { date: "2026-11-20", text: "Hiring two SDRs in Sydney.", isRepost: false },
+      { date: "2026-11-10", text: "   ", isRepost: true },
+    ],
+  });
+  if (
+    withPosts.recentActivity.length !== 1 ||
+    withPosts.recentActivity[0].shared !== false ||
+    withPosts.missing.includes("recentActivity")
+  ) {
+    throw new Error("Recent posts should reach the fact pack as recentActivity.");
+  }
+  if (!buildFactPack(factBase).missing.includes("recentActivity")) {
+    throw new Error("No recent posts should be listed as missing recentActivity.");
   }
 
   const provider = getAiProvider();

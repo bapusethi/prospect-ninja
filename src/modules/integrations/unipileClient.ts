@@ -58,6 +58,18 @@ export type UnipileUserProfile = {
   };
 };
 
+export type UnipilePost = {
+  object?: "Post";
+  id?: string;
+  text?: string | null;
+  /** ISO 8601 UTC. */
+  created_at?: string;
+  share_url?: string;
+  /** True when the user reposted someone else's post without adding a quote. */
+  is_repost?: boolean;
+  quoted_post?: { text?: string | null } | null;
+};
+
 export type UnipileAuthLinkInput = {
   redirectUri: string;
   expiresOn: Date;
@@ -188,6 +200,18 @@ export const unipileClient = {
       "GET",
       `${accountPath(accountId)}/users/${encodeURIComponent(identifier)}`,
     );
+  },
+
+  /**
+   * Latest posts (and reposts) by a user, newest first. `userId` is the
+   * provider user id from `getProfile`.
+   */
+  async getUserPosts(accountId: string, userId: string, limit = 10) {
+    const result = await request<{ data?: UnipilePost[]; items?: UnipilePost[] }>(
+      "GET",
+      `${accountPath(accountId)}/users/${encodeURIComponent(userId)}/posts?limit=${limit}`,
+    );
+    return result.data ?? result.items ?? [];
   },
 
   /** Starts (or reuses) a 1:1 chat and sends `text`. 1st-degree connections only. */

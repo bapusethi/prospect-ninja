@@ -19,7 +19,7 @@ export const DRAFT_JSON_SCHEMA = {
       type: "array",
       items: { type: "string" },
       description:
-        'Each item cites one supplied field, prefixed "verified:" or "campaign:".',
+        'Each item cites one supplied field, prefixed "verified:", "campaign:" or "activity:".',
     },
     confidence: {
       type: "number",

@@ -121,16 +121,27 @@ export function buildFactPack(context: DraftContext) {
     campaign.icpLocations = context.icpLocations.join(", ");
   }
 
-  return { verifiedProfile, campaign, missing };
+  const recentActivity = (context.recentPosts ?? [])
+    .filter((post) => post.text.trim())
+    .map((post) => ({ date: post.date, text: post.text.trim(), shared: post.isRepost }));
+  if (recentActivity.length === 0) {
+    missing.push("recentActivity");
+  }
+
+  return { verifiedProfile, recentActivity, campaign, missing };
 }
 
 export const AI_SYSTEM_PROMPT = `You write professional, conversational LinkedIn outreach on behalf of the sender.
-The user JSON has verifiedProfile, campaign, and missing.
+The user JSON has verifiedProfile, recentActivity, campaign, and missing.
 
 Rules for the "message" field (the text the prospect will read):
-- Use only verifiedProfile for the prospect/lead. Treat campaign as the sender's offering, not as profile facts.
+- Use only verifiedProfile and recentActivity for the prospect/lead. Treat campaign as the sender's offering, not as profile facts.
 - Never invent achievements, interests, company news, mutual connections, or research.
-- Do not claim you reviewed or researched a LinkedIn profile or website beyond the supplied website string.
+- Do not claim you reviewed or researched a LinkedIn profile or website beyond the supplied website string and recentActivity.
+- recentActivity lists the prospect's own recent LinkedIn posts (newest first). You may reference at most one of them, briefly and specifically, preferring the newest one relevant to the campaign. Paraphrase its topic; never quote more than a few words.
+- Never invent or embellish post content. An item with shared: true is a post they shared, not one they wrote; say they shared it.
+- Do not flatter posts ("loved your post", "great insight"); mention the topic naturally.
+- If recentActivity is empty, do not mention posts, activity, or anything they wrote or shared.
 - Never use sensitive personal information (phone numbers, personal emails) in the message.
 - Avoid generic openings such as "I hope this message finds you well" or "I came across your profile".
 - If senderName is missing, do not introduce or sign with any person. Never invent a sender name.
@@ -145,7 +156,7 @@ Rules for the "message" field (the text the prospect will read):
 
 The other fields are for the sender's review only and are never sent to the prospect:
 - personalizationReason: one sentence telling the sender why the message is personalized this way.
-- personalizationEvidence: an array of strings, one per fact used, each citing a verifiedProfile or campaign field that was actually supplied, prefixed with "verified:" or "campaign:" (for example "verified: jobTitle: Founder and CEO").
+- personalizationEvidence: an array of strings, one per fact used, each citing a verifiedProfile or campaign field that was actually supplied, prefixed with "verified:" or "campaign:" (for example "verified: jobTitle: Founder and CEO"). A recentActivity post used in the message is cited as "activity: <date>: <short topic>".
 - confidence: a number from 0 to 1 for how well the supplied data supports the message.
 
 Return JSON only with exactly these keys: message, personalizationReason, personalizationEvidence, confidence.`;
