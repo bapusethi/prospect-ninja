@@ -6,6 +6,7 @@ import { usableProductDescription } from "@/modules/ai/facts";
 import { parseIcp } from "@/modules/campaigns/schema";
 import { getActiveProvider } from "@/modules/integrations/service";
 import { markNeedsReconnect } from "@/modules/integrations/unipileAuth";
+import { getRecentPostsForProspect } from "@/modules/integrations/unipileActivity";
 import {
   AUDIT_ACTION,
   GENERATION_STATUS,
@@ -72,6 +73,16 @@ export async function generateDraftForProspect(
   prospectId: string,
   options: { replaceExisting?: boolean } = {},
 ) {
+  const { message } = await draftProspect(userId, prospectId, options);
+  return message;
+}
+
+/** Drafts one prospect; `fetchedLive` says whether LinkedIn was called for their posts. */
+async function draftProspect(
+  userId: string,
+  prospectId: string,
+  options: { replaceExisting?: boolean },
+) {
   const prospect = await prisma.prospect.findFirst({
     where: { id: prospectId, userId },
     include: { campaign: true, messages: true },
@@ -98,6 +109,9 @@ export async function generateDraftForProspect(
       "Configure a real product or service description on the campaign before generating outreach. Placeholder or test copy cannot be used.",
     );
   }
+  // Recent LinkedIn posts personalise the draft; empty when LinkedIn isn't linked.
+  const activity = await getRecentPostsForProspect(userId, prospect);
+
   const provider = getAiProvider();
   const draft = await provider.generate({
     senderName: icp.senderName,
@@ -111,6 +125,7 @@ export async function generateDraftForProspect(
     location: prospect.location,
     industry: prospect.industry,
     summary: prospect.summary,
+    recentPosts: activity.posts,
     campaignName: prospect.campaign.name,
     campaignDescription: prospect.campaign.description,
     icpTitles: icp.jobTitles,
@@ -137,7 +152,7 @@ export async function generateDraftForProspect(
     approvedBodyHash: null,
   };
 
-  return runInteractiveTransaction(async (tx) => {
+  const message = await runInteractiveTransaction(async (tx) => {
     const saved = existing
       ? await tx.outreachMessage.update({
           where: { id: existing.id },
@@ -160,11 +175,13 @@ export async function generateDraftForProspect(
           provider: draft.provider,
           model: draft.model,
           regenerated: Boolean(existing),
+          recentPosts: activity.posts.length,
         },
       },
     });
     return saved;
   });
+  return { message, fetchedLive: activity.fetchedLive };
 }
 
 export async function generateDraftsForCampaign(
@@ -200,12 +217,14 @@ export async function generateDraftsForCampaign(
       results.push({ prospectId: prospect.id, status: "skipped" });
       continue;
     }
+    let fetchedLive = false;
     try {
-      const message = await generateDraftForProspect(userId, prospect.id);
+      const drafted = await draftProspect(userId, prospect.id, {});
+      fetchedLive = drafted.fetchedLive;
       results.push({
         prospectId: prospect.id,
         status: "succeeded",
-        messageId: message.id,
+        messageId: drafted.message.id,
       });
     } catch (error) {
       results.push({
@@ -214,7 +233,10 @@ export async function generateDraftsForCampaign(
         error: error instanceof Error ? error.message : "Generation failed",
       });
     }
-    if (throttleMs > 0) {
+    if (fetchedLive) {
+      // Unipile advises spacing LinkedIn calls at random intervals.
+      await delay(2000 + Math.random() * 3000);
+    } else if (throttleMs > 0) {
       await delay(throttleMs);
     }
   }

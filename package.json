@@ -23,7 +23,8 @@
     "link:unipile": "node scripts/run-with-env.js npx tsx scripts/link-unipile.ts",
     "test:foundation": "node scripts/run-with-env.js npx tsx scripts/test-foundation.ts",
     "test:leads": "node scripts/run-with-env.js npx tsx scripts/test-leads.ts",
-    "test:lead-outreach": "node scripts/run-with-env.js npx tsx scripts/test-lead-outreach.ts"
+    "test:lead-outreach": "node scripts/run-with-env.js npx tsx scripts/test-lead-outreach.ts",
+    "try:unipile-posts": "node scripts/run-with-env.js npx tsx scripts/try-unipile-posts.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.112",

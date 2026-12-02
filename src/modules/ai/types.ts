@@ -22,6 +22,8 @@ export type DraftContext = {
   campaignDescription?: string | null;
   campaignContext?: string | null;
   messageType?: OutreachMessageType;
+  /** The prospect's recent LinkedIn posts, newest first. */
+  recentPosts?: Array<{ date: string; text: string; isRepost: boolean }>;
   icpTitles: string[];
   icpIndustries: string[];
   icpLocations: string[];
