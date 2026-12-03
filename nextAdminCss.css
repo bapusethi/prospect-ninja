@@ -1,0 +1,9 @@
+/* Styles for next-admin (/admin), built with Tailwind v4. */
+@import "tailwindcss";
+@import "@premieroctet/next-admin/theme";
+
+/* Tailwind only generates classes it finds; scan next-admin's components. */
+@source "./node_modules/@premieroctet/next-admin/dist";
+
+/* next-admin toggles dark mode with a `dark` class (next-themes). */
+@custom-variant dark (&:where(.dark, .dark *));
