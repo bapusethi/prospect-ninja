@@ -257,8 +257,16 @@ Each has a proposed answer, which the requirements above already follow.
 - **Q3. Should lead outreach approvals (Leads CRM) share the limit?** Proposed: no. Those drafts are never sent by the app (LOUT-4). If they become sendable (product.md Q3), they should use the same limit.
 - **Q4. Should today's approvals made before the deploy count?** Proposed: no backfill, which keeps the migration simple.
 
+### Follow-ups
+
+- **F1. Remove "Approve" from the prospect's message review page** (`/prospects/:id/message`, `MessageReview.tsx`). Approving would then happen only in the Draft Queue, so there is one place to review, approve and see the limit. Track this as its own spec, because it changes SEND-3 in `product.md`.
+  - The server-side limit in `approveMessage` stays either way, so the API approve route is still covered.
+  - If F1 ships before this spec, drop the message review page parts of DAL-5 and DAL-7, and its manual check in §8.
+  - Open point for F1: whether the page keeps **Send** for already-approved messages, or links to the Draft Queue instead.
+
 ## 10. Changelog
 
 - 2026-12-03 — Draft created (as a connection-request limit).
 - 2026-12-03 — Rescoped: limit approvals in the Draft Queue only, 15 per UTC day.
 - 2026-12-03 — Widened: limit applies to every campaign-message approval (Draft Queue, message review page, API).
+- 2026-12-03 — Added follow-up F1: remove Approve from the message review page.
