@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ApprovalUsage } from "@/components/ApprovalUsage";
 import { Banner } from "@/components/Banner";
 import { Badge } from "@/components/Badge";
 import { Card } from "@/components/Card";
@@ -10,6 +11,7 @@ import { PageHeader } from "@/components/PageHeader";
 import styles from "@/components/MessagePreview.module.css";
 import { requireUser } from "@/lib/session";
 import { getLinkedInConnection } from "@/modules/integrations/service";
+import { getApprovalUsage } from "@/modules/limits/approvals";
 import { draftGenerationLabel } from "@/modules/outreach/constants";
 import { getProspect } from "@/modules/prospects/service";
 
@@ -27,9 +29,10 @@ export default async function MessagePreviewPage({
 }) {
   const user = await requireUser();
   const { id } = await params;
-  const [prospect, linkedin] = await Promise.all([
+  const [prospect, linkedin, approvalUsage] = await Promise.all([
     getProspect(user.id, id),
     getLinkedInConnection(user.id),
+    getApprovalUsage(user.id),
   ]);
   if (!prospect) {
     notFound();
@@ -84,6 +87,7 @@ export default async function MessagePreviewPage({
                   kept separately and is not shown as the live message.
                 </p>
               ) : null}
+              <ApprovalUsage usage={approvalUsage} />
               <MessageReview
                 // Remount when the draft changes server-side (regenerate, send).
                 key={`${draft.id}:${draft.updatedAt.toISOString()}`}
@@ -91,6 +95,7 @@ export default async function MessagePreviewPage({
                 body={draft.body}
                 status={draft.status}
                 linkedinLive={linkedin.live}
+                approvalLimitReached={approvalUsage.remaining === 0}
               />
               <div className={styles.actions}>
                 <CopyMessageButton text={draft.body} />

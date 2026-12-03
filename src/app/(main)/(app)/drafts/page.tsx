@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ApprovalUsage } from "@/components/ApprovalUsage";
 import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
@@ -9,6 +10,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { getLinkedInConnection } from "@/modules/integrations/service";
+import { getApprovalUsage } from "@/modules/limits/approvals";
 import { listDraftQueue } from "@/modules/outreach/service";
 
 export default async function DraftQueuePage({
@@ -18,7 +20,7 @@ export default async function DraftQueuePage({
 }) {
   const user = await requireUser();
   const { campaignId } = await searchParams;
-  const [drafts, campaigns, linkedin] = await Promise.all([
+  const [drafts, campaigns, linkedin, approvalUsage] = await Promise.all([
     listDraftQueue(user.id, campaignId || undefined),
     prisma.campaign.findMany({
       where: { userId: user.id },
@@ -26,6 +28,7 @@ export default async function DraftQueuePage({
       orderBy: { createdAt: "desc" },
     }),
     getLinkedInConnection(user.id),
+    getApprovalUsage(user.id),
   ]);
 
   return (
@@ -43,8 +46,11 @@ export default async function DraftQueuePage({
         </Banner>
       ) : null}
 
+      <ApprovalUsage usage={approvalUsage} />
+
       <DraftQueueBoard
         campaigns={campaigns}
+        approvalsLeft={approvalUsage.remaining}
         campaignId={campaignId || undefined}
         drafts={drafts.map((draft) => ({
           // Remount when the stored body changes (e.g. after regenerate).

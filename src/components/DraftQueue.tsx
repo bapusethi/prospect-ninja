@@ -99,12 +99,15 @@ export function DraftCard({
   selected,
   onToggleSelected,
   disabled = false,
+  approvalLimitReached = false,
 }: {
   draft: DraftCardData;
   selected: boolean;
   onToggleSelected: () => void;
   /** Locks the card while a bulk send is running. */
   disabled?: boolean;
+  /** No approvals left today: new approvals are off, Retry still works (DAL-7). */
+  approvalLimitReached?: boolean;
 }) {
   const router = useRouter();
   const [text, setText] = useState(draft.body);
@@ -129,6 +132,7 @@ export function DraftCard({
 
   // Approved but still here means an earlier send didn't go through.
   const alreadyApproved = draft.status === MESSAGE_STATUS.approved && !dirty;
+  const approveBlocked = approvalLimitReached && !alreadyApproved;
 
   function approve() {
     void run("approve", async () => {
@@ -201,7 +205,16 @@ export function DraftCard({
       />
 
       <div className={styles.footer}>
-        <Button type="button" onClick={approve} disabled={busy}>
+        <Button
+          type="button"
+          onClick={approve}
+          disabled={busy || approveBlocked}
+          title={
+            approveBlocked
+              ? "Daily approval limit reached. Approving resumes at 00:00 UTC."
+              : undefined
+          }
+        >
           <span className={styles.iconBtn}>
             <IconSend size={15} />
             {approveLabel}
@@ -279,10 +292,13 @@ export function DraftQueueBoard({
   drafts,
   campaigns,
   campaignId,
+  approvalsLeft,
 }: {
   drafts: Array<DraftCardData & { key: string }>;
   campaigns: Array<{ id: string; name: string }>;
   campaignId?: string;
+  /** Approvals left today (spec 001). */
+  approvalsLeft: number;
 }) {
   const router = useRouter();
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -326,16 +342,26 @@ export function DraftQueueBoard({
         campaignId,
         ...(selected.length ? { ids: selected } : {}),
       })) as {
-        result?: { sent: number; simulated: number; failed: unknown[] };
+        result?: {
+          sent: number;
+          simulated: number;
+          failed: unknown[];
+          limitSkipped?: number;
+          usage?: { limit: number };
+        };
       };
       const sent = data.result?.sent ?? 0;
       const simulated = data.result?.simulated ?? 0;
       const failed = data.result?.failed.length ?? 0;
+      const limitSkipped = data.result?.limitSkipped ?? 0;
       setNote(
         [
           `Sent ${sent}.`,
           simulated ? `${simulated} recorded only (demo provider).` : "",
           failed ? `${failed} could not be sent.` : "",
+          limitSkipped
+            ? `${limitSkipped} not approved: daily limit of ${data.result?.usage?.limit ?? 15} reached (resets 00:00 UTC).`
+            : "",
         ]
           .filter(Boolean)
           .join(" "),
@@ -371,7 +397,16 @@ export function DraftQueueBoard({
         </label>
         <div className={styles.toolbarActions}>
           <CampaignFilter campaigns={campaigns} basePath="/drafts" />
-          <Button type="button" onClick={sendBulk} disabled={pending || drafts.length === 0}>
+          <Button
+            type="button"
+            onClick={sendBulk}
+            disabled={pending || drafts.length === 0 || approvalsLeft === 0}
+            title={
+              approvalsLeft === 0
+                ? "Daily approval limit reached. Approving resumes at 00:00 UTC."
+                : undefined
+            }
+          >
             <span className={styles.iconBtn}>
               <IconSend size={15} />
               {pending
@@ -394,6 +429,7 @@ export function DraftQueueBoard({
               selected={picked.has(draft.id)}
               onToggleSelected={() => toggle(draft.id)}
               disabled={pending}
+              approvalLimitReached={approvalsLeft === 0}
             />
           ))}
         </div>

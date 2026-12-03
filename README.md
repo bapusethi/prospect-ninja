@@ -66,6 +66,12 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 - Local: `npm run job:discover`
 - Vercel: cron hits `GET /api/jobs/discover` with `Authorization: Bearer $CRON_SECRET`
 
+## Daily approval limit
+
+- Max **15** message approvals per user per UTC day, from the Draft Queue, the message review page or the API. Resets at 00:00 UTC.
+- Discovery and draft generation are not limited by it.
+- Tests: `npm run test:approval-limit`. See [`specs/001-daily-approval-limit.md`](specs/001-daily-approval-limit.md).
+
 ## Deploy (Vercel)
 
 1. Create a hosted Postgres database (this project uses Supabase).
@@ -78,4 +84,5 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 - Private routes require a session.
 - Send requires `approved` status, `approvedAt`, and a body hash that still matches the approved text.
 - Any edit clears approval.
+- At most 15 approvals per user per UTC day.
 - Demo provider cannot mark a message as `sent`.

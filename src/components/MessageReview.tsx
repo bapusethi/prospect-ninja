@@ -16,10 +16,13 @@ export function MessageReview({
   body,
   status,
   linkedinLive,
+  approvalLimitReached = false,
 }: {
   id: string;
   body: string;
   status: string;
+  /** No approvals left today: Approve is off, Send still works (spec 001, DAL-7). */
+  approvalLimitReached?: boolean;
   /**
    * Whether the user has a working Unipile LinkedIn account. When undefined
    * (callers that don't check), the Send hints are left out.
@@ -123,7 +126,12 @@ export function MessageReview({
         </Button>
         <Button
           type="button"
-          disabled={locked || pending}
+          disabled={locked || pending || approvalLimitReached}
+          title={
+            approvalLimitReached
+              ? "Daily approval limit reached. Approving resumes at 00:00 UTC."
+              : undefined
+          }
           onClick={() => call(`/api/v1/messages/${id}/approve`)}
         >
           Approve
