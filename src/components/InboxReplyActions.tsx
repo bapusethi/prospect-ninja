@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import styles from "@/app/(app)/inbox/inbox.module.css";
+import styles from "@/app/(main)/(app)/inbox/inbox.module.css";
 import { Button } from "@/components/Button";
 import { TextArea } from "@/components/Field";
 import { IconMessage } from "@/components/icons";

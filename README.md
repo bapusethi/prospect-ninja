@@ -53,6 +53,7 @@ Open http://localhost:3000, register, create an ICP campaign, then **Discover no
 | `OPENAI_MODEL` | No | Defaults to `gpt-4o-mini` |
 | `AI_PROVIDER` | No | `auto` (default) or `openai`: OpenAI via the AI SDK; `anthropic`: Anthropic (needs `ANTHROPIC_API_KEY`); `legacy`: the original OpenAI SDK provider; `demo`: local templates |
 | `CRON_SECRET` | Yes for Vercel Cron | Bearer token for `/api/jobs/discover` |
+| `ADMIN_EMAILS` | For `/admin` | Comma-separated emails of signed-in users allowed into `/admin` and `/api/admin`. Empty means nobody |
 | `HEYREACH_API_KEY` | No | Official send later; demo provider is used when empty |
 | `HEYREACH_API_BASE_URL` | No | Only when HeyReach is wired |
 

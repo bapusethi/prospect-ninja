@@ -29,6 +29,7 @@
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.112",
     "@ai-sdk/openai": "^4.0.126",
+    "@premieroctet/next-admin": "^8.4.3",
     "@prisma/client": "^6.19.3",
     "ai": "^7.0.186",
     "bcryptjs": "^3.0.3",
@@ -42,6 +43,8 @@
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",
+    "@premieroctet/next-admin-generator-prisma": "^1.1.0",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
     "@types/react": "^19",
@@ -50,6 +53,7 @@
     "eslint": "^9",
     "eslint-config-next": "15.5.29",
     "prisma": "^6.19.3",
+    "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "typescript": "^5"
   }
