@@ -27,6 +27,7 @@ model User {
   leadOutreachEvents LeadOutreachEvent[]
   auditEvents        MessageAuditEvent[]
   leadReplyStatuses  LeadReplyStatus[]
+  approvalUsage      ApprovalUsage[]
 }
 
 model Campaign {
@@ -285,4 +286,19 @@ model LeadReplyStatus {
 
   @@unique([userId, linkedinProviderId])
   @@index([userId, status])
+}
+
+
+/// Campaign-message approvals per user per UTC day (spec 001, DAL-1).
+/// A new UTC day has no row yet, so the count starts again at 0.
+model ApprovalUsage {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// UTC calendar day (utcDateOnly).
+  day       DateTime @db.Date
+  count     Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, day])
 }

@@ -8,6 +8,12 @@ import { getActiveProvider } from "@/modules/integrations/service";
 import { markNeedsReconnect } from "@/modules/integrations/unipileAuth";
 import { getRecentPostsForProspect } from "@/modules/integrations/unipileActivity";
 import {
+  DailyApprovalLimitError,
+  getApprovalUsage,
+  giveBackApprovalSlot,
+  takeApprovalSlot,
+} from "@/modules/limits/approvals";
+import {
   AUDIT_ACTION,
   GENERATION_STATUS,
   MESSAGE_STATUS,
@@ -326,25 +332,46 @@ export async function approveMessage(userId: string, id: string) {
   if (isProcessed(message.status)) {
     throw new Error("This message was already processed.");
   }
-  return runInteractiveTransaction(async (tx) => {
-    const updated = await tx.outreachMessage.update({
-      where: { id },
-      data: {
-        status: MESSAGE_STATUS.approved,
-        approvedAt: new Date(),
-        approvedBodyHash: hashBody(message.body),
-      },
+  const bodyHash = hashBody(message.body);
+  if (
+    message.status === MESSAGE_STATUS.approved &&
+    message.approvedAt &&
+    message.approvedBodyHash === bodyHash
+  ) {
+    // Already approved as it stands: not a new approval, so no slot (DAL-2).
+    return message;
+  }
+
+  // Every approval, from any page or route, counts toward the daily limit (DAL-1).
+  const slot = await takeApprovalSlot(userId);
+  if (!slot) {
+    throw new DailyApprovalLimitError(await getApprovalUsage(userId));
+  }
+  try {
+    return await runInteractiveTransaction(async (tx) => {
+      const updated = await tx.outreachMessage.update({
+        where: { id },
+        data: {
+          status: MESSAGE_STATUS.approved,
+          approvedAt: new Date(),
+          approvedBodyHash: bodyHash,
+        },
+      });
+      await tx.messageAuditEvent.create({
+        data: {
+          messageId: id,
+          actorUserId: userId,
+          action: AUDIT_ACTION.approved,
+          bodySnapshot: message.body,
+        },
+      });
+      return updated;
     });
-    await tx.messageAuditEvent.create({
-      data: {
-        messageId: id,
-        actorUserId: userId,
-        action: AUDIT_ACTION.approved,
-        bodySnapshot: message.body,
-      },
-    });
-    return updated;
-  });
+  } catch (error) {
+    // Nothing was approved, so the slot goes back (DAL-4).
+    await giveBackApprovalSlot(userId, slot.day);
+    throw error;
+  }
 }
 
 export async function rejectMessage(userId: string, id: string) {
@@ -592,14 +619,34 @@ export async function approveAndSendDrafts(
   );
   let sent = 0;
   let simulated = 0;
+  let limitSkipped = 0;
+  let limitReached = false;
+  let attempted = 0;
   const failed: Array<{ id: string; error: string }> = [];
-  for (const [index, message] of queued.entries()) {
-    if (index > 0) {
+  for (const message of queued) {
+    const needsApproval = message.status !== MESSAGE_STATUS.approved;
+    // Past the daily limit, unapproved messages are left as they are, with no
+    // LinkedIn call. Already-approved ones are still retried (DAL-6).
+    if (needsApproval && limitReached) {
+      limitSkipped += 1;
+      continue;
+    }
+    if (attempted > 0) {
       await delay(BULK_SEND_THROTTLE_MS);
     }
+    attempted += 1;
     try {
-      if (message.status !== MESSAGE_STATUS.approved) {
-        await approveMessage(userId, message.id);
+      if (needsApproval) {
+        try {
+          await approveMessage(userId, message.id);
+        } catch (error) {
+          if (error instanceof DailyApprovalLimitError) {
+            limitReached = true;
+            limitSkipped += 1;
+            continue;
+          }
+          throw error;
+        }
       }
       const result = await sendMessage(userId, message.id);
       if (result.status === MESSAGE_STATUS.demoRecorded) {
@@ -614,7 +661,13 @@ export async function approveAndSendDrafts(
       });
     }
   }
-  return { sent, simulated, failed };
+  return {
+    sent,
+    simulated,
+    failed,
+    limitSkipped,
+    usage: await getApprovalUsage(userId),
+  };
 }
 
 /** Approved messages that haven't gone out yet. */

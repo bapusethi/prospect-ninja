@@ -69,6 +69,7 @@ These hold everywhere. Changing one requires its own approved spec.
 - **INV-7 Audit trail.** Every generate / edit / approve / reject / send attempt / outcome on a message writes an audit event with a body snapshot.
 - **INV-8 Secrets stay server-side.** API keys are never sent to client components.
 - **INV-9 Facts only.** AI drafts may use only facts from the prospect profile and campaign; they must not invent achievements, mutual connections or meetings.
+- **INV-10 Daily approval cap.** A user can approve at most 15 campaign messages per UTC day, from any page or route, counted in `ApprovalUsage` and taken atomically (spec 001).
 
 ---
 
@@ -129,13 +130,13 @@ draft ──edit──▶ pending_review ──approve──▶ approved ──s
 
 - **SEND-1** One outreach message per prospect.
 - **SEND-2** Edit: allowed until processed; sets `pending_review`, clears approval (INV-3), records `edited`.
-- **SEND-3** Approve: forbidden from `rejected` ("Edit first") and processed states; sets `approvedAt` and `approvedBodyHash`.
+- **SEND-3** Approve: forbidden from `rejected` ("Edit first") and processed states; sets `approvedAt` and `approvedBodyHash`. Limited to 15 approvals per user per UTC day (INV-10, spec 001); at the limit the API returns 429 `daily_approval_limit` and the message is unchanged. Approving an already-approved, unchanged message is a no-op and doesn't count.
 - **SEND-4** Reject: forbidden once processed.
 - **SEND-5** Send: requires INV-2. The active provider is chosen as: live Unipile account → HeyReach (if configured) → demo.
 - **SEND-6** Unipile send: if already connected, start/reuse a 1:1 chat. If not connected, send a connection request with the message as the note; the note must be ≤ 300 characters, otherwise fail with an instruction to shorten and re-approve. If a request is already pending, fail as retryable.
 - **SEND-7** Outcomes: success → `sent` or `invitation_sent` with `sentAt` and provider message ID; demo → `demo_recorded` ("Not sent — demo provider"); error → `failed` with the error in the audit log. Expired Unipile sessions mark the connection as needing reconnect.
 - **SEND-8** Draft queue (`/drafts`) shows `draft`, `pending_review` and `approved` messages, optionally per campaign, with a count badge in the nav.
-- **SEND-9** Approve & send in bulk: all queued drafts, or only selected IDs; one at a time, 1.5 s apart; already-approved items are re-sent; returns sent / simulated / failed with per-item errors.
+- **SEND-9** Approve & send in bulk: all queued drafts, or only selected IDs; one at a time, 1.5 s apart; already-approved items are re-sent; returns sent / simulated / failed with per-item errors. Past the daily approval limit, unapproved items are left untouched and reported as `limitSkipped`; already-approved items are still retried.
 - **SEND-10** Mark as sent: an approved message can be recorded as sent manually (sent outside the app), audited as `marked_sent`.
 - **SEND-11** History (`/history`) lists `sent`, `invitation_sent`, `demo_recorded` and `failed` messages.
 
@@ -192,6 +193,7 @@ draft ──edit──▶ pending_review ──approve──▶ approved ──s
 | Leads | `GET/POST /leads`, `GET/PUT/PATCH/DELETE /leads/:id`, `POST /leads/bulk-delete`, `POST /leads/import`, `GET /leads/export`, `GET /leads/stats`, `GET/POST /leads/:id/outreach` |
 | Lead outreach | `GET/POST /lead-outreach`, `GET/PATCH /lead-outreach/:id`, `POST /lead-outreach/:id/{generate,approve,reject,mark-sent,mark-replied}` |
 | Analytics | `GET /analytics` |
+| Limits | `GET /limits/approvals` (today's approvals: limit, used, remaining, resetsAt) |
 | Public | `POST /register`, `POST /api/webhooks/unipile`, `GET/POST /api/jobs/discover` (cron secret), `/api/inngest` (Inngest signing key) |
 
 Errors are JSON `{ error: string }` with an HTTP status.
@@ -200,7 +202,7 @@ Errors are JSON `{ error: string }` with an HTTP status.
 
 ## 6. Data model
 
-See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `Lead`, `LeadOutreach`, `LeadOutreachEvent`. All user-owned rows cascade on user delete; webhook events do not.
+See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `Lead`, `LeadOutreach`, `LeadOutreachEvent`, `ApprovalUsage` (approvals per user per UTC day). All user-owned rows cascade on user delete; webhook events do not.
 
 ---
 
@@ -217,7 +219,7 @@ See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `Disc
 
 ## 8. Verification
 
-Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:rocketreach`. New specs should name the script or manual check that proves each acceptance criterion.
+Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:approval-limit`, `test:rocketreach`. New specs should name the script or manual check that proves each acceptance criterion.
 
 ---
 

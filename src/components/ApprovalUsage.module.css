@@ -1,0 +1,14 @@
+.usage {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.count {
+  font-weight: 600;
+  color: inherit;
+}
+
+.full {
+  color: var(--danger);
+}

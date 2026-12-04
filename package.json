@@ -24,6 +24,7 @@
     "test:foundation": "node scripts/run-with-env.js npx tsx scripts/test-foundation.ts",
     "test:leads": "node scripts/run-with-env.js npx tsx scripts/test-leads.ts",
     "test:lead-outreach": "node scripts/run-with-env.js npx tsx scripts/test-lead-outreach.ts",
+    "test:approval-limit": "node scripts/run-with-env.js npx tsx scripts/test-approval-limit.ts",
     "try:unipile-posts": "node scripts/run-with-env.js npx tsx scripts/try-unipile-posts.ts"
   },
   "dependencies": {
