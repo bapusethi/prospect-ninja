@@ -1,0 +1,46 @@
+.bar {
+  /* Floating, so it never collides with next-admin's fixed sidebar and header. */
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1000;
+  max-width: min(420px, calc(100vw - 48px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #ddd6fe;
+  border-radius: 10px;
+  background: #f5f3ff;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+}
+
+.button {
+  border: none;
+  background: #6d28d9;
+  color: #ffffff;
+  border-radius: 6px;
+  padding: 6px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background: #5b21b6;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.hint {
+  color: #4b5563;
+}
+
+.note {
+  color: #b91c1c;
+}

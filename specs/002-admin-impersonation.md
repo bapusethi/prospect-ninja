@@ -1,6 +1,6 @@
 # 002 — Admin impersonation
 
-- **Status:** Draft
+- **Status:** Implemented
 - **Owner:**
 - **Created:** 2026-12-05
 - **Related:** product.md §3 (INV-1, INV-2, INV-3, INV-10), §4.1 (AUTH-3, AUTH-4); README `ADMIN_EMAILS`
@@ -41,16 +41,16 @@ Only a signed-in user whose **database** email is in `ADMIN_EMAILS` (the existin
 An admin MUST NOT be able to impersonate:
 
 - themselves;
-- another admin (any user whose email is in `ADMIN_EMAILS`), see Q1;
+- another admin (any user whose email is in `ADMIN_EMAILS`);
 - a user that doesn't exist.
 
 An admin who is already impersonating MUST stop before impersonating someone else.
 
 **Acceptance criteria**
 
-- [ ] Given a non-admin, when they call the start endpoint, then they get 404 (same as `/api/admin` today) and nothing changes.
-- [ ] Given an admin, when they target themselves, another admin, or an unknown user ID, then they get 400 with a clear error and nothing changes.
-- [ ] Given an admin already impersonating user A, when they try to start on user B, then they get 409 `impersonation_active`.
+- [x] Given a non-admin, when they call the start endpoint, then they get 404 (same as `/api/admin` today) and nothing changes.
+- [x] Given an admin, when they target themselves, another admin, or an unknown user ID, then they get 400 with a clear error and nothing changes.
+- [x] Given an admin already impersonating user A, when they try to start on user B, then they get 409 `impersonation_active`.
 
 ### IMP-2 — Acting as the user
 
@@ -66,10 +66,10 @@ Everything behaves as if the user did it:
 
 **Acceptance criteria**
 
-- [ ] Given an admin impersonating user B, when they open `/dashboard`, `/drafts`, `/inbox`, `/leads` and `/targeting`, then they see B's data and counts, and none of their own.
-- [ ] Given the same, when they call `GET /api/v1/campaigns`, then the response holds B's campaigns only.
-- [ ] Given the same, when they approve a message, then it succeeds and B's `ApprovalUsage` for today goes up by 1.
-- [ ] Given the same, `/admin` still loads (the real user is checked).
+- [x] Given an admin impersonating user B, when they open `/dashboard`, `/drafts`, `/inbox`, `/leads` and `/targeting`, then they see B's data and counts, and none of their own.
+- [x] Given the same, when they call `GET /api/v1/campaigns`, then the response holds B's campaigns only.
+- [x] Given the same, when they approve a message, then it succeeds and B's `ApprovalUsage` for today goes up by 1.
+- [x] Given the same, `/admin` still loads (the real user is checked).
 
 ### IMP-3 — Banner and Stop
 
@@ -81,8 +81,8 @@ It MUST use a colour distinct from all other banners. **Stop impersonating** end
 
 **Acceptance criteria**
 
-- [ ] Given an active impersonation, every page under the app layout shows the banner with the target's name and email.
-- [ ] Clicking **Stop impersonating** lands on `/admin`, and the next app page shows the admin's own data with no banner.
+- [x] Given an active impersonation, every page under the app layout shows the banner with the target's name and email.
+- [x] Clicking **Stop impersonating** lands on `/admin`, and the next app page shows the admin's own data with no banner.
 
 ### IMP-4 — Ending
 
@@ -97,9 +97,9 @@ There is **no time limit**. The impersonation cookie is a browser-session cookie
 
 **Acceptance criteria**
 
-- [ ] Given the admin logs out while impersonating, when they sign in again, then they see their own data with no banner.
-- [ ] Given the admin is removed from `ADMIN_EMAILS` mid-impersonation, then the next request acts as the admin (and `/admin` returns 404 as usual).
-- [ ] Given the target user is deleted, then the next request acts as the admin.
+- [x] Given the admin logs out while impersonating, when they sign in again, then they see their own data with no banner.
+- [x] Given the admin is removed from `ADMIN_EMAILS` mid-impersonation, then the next request acts as the admin (and `/admin` returns 404 as usual).
+- [x] Given the target user is deleted, then the next request acts as the admin.
 
 ### IMP-5 — Binding and tamper-proofing
 
@@ -116,20 +116,20 @@ If any check fails, the request acts as the real user. Client-side calls to Auth
 
 **Acceptance criteria**
 
-- [ ] Given a tampered cookie, or a cookie copied into a different user's session (non-admin or another admin), then the request acts as the real user.
-- [ ] Given an admin signed in on two browsers, when they start impersonating in one, then the other still shows the admin's own data.
+- [x] Given a tampered cookie, or a cookie copied into a different user's session (non-admin or another admin), then the request acts as the real user.
+- [x] Given an admin signed in on two browsers, when they start impersonating in one, then the other still shows the admin's own data.
 
 ### IMP-6 — Impersonate button on `/admin/user/{id}`
 
-The next-admin user detail page `/admin/user/{id}` MUST show an **Impersonate** button. It MUST NOT be shown (or MUST be disabled with a short note) for the admin's own record and for other admins (IMP-1). Clicking it starts impersonation and takes the admin to `/dashboard` as that user.
+The next-admin user detail page `/admin/user/{id}` MUST show an **Impersonate** button, in a small card floating at the bottom right (so it never collides with next-admin's fixed sidebar and header). It MUST NOT be shown (or MUST be disabled with a short note) for the admin's own record and for other admins (IMP-1). Clicking it starts impersonation and takes the admin to `/dashboard` as that user.
 
 There is no separate search page. Admins find the user in the existing `/admin` User list.
 
 **Acceptance criteria**
 
-- [ ] Given an admin on `/admin/user/{id}` for a normal user, when they click **Impersonate**, then they land on `/dashboard` as that user with the banner (IMP-3).
-- [ ] Given an admin on their own record or another admin's record, then the button is not available.
-- [ ] Given a non-admin, `/admin/user/{id}` returns 404 (same as `/admin` today).
+- [x] Given an admin on `/admin/user/{id}` for a normal user, when they click **Impersonate**, then they land on `/dashboard` as that user with the banner (IMP-3).
+- [x] Given an admin on their own record or another admin's record, then the button is not available.
+- [x] Given a non-admin, `/admin/user/{id}` returns 404 (same as `/admin` today).
 
 ## 6. Invariants touched
 
@@ -196,7 +196,7 @@ Under `/api/admin/impersonation`. This is a static segment, so it takes preceden
 - **New `src/modules/impersonation/cookie.ts`**: as above.
 - **New `src/app/api/admin/impersonation/route.ts`**: POST and DELETE.
 - **New `src/components/ImpersonateButton.tsx`** (client): calls POST, then navigates to `/dashboard`.
-- **`src/app/(admin)/admin/[[...nextadmin]]/page.tsx`**: when `params.nextadmin` is `["user", id]` (model segment matched case-insensitively, `id` not `new`), load that user and render `ImpersonateButton` above `<NextAdmin>`. The button is not rendered for the admin's own record or for admins (IMP-6). This uses a page we already own, instead of depending on next-admin's action API.
+- **`src/app/(admin)/admin/[[...nextadmin]]/page.tsx`**: when `params.nextadmin` is `["user", id]` (model segment matched case-insensitively, `id` not `new`), load that user and render `ImpersonateButton` next to `<NextAdmin>`. For the admin's own record or another admin it is disabled with the reason (IMP-6). This uses a page we already own, instead of depending on next-admin's action API.
 - **New `src/components/ImpersonationBanner.tsx`** + CSS module (client): name, email, and **Stop impersonating** (calls DELETE, then goes to `/admin`).
 - **`src/app/(main)/(app)/layout.tsx`**: read `getSessionContext()` and render the banner above `AppNav` when impersonating. Set the tab-title prefix via `generateMetadata`/`title.template` (IMP-3, SHOULD).
 
@@ -210,29 +210,32 @@ No change. Actions taken while impersonating call Unipile, RocketReach and the A
 
 ## 8. Tasks
 
-- [ ] `src/modules/impersonation/cookie.ts`. (IMP-5)
-- [ ] `getSessionContext` and effective-user resolution in `src/lib/session.ts`; `getAdminAccess` on the real user. (IMP-2, IMP-4, IMP-5)
-- [ ] `POST` / `DELETE /api/admin/impersonation`; logout clears the cookie. (IMP-1, IMP-4)
-- [ ] `ImpersonateButton` on `/admin/user/{id}`. (IMP-6)
-- [ ] `ImpersonationBanner` in the app layout, plus the tab-title prefix. (IMP-3)
-- [ ] `scripts/test-impersonation.ts` + `npm run test:impersonation`, demo providers only. Covers:
+- [x] `src/modules/impersonation/cookie.ts`. (IMP-5)
+- [x] `getSessionContext` and effective-user resolution in `src/lib/session.ts`; `getAdminAccess` on the real user. (IMP-2, IMP-4, IMP-5)
+- [x] `POST` / `DELETE /api/admin/impersonation`; logout clears the cookie. (IMP-1, IMP-4)
+- [x] `ImpersonateButton` on `/admin/user/{id}`. (IMP-6)
+- [x] `ImpersonationBanner` in the app layout, plus the tab-title prefix. (IMP-3)
+- [x] `scripts/test-impersonation.ts` + `npm run test:impersonation`, demo providers only. Covers:
   - IMP-1: non-admin, self, other admin, unknown user, already impersonating.
   - IMP-2: effective-user resolution returns the target's campaigns and leads; an approval counts toward the target's `ApprovalUsage`.
   - IMP-4: admin removed from `ADMIN_EMAILS`; target deleted.
   - IMP-5: a tampered cookie and a cookie with another admin's ID are ignored.
-- [ ] Manual browser check:
+- [x] Manual browser check:
   - On `/admin/user/{id}`, the button shows for normal users and not for self or other admins.
   - Clicking it lands on `/dashboard` as the user, and the banner shows on every page.
   - Stop returns to `/admin`.
   - A second browser is unaffected.
-- [ ] Re-run `test:foundation`, `test:messages` and `test:approval-limit`, because the session helpers changed.
-- [ ] Fold back: amend INV-1, add `AUTH-5` (impersonation) to `product.md`, add the routes to §5, add a README note under `ADMIN_EMAILS`, and set this spec to `Implemented`.
+- [x] Re-run `test:foundation`, `test:messages` and `test:approval-limit`, because the session helpers changed.
+- [x] Fold back: amend INV-1, add `AUTH-5` (impersonation) to `product.md`, add the routes to §5, add a README note under `ADMIN_EMAILS`, and set this spec to `Implemented`.
 
 ## 9. Open questions
 
-- **Q1. Can an admin impersonate another admin?** Proposed: no (IMP-1). It keeps admin accounts out of reach of each other and avoids confusion about who is acting in `/admin`.
+- ~~**Q1. Can an admin impersonate another admin?**~~ Decided: no (IMP-1).
 
 ## 10. Changelog
 
 - 2026-12-05 — Draft created.
 - 2026-12-05 — Simplified: impersonation can do everything the user can; no reason, blocking, audit log or time limit; started from an Impersonate button on `/admin/user/{id}`.
+- 2026-12-05 — Approved, with Q1 decided: admins can't impersonate other admins.
+- 2026-12-05 — Implemented. Verified by `npm run test:impersonation`, re-runs of `test:foundation`, `test:messages` and `test:approval-limit`, and a browser check of the full flow (button on `/admin/user/{id}`, disabled on own record, banner and tab title on every page, second browser unaffected, Stop back to `/admin`). Folded back into product.md (INV-1, AUTH-5, §5) and the README.
+- 2026-12-05 — Implementation note: the Impersonate button is a floating card at the bottom right, because next-admin's fixed sidebar covers anything placed above the page.

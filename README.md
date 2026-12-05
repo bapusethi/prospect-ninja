@@ -72,6 +72,12 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 - Discovery and draft generation are not limited by it.
 - Tests: `npm run test:approval-limit`. See [`specs/001-daily-approval-limit.md`](specs/001-daily-approval-limit.md).
 
+## Admin impersonation
+
+- Admins (`ADMIN_EMAILS`) open a user in `/admin` (`/admin/user/{id}`) and press **Impersonate** to see and use the app exactly as that user, with no restrictions.
+- A purple banner with **Stop impersonating** shows on every page. Logging out also ends it. Admins can't impersonate themselves or other admins.
+- Tests: `npm run test:impersonation`. See [`specs/002-admin-impersonation.md`](specs/002-admin-impersonation.md).
+
 ## Deploy (Vercel)
 
 1. Create a hosted Postgres database (this project uses Supabase).

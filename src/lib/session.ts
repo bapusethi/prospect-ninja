@@ -1,6 +1,13 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { auth } from "@/auth";
 import { isPrismaUnavailable, prisma } from "@/lib/db";
+import { IMPERSONATION_COOKIE } from "@/modules/impersonation/cookie";
+import {
+  resolveEffectiveUser,
+  type SessionUser,
+} from "@/modules/impersonation/service";
 
 function sessionUserId(
   session: { user?: { id?: string | null } } | null,
@@ -12,54 +19,77 @@ function sessionUserId(
   return id;
 }
 
-export async function requireUser() {
+export type SessionContext = {
+  /** False when there is no Auth.js session at all. */
+  hasSession: boolean;
+  /** The signed-in user (an admin, when impersonating). */
+  realUser: SessionUser | null;
+  /** The user the request acts as: the impersonated user, or realUser. */
+  user: SessionUser | null;
+  /** The impersonated user, when an admin is impersonating (spec 002). */
+  impersonating: SessionUser | null;
+};
+
+/**
+ * Who the request is from and who it acts as. Resolved once per render.
+ * Impersonation is honoured only after the database confirms it (IMP-5); if
+ * the database is down, the request acts as the real user.
+ */
+export const getSessionContext = cache(async (): Promise<SessionContext> => {
   const session = await auth();
   const id = sessionUserId(session);
   if (!id) {
+    return { hasSession: false, realUser: null, user: null, impersonating: null };
+  }
+
+  let realUser: SessionUser | null;
+  try {
+    realUser = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, name: true },
+    });
+  } catch (error) {
+    if (isPrismaUnavailable(error)) {
+      const fallback = {
+        id,
+        email: session?.user?.email ?? "",
+        name: session?.user?.name ?? "",
+      };
+      return { hasSession: true, realUser: fallback, user: fallback, impersonating: null };
+    }
+    throw error;
+  }
+  if (!realUser) {
+    // JWT still present but the account was removed.
+    return { hasSession: true, realUser: null, user: null, impersonating: null };
+  }
+
+  const cookieValue = (await cookies()).get(IMPERSONATION_COOKIE)?.value;
+  try {
+    const { user, impersonating } = await resolveEffectiveUser(realUser, cookieValue);
+    return { hasSession: true, realUser, user, impersonating };
+  } catch (error) {
+    if (isPrismaUnavailable(error)) {
+      return { hasSession: true, realUser, user: realUser, impersonating: null };
+    }
+    throw error;
+  }
+});
+
+/** The user the page acts as (the impersonated user while impersonating). */
+export async function requireUser() {
+  const ctx = await getSessionContext();
+  if (!ctx.hasSession) {
     redirect("/login");
   }
-
-  try {
-    const user = await prisma.user.findUnique({
-      where: { id },
-      select: { id: true, email: true, name: true },
-    });
-    if (!user) {
-      // JWT still present but account was removed — clear the session.
-      redirect("/api/auth/logout");
-    }
-    return user;
-  } catch (error) {
-    if (isPrismaUnavailable(error)) {
-      return {
-        id,
-        email: session?.user?.email ?? "",
-        name: session?.user?.name ?? "",
-      };
-    }
-    throw error;
+  if (!ctx.user) {
+    // JWT still present but account was removed — clear the session.
+    redirect("/api/auth/logout");
   }
+  return ctx.user;
 }
 
+/** The user an API request acts as (the impersonated user while impersonating). */
 export async function getApiUser() {
-  const session = await auth();
-  const id = sessionUserId(session);
-  if (!id) {
-    return null;
-  }
-  try {
-    return await prisma.user.findUnique({
-      where: { id },
-      select: { id: true, email: true, name: true },
-    });
-  } catch (error) {
-    if (isPrismaUnavailable(error)) {
-      return {
-        id,
-        email: session?.user?.email ?? "",
-        name: session?.user?.name ?? "",
-      };
-    }
-    throw error;
-  }
+  return (await getSessionContext()).user;
 }

@@ -60,7 +60,7 @@ Code layout: business logic in `src/modules/<domain>/service.ts`; HTTP in `src/a
 
 These hold everywhere. Changing one requires its own approved spec.
 
-- **INV-1 Ownership.** Every read and write is scoped to the session user. A user can never see or act on another user's campaigns, prospects, messages, leads, connections or inbox items. Unknown or foreign IDs return "not found".
+- **INV-1 Ownership.** Every read and write is scoped to the effective user: the session user, or the user an admin is impersonating (spec 002). A user can never see or act on another user's campaigns, prospects, messages, leads, connections or inbox items. Unknown or foreign IDs return "not found".
 - **INV-2 Approval before send.** A message is sent only if `status = approved`, `approvedAt` is set, and `approvedBodyHash` equals the hash of the current body.
 - **INV-3 Edits revoke approval.** Any edit to a draft clears `approvedAt` and `approvedBodyHash` and returns it to review.
 - **INV-4 Demo is never real.** Demo send provider results are stored as `demo_recorded`, never `sent`. Demo AI output is labelled `DEMO OUTPUT`. Demo prospects cannot be sent through a real (Unipile) account.
@@ -81,6 +81,7 @@ These hold everywhere. Changing one requires its own approved spec.
 - **AUTH-2** Registration is rate limited to 10 per IP per hour; login to 8 attempts per email per 15 minutes.
 - **AUTH-3** All app pages (`/dashboard`, `/targeting`, `/prospects`, `/drafts`, `/inbox`, `/leads`, `/outreach`, `/approval`, `/send`, `/analytics`, `/history`, `/settings`, `/connect-linkedin`) and `/api/v1/*` require a session. Unauthenticated page requests redirect to `/login`; API requests get 401.
 - **AUTH-4** Logout clears the session. A stale session (user deleted) is cleared and redirected to login.
+- **AUTH-5** An admin (`ADMIN_EMAILS`) can impersonate any non-admin user from the **Impersonate** button on `/admin/user/{id}`. While impersonating, every app page and `/api/v1` route acts as that user, with no restrictions and no logging; a purple banner with **Stop impersonating** shows on every page. It ends on Stop or logout, or if the admin loses admin rights or the user is deleted. Stored only in a signed httpOnly browser-session cookie (spec 002).
 
 ### 4.2 Campaigns — `CAMP`
 
@@ -194,6 +195,7 @@ draft ──edit──▶ pending_review ──approve──▶ approved ──s
 | Lead outreach | `GET/POST /lead-outreach`, `GET/PATCH /lead-outreach/:id`, `POST /lead-outreach/:id/{generate,approve,reject,mark-sent,mark-replied}` |
 | Analytics | `GET /analytics` |
 | Limits | `GET /limits/approvals` (today's approvals: limit, used, remaining, resetsAt) |
+| Admin | `POST/DELETE /api/admin/impersonation` (start / stop impersonating; admins only, else 404) |
 | Public | `POST /register`, `POST /api/webhooks/unipile`, `GET/POST /api/jobs/discover` (cron secret), `/api/inngest` (Inngest signing key) |
 
 Errors are JSON `{ error: string }` with an HTTP status.
@@ -219,7 +221,7 @@ See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `Disc
 
 ## 8. Verification
 
-Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:approval-limit`, `test:rocketreach`. New specs should name the script or manual check that proves each acceptance criterion.
+Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:approval-limit`, `test:impersonation`, `test:rocketreach`. New specs should name the script or manual check that proves each acceptance criterion.
 
 ---
 
