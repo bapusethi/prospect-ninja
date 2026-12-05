@@ -6,9 +6,12 @@ import prisma from "../../../../../prisma";
 import options from "../../../../../nextAdminOptions";
 import { notFound, redirect } from "next/navigation";
 import { getAdminAccess } from "@/lib/admin";
+import { prisma as db } from "@/lib/db";
+import { ImpersonateButton } from "@/components/ImpersonateButton";
+import { impersonationBlockReason } from "@/modules/impersonation/service";
 
 export default async function AdminPage(props: PromisePageProps) {
-  const { user, isAdmin } = await getAdminAccess();
+  const { user, isAdmin, impersonating } = await getAdminAccess();
   if (!user) {
     redirect("/login?callbackUrl=/admin");
   }
@@ -29,7 +32,41 @@ export default async function AdminPage(props: PromisePageProps) {
     options
   });
 
+  const impersonateTarget = await userDetailTarget(params.nextadmin);
+  let disabledReason: string | null = null;
+  if (impersonateTarget) {
+    disabledReason = impersonationBlockReason(user, impersonateTarget);
+    if (!disabledReason && impersonating) {
+      disabledReason = `Stop impersonating ${impersonating.email} first.`;
+    }
+  }
+
   return (
-    <NextAdmin pageLoader={<PageLoader />} {...nextAdminProps} />
+    <>
+      {impersonateTarget ? (
+        <ImpersonateButton
+          userId={impersonateTarget.id}
+          email={impersonateTarget.email}
+          disabledReason={disabledReason}
+        />
+      ) : null}
+      <NextAdmin pageLoader={<PageLoader />} {...nextAdminProps} />
+    </>
   );
+}
+
+/** The user on /admin/user/{id} (spec 002, IMP-6), or null on any other page. */
+async function userDetailTarget(param: string | string[] | undefined) {
+  const segments = typeof param === "string" ? [param] : param;
+  if (!segments || segments.length !== 2) {
+    return null;
+  }
+  const [model, id] = segments;
+  if (model.toLowerCase() !== "user" || id === "new") {
+    return null;
+  }
+  return db.user.findUnique({
+    where: { id },
+    select: { id: true, email: true },
+  });
 }

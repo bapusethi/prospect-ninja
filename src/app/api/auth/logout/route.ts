@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import NextAuth from "next-auth";
 import { authConfig } from "@/auth.config";
 import { ensureAuthUrlEnv } from "@/lib/auth-env";
+import { IMPERSONATION_COOKIE } from "@/modules/impersonation/cookie";
 
 ensureAuthUrlEnv();
 
@@ -14,6 +15,8 @@ const SESSION_COOKIES = [
   "__Secure-authjs.callback-url",
   "authjs.csrf-token",
   "__Host-authjs.csrf-token",
+  // Logging out ends impersonation (spec 002, IMP-4).
+  IMPERSONATION_COOKIE,
 ];
 
 function clearAuthCookies(response: NextResponse) {
