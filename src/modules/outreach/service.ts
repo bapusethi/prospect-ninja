@@ -120,7 +120,6 @@ async function draftProspect(
 
   const provider = getAiProvider();
   const draft = await provider.generate({
-    senderName: icp.senderName,
     firstName: prospect.firstName,
     lastName: prospect.lastName,
     prospectName: prospect.fullName,
@@ -138,7 +137,6 @@ async function draftProspect(
     icpIndustries: icp.industries,
     icpLocations: icp.locations,
     productService: icp.productService,
-    outreachObjective: icp.outreachObjective,
     tone: icp.tone,
   });
 

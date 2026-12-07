@@ -42,8 +42,6 @@ export const icpSchema = z.object({
   keywords: stringList,
   exclusions: stringList,
   productService: z.string().trim().max(2000).default(""),
-  outreachObjective: z.string().trim().max(500).default(""),
-  senderName: z.string().trim().max(80).optional(),
   tone: toneSchema.default("professional"),
 });
 
@@ -76,12 +74,6 @@ export const campaignInputSchema = z.object({
       .trim()
       .min(10, "Describe the product or service.")
       .max(2000),
-    outreachObjective: z
-      .string()
-      .trim()
-      .min(5, "Describe the outreach objective.")
-      .max(500),
-    senderName: z.string().trim().max(80).optional(),
     tone: toneSchema,
   }),
 });

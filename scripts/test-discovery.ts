@@ -23,7 +23,6 @@ const icp: CampaignInput = {
     keywords: ["software"],
     exclusions: [],
     productService: "Human-approved LinkedIn outreach for B2B teams.",
-    outreachObjective: "Book a 15-minute intro call",
     tone: "professional",
   },
 };
