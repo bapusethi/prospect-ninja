@@ -1,0 +1,245 @@
+import {
+  UnipileError,
+  unipileClient,
+  type UnipilePeopleSearchBody,
+  type UnipileSearchParameterType,
+  type UnipileSearchPerson,
+} from "@/modules/integrations/unipileClient";
+import type {
+  ProspectProvider,
+  ProspectSearchCriteria,
+  ProviderProspectRecord,
+} from "@/modules/discovery/types";
+
+/**
+ * Prospect discovery through LinkedIn Classic people search, run on the
+ * user's own linked LinkedIn account via Unipile.
+ * Docs: https://developer.unipile.com/v2.0/docs/linkedin-search-users
+ */
+
+export const UNIPILE_DISCOVERY_PROVIDER = "unipile";
+
+/** Each page is a LinkedIn search on the user's account, so keep runs small. */
+export const MAX_PAGES_PER_RUN = 5;
+
+/** The longest title expression LinkedIn reliably accepts. */
+const MAX_TITLE_TERMS = 12;
+
+function clean(values: string[]) {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+function quote(term: string) {
+  return `"${term.replace(/"/g, "")}"`;
+}
+
+/** `"CEO" OR "Founder" NOT "Intern" NOT "Assistant"` */
+export function titleExpression(titles: string[], exclusions: string[]): string | undefined {
+  const include = clean(titles).slice(0, MAX_TITLE_TERMS).map(quote);
+  const exclude = clean(exclusions).slice(0, MAX_TITLE_TERMS).map(quote);
+  if (include.length === 0 && exclude.length === 0) {
+    return undefined;
+  }
+  const parts: string[] = [];
+  if (include.length > 0) {
+    parts.push(include.length > 1 ? `(${include.join(" OR ")})` : include[0]);
+  }
+  for (const term of exclude) {
+    parts.push(`NOT ${term}`);
+  }
+  return parts.join(" ");
+}
+
+export type ParameterResolver = (
+  type: UnipileSearchParameterType,
+  text: string,
+) => Promise<string | undefined>;
+
+/** Resolves each name to its best-matching LinkedIn id, caching lookups. */
+export function createParameterResolver(accountId: string): ParameterResolver {
+  const cache = new Map<string, Promise<string | undefined>>();
+  return (type, text) => {
+    const key = `${type}:${text.toLowerCase()}`;
+    let pending = cache.get(key);
+    if (!pending) {
+      pending = unipileClient
+        .searchParameters(accountId, type, text, 1)
+        .then((items) => items[0]?.id)
+        .catch((error) => {
+          // A missing filter widens the search; it should not fail the run.
+          console.warn(`[discovery] could not resolve ${type} "${text}":`, error);
+          return undefined;
+        });
+      cache.set(key, pending);
+    }
+    return pending;
+  };
+}
+
+async function resolveAll(
+  resolve: ParameterResolver,
+  type: UnipileSearchParameterType,
+  values: string[],
+): Promise<string[]> {
+  const ids = await Promise.all(clean(values).map((value) => resolve(type, value)));
+  return [...new Set(ids.filter((id): id is string => Boolean(id)))];
+}
+
+/**
+ * Builds the Classic people search body. Company size has no Classic filter
+ * and keywords narrow results too much; the AI fit score judges both.
+ */
+export async function buildSearchBody(
+  criteria: ProspectSearchCriteria,
+  resolve: ParameterResolver,
+): Promise<UnipilePeopleSearchBody> {
+  const body: UnipilePeopleSearchBody = {};
+  const title = titleExpression(criteria.jobTitles, criteria.exclusions);
+  if (title) {
+    body.advanced_keywords = { title };
+  }
+  const [location, industry] = await Promise.all([
+    resolveAll(resolve, "LOCATION", criteria.locations),
+    resolveAll(resolve, "INDUSTRY", criteria.industries),
+  ]);
+  if (location.length > 0) {
+    body.location = location;
+  }
+  if (industry.length > 0) {
+    body.industry = industry;
+  }
+  return body;
+}
+
+/** "https://www.linkedin.com/in/<slug>" from a public identifier or profile URL. */
+export function canonicalProfileUrl(person: Pick<UnipileSearchPerson, "public_identifier" | "profile_url">): string | null {
+  let slug = person.public_identifier?.trim();
+  if (!slug && person.profile_url) {
+    slug = person.profile_url.match(/linkedin\.com\/in\/([^/?#]+)/i)?.[1];
+  }
+  if (!slug) {
+    return null;
+  }
+  try {
+    slug = decodeURIComponent(slug);
+  } catch {
+    // keep as-is
+  }
+  return `https://www.linkedin.com/in/${encodeURIComponent(slug.toLowerCase())}`;
+}
+
+/** "VP Sales at Acme | ex-Foo" → { title: "VP Sales", company: "Acme" }. */
+export function splitHeadline(headline: string | undefined): { title: string; company: string } {
+  const text = (headline ?? "").split(/\s[|•·]\s/)[0]?.trim() ?? "";
+  const match = text.match(/^(.*?)\s+(?:at|@)\s+(.+)$/i);
+  if (match) {
+    return { title: match[1].trim(), company: match[2].trim() };
+  }
+  return { title: text, company: "" };
+}
+
+export function personToRecord(person: UnipileSearchPerson): ProviderProspectRecord | null {
+  const profileUrl = canonicalProfileUrl(person);
+  if (!person.id || !profileUrl) {
+    return null;
+  }
+  const [firstName = "", ...rest] = (person.display_name ?? "").trim().split(/\s+/);
+  const { title, company } = splitHeadline(person.headline);
+  return {
+    provider: UNIPILE_DISCOVERY_PROVIDER,
+    providerProspectId: person.id,
+    linkedinProviderId: person.id,
+    firstName,
+    lastName: rest.join(" "),
+    headline: person.headline?.trim() ?? "",
+    jobTitle: title,
+    company,
+    industry: person.industry?.trim() ?? "",
+    location: person.location?.trim() ?? "",
+    professionalSummary: "",
+    profileUrl,
+    isDemo: false,
+    raw: person,
+  };
+}
+
+export function createUnipileProspectProvider(
+  accountId: string,
+  resolverFactory: (accountId: string) => ParameterResolver = createParameterResolver,
+): ProspectProvider {
+  return {
+    id: UNIPILE_DISCOVERY_PROVIDER,
+    label: "LinkedIn search via Unipile",
+
+    async validateConnection() {
+      try {
+        const account = await unipileClient.getAccount(accountId);
+        if (account.status && !/running|ok/i.test(account.status)) {
+          return {
+            ok: false,
+            message: `Your LinkedIn connection is ${account.status}. Reconnect LinkedIn in Settings.`,
+          };
+        }
+        return { ok: true, message: "LinkedIn account is connected." };
+      } catch (error) {
+        if (error instanceof UnipileError && (error.needsReconnect || error.status === 401 || error.status === 404)) {
+          return {
+            ok: false,
+            message: "Your LinkedIn session expired. Reconnect LinkedIn in Settings, then discover again.",
+          };
+        }
+        return {
+          ok: false,
+          message: `Could not reach Unipile: ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+    },
+
+    async searchProspects(criteria) {
+      const limit = Math.max(criteria.limit, 0);
+      if (limit === 0) {
+        return { records: [], nextCursor: criteria.cursor };
+      }
+      const body = await buildSearchBody(criteria, resolverFactory(accountId));
+      const seen = new Set(criteria.excludeIds ?? []);
+      const records: ProviderProspectRecord[] = [];
+
+      let cursor = criteria.cursor;
+      let exhausted = false;
+      for (let page = 0; page < MAX_PAGES_PER_RUN && records.length < limit; page++) {
+        let result;
+        try {
+          result = await unipileClient.searchPeople(accountId, body, cursor);
+        } catch (error) {
+          // A stale saved cursor: start the search over once.
+          if (page === 0 && cursor && error instanceof UnipileError && error.status === 400) {
+            console.warn("[discovery] saved cursor rejected; restarting search", error.message);
+            cursor = undefined;
+            result = await unipileClient.searchPeople(accountId, body);
+          } else {
+            throw error;
+          }
+        }
+        for (const person of result.data) {
+          const record = personToRecord(person);
+          if (!record || seen.has(record.providerProspectId)) {
+            continue;
+          }
+          seen.add(record.providerProspectId);
+          records.push(record);
+        }
+        if (!result.next_cursor || result.data.length === 0) {
+          exhausted = true;
+          break;
+        }
+        cursor = result.next_cursor;
+      }
+
+      return { records, nextCursor: exhausted ? undefined : cursor };
+    },
+
+    async getProspectDetails() {
+      return null;
+    },
+  };
+}

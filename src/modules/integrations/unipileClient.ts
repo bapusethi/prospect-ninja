@@ -70,6 +70,52 @@ export type UnipilePost = {
   quoted_post?: { text?: string | null } | null;
 };
 
+/** One result of LinkedIn Classic people search. */
+export type UnipileSearchPerson = {
+  object?: "PeopleSearchResult";
+  /** Provider user id, usable for messaging and relation requests. */
+  id: string;
+  member_id?: string;
+  display_name: string;
+  public_identifier?: string;
+  profile_url?: string;
+  location?: string;
+  headline?: string;
+  industry?: string;
+  network_distance?: string | number;
+  keywords_match?: string;
+};
+
+export type UnipileSearchPage<T> = {
+  data: T[];
+  total_count?: number;
+  next_cursor?: string;
+};
+
+/** Body of LinkedIn Classic people search. Filter ids come from `searchParameters`. */
+export type UnipilePeopleSearchBody = {
+  keywords?: string;
+  location?: string[];
+  industry?: string[];
+  network_distance?: number[];
+  advanced_keywords?: {
+    first_name?: string;
+    last_name?: string;
+    /** LinkedIn boolean syntax: `"CEO" OR "Founder" NOT "Intern"`. */
+    title?: string;
+    company?: string;
+    school?: string;
+  };
+};
+
+export type UnipileSearchParameterType = "LOCATION" | "INDUSTRY" | "COMPANY" | "JOB_TITLE";
+
+export type UnipileSearchParameter = {
+  object?: "SearchParameter";
+  id: string;
+  name: string;
+};
+
 export type UnipileAuthLinkInput = {
   redirectUri: string;
   expiresOn: Date;
@@ -94,7 +140,10 @@ async function request<T>(
   method: "GET" | "POST" | "DELETE",
   path: string,
   json?: unknown,
+  options: { retryOnFailure?: boolean } = {},
 ): Promise<T> {
+  // Reads (and read-only POSTs such as search) may be retried; sends may not.
+  const safeToRetry = method === "GET" || options.retryOnFailure === true;
   const apiKey = env.unipileApiKey;
   if (!apiKey) {
     throw new UnipileError("UNIPILE_API_KEY is not set.");
@@ -122,7 +171,7 @@ async function request<T>(
         `Unipile request failed: ${error instanceof Error ? error.message : String(error)}`,
       );
       // Sends are not idempotent; only retry network failures on reads.
-      if (method === "GET" && attempt < MAX_RETRIES) {
+      if (safeToRetry && attempt < MAX_RETRIES) {
         await sleep(1000 * 2 ** attempt);
         continue;
       }
@@ -141,7 +190,7 @@ async function request<T>(
     );
     // 429 means the request was not processed, so a retry is safe for any method.
     const retryable =
-      res.status === 429 || (method === "GET" && res.status >= 500);
+      res.status === 429 || (safeToRetry && res.status >= 500);
     if (retryable && attempt < MAX_RETRIES) {
       const retryAfter = Number.parseInt(res.headers.get("Retry-After") ?? "", 10);
       await sleep(
@@ -224,6 +273,45 @@ export const unipileClient = {
       `${accountPath(accountId)}/inboxes/${LINKEDIN_INBOX}/chats/send`,
       { users_ids: userId, text },
     );
+  },
+
+  /**
+   * LinkedIn Classic people search. Pages with `cursor` (the previous page's
+   * `next_cursor`), sent with the same body; `limit`/`offset` are not supported.
+   * The search is read-only, so it uses POST but is safe to retry.
+   */
+  async searchPeople(
+    accountId: string,
+    body: UnipilePeopleSearchBody,
+    cursor?: string,
+  ): Promise<UnipileSearchPage<UnipileSearchPerson>> {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+    const result = await request<Partial<UnipileSearchPage<UnipileSearchPerson>>>(
+      "POST",
+      `${accountPath(accountId)}/linkedin/search/people${query}`,
+      body,
+      { retryOnFailure: true },
+    );
+    return {
+      data: result.data ?? [],
+      total_count: result.total_count,
+      next_cursor: result.next_cursor || undefined,
+    };
+  },
+
+  /** Looks up LinkedIn ids for search filters (e.g. LOCATION "Melbourne"). */
+  async searchParameters(
+    accountId: string,
+    type: UnipileSearchParameterType,
+    keywords: string,
+    limit = 5,
+  ): Promise<UnipileSearchParameter[]> {
+    const params = new URLSearchParams({ type, keywords, limit: String(limit) });
+    const result = await request<{ data?: UnipileSearchParameter[] }>(
+      "GET",
+      `${accountPath(accountId)}/linkedin/search/parameters?${params}`,
+    );
+    return result.data ?? [];
   },
 
   /** Sends a connection request with an optional note. */

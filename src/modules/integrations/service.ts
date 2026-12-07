@@ -79,13 +79,21 @@ export async function getLinkedInConnection(userId: string) {
   };
 }
 
-export async function getActiveProvider(userId: string): Promise<LinkedInProvider> {
-  // A linked LinkedIn account always wins: users send as themselves.
+/** The user's Unipile account id (acc_...) when their LinkedIn link is live, else null. */
+export async function getLiveUnipileAccountId(userId: string): Promise<string | null> {
   const unipile = await prisma.integrationConnection.findUnique({
     where: { userId_provider: { userId, provider: UNIPILE_PROVIDER } },
   });
-  if (unipile?.externalAccountId && isUnipileLive(unipile)) {
-    return createUnipileProvider(unipile.externalAccountId);
+  return unipile?.externalAccountId && isUnipileLive(unipile)
+    ? unipile.externalAccountId
+    : null;
+}
+
+export async function getActiveProvider(userId: string): Promise<LinkedInProvider> {
+  // A linked LinkedIn account always wins: users send as themselves.
+  const accountId = await getLiveUnipileAccountId(userId);
+  if (accountId) {
+    return createUnipileProvider(accountId);
   }
 
   await ensureDefaultConnection(userId);

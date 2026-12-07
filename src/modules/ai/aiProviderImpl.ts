@@ -12,6 +12,16 @@ import {
 import { anthropic } from "@ai-sdk/anthropic";
 import { openai } from "@ai-sdk/openai";
 import { DRAFT_JSON_SCHEMA } from "@/modules/ai/draftSchema";
+import {
+  buildFitPrompt,
+  FIT_JSON_SCHEMA,
+  FIT_SYSTEM_PROMPT,
+  normalizeFitOutput,
+  type FitBatchResult,
+  type FitCampaign,
+  type FitCandidate,
+  type FitModelOutput,
+} from "@/modules/ai/fit";
 import { env } from "@/lib/env";
 import { AI_SYSTEM_PROMPT, buildFactPack } from "@/modules/ai/facts";
 import { parseAiDraftOutput } from "@/modules/ai/output";
@@ -22,6 +32,7 @@ export type AiProviderName = "openai" | "anthropic";
 
 // The schema file is library-agnostic; give it the AI SDK's types here.
 const draftSchema = jsonSchema<AiDraftOutput>(DRAFT_JSON_SCHEMA);
+const fitSchema = jsonSchema<FitModelOutput>(FIT_JSON_SCHEMA);
 
 const PROVIDERS: Record<
   AiProviderName,
@@ -160,6 +171,39 @@ export class AIProviderImpl implements AiProvider {
       provider: this.id,
       model: this.model,
       demo: false
+    };
+  }
+
+  async scoreFitBatch(
+    campaign: FitCampaign,
+    candidates: FitCandidate[],
+  ): Promise<FitBatchResult> {
+    const started = Date.now();
+    if (candidates.length === 0) {
+      return { results: [], missingKeys: [], provider: this.id, model: this.model, demo: false, latencyMs: 0 };
+    }
+    let completion;
+    try {
+      completion = await generateText({
+        model: PROVIDERS[this.id].languageModel(this.model),
+        temperature: this.id === "openai" ? 0 : undefined,
+        instructions: FIT_SYSTEM_PROMPT,
+        prompt: buildFitPrompt(campaign, candidates),
+        output: Output.object({ schema: fitSchema, name: "prospect_fit_scores" }),
+      });
+    } catch (error) {
+      throw toProviderError(error, this.label, this.model);
+    }
+    return {
+      ...normalizeFitOutput(completion.output, candidates),
+      provider: this.id,
+      model: this.model,
+      demo: false,
+      usage: {
+        inputTokens: completion.usage.inputTokens,
+        outputTokens: completion.usage.outputTokens,
+      },
+      latencyMs: Date.now() - started,
     };
   }
 

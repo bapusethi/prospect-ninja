@@ -1,6 +1,7 @@
 generator nextAdmin {
-    provider              = "next-admin-generator-prisma"
-  }
+  provider = "next-admin-generator-prisma"
+}
+
 generator client {
   provider = "prisma-client-js"
 }
@@ -19,15 +20,17 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  campaigns          Campaign[]
-  connections        IntegrationConnection[]
-  prospects          Prospect[]
-  leads              Lead[]
-  leadOutreaches     LeadOutreach[]
-  leadOutreachEvents LeadOutreachEvent[]
-  auditEvents        MessageAuditEvent[]
-  leadReplyStatuses  LeadReplyStatus[]
-  approvalUsage      ApprovalUsage[]
+  campaigns           Campaign[]
+  connections         IntegrationConnection[]
+  prospects           Prospect[]
+  leads               Lead[]
+  leadOutreaches      LeadOutreach[]
+  leadOutreachEvents  LeadOutreachEvent[]
+  auditEvents         MessageAuditEvent[]
+  leadReplyStatuses   LeadReplyStatus[]
+  approvalUsage       ApprovalUsage[]
+  prospectEvaluations ProspectEvaluation[]
+  aiScoringBatches    AiScoringBatch[]
 }
 
 model Campaign {
@@ -39,12 +42,18 @@ model Campaign {
   icp                Json
   isActive           Boolean  @default(true)
   dailyDiscoverLimit Int      @default(15)
+  /// AI fit score (1-100) a candidate needs to become a prospect.
+  minMatchScore      Int      @default(50)
+  /// Unipile next_cursor where the next discovery run resumes; null starts over.
+  discoveryCursor    String?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
-  prospects     Prospect[]
-  discoveryRuns DiscoveryRun[]
-  messages      OutreachMessage[]
+  prospects      Prospect[]
+  discoveryRuns  DiscoveryRun[]
+  messages       OutreachMessage[]
+  evaluations    ProspectEvaluation[]
+  scoringBatches AiScoringBatch[]
 
   @@index([userId])
 }
@@ -96,7 +105,8 @@ model Prospect {
   rawProfile           Json
   discoveredAt         DateTime  @default(now())
 
-  messages OutreachMessage[]
+  messages    OutreachMessage[]
+  evaluations ProspectEvaluation[]
 
   @@unique([userId, linkedinUrl])
   @@unique([userId, provider, externalId])
@@ -115,7 +125,73 @@ model DiscoveryRun {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
+  evaluations    ProspectEvaluation[]
+  scoringBatches AiScoringBatch[]
+
   @@unique([campaignId, runDate])
+}
+
+/// One AI call that scored a batch of discovery candidates. Kept for cost accounting.
+model AiScoringBatch {
+  id             String        @id @default(cuid())
+  userId         String
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaignId     String
+  campaign       Campaign      @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  discoveryRunId String?
+  discoveryRun   DiscoveryRun? @relation(fields: [discoveryRunId], references: [id], onDelete: SetNull)
+  aiProvider     String
+  aiModel        String
+  candidateCount Int
+  inputTokens    Int?
+  outputTokens   Int?
+  latencyMs      Int?
+  /// ok | partial (some candidates missing from the output) | failed
+  status         String
+  error          String?
+  createdAt      DateTime      @default(now())
+
+  evaluations ProspectEvaluation[]
+
+  @@index([campaignId, createdAt])
+  @@index([userId, createdAt])
+}
+
+/// The AI's verdict on one discovery candidate for one campaign. Every candidate is kept, added or not.
+model ProspectEvaluation {
+  id             String          @id @default(cuid())
+  userId         String
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaignId     String
+  campaign       Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  discoveryRunId String?
+  discoveryRun   DiscoveryRun?   @relation(fields: [discoveryRunId], references: [id], onDelete: SetNull)
+  batchId        String?
+  batch          AiScoringBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  /// Discovery provider id, e.g. "unipile".
+  source         String
+  externalId     String
+  linkedinUrl    String
+  fullName       String
+  headline       String?
+  jobTitle       String?
+  company        String?
+  location       String?
+  rawProfile     Json
+  /// 1-100; 0 for candidates excluded before scoring.
+  score          Int
+  reasons        Json
+  minScoreAtEval Int
+  /// added | qualified (passed, waiting for quota) | below_threshold | excluded | stale
+  decision       String
+  prospectId     String?
+  prospect       Prospect?       @relation(fields: [prospectId], references: [id], onDelete: SetNull)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@unique([campaignId, externalId])
+  @@index([campaignId, decision, score])
+  @@index([userId, createdAt])
 }
 
 model OutreachMessage {
@@ -287,7 +363,6 @@ model LeadReplyStatus {
   @@unique([userId, linkedinProviderId])
   @@index([userId, status])
 }
-
 
 /// Campaign-message approvals per user per UTC day (spec 001, DAL-1).
 /// A new UTC day has no row yet, so the count starts again at 0.

@@ -1,6 +1,59 @@
 import { parseAiDraftOutput } from "@/modules/ai/output";
 import { buildFactPack, objectiveRequestsMeeting } from "@/modules/ai/facts";
+import {
+  normalizeFitOutput,
+  type FitBatchResult,
+  type FitCampaign,
+  type FitCandidate,
+} from "@/modules/ai/fit";
 import type { AiProvider, DraftContext, GeneratedDraft } from "@/modules/ai/types";
+
+function hits(text: string, terms: string[]): string[] {
+  const haystack = text.toLowerCase();
+  return terms.filter((term) => term.trim() && haystack.includes(term.trim().toLowerCase()));
+}
+
+/** Rule-based stand-in for the AI fit score, so demo mode makes no API calls. */
+export function demoFitScore(
+  campaign: FitCampaign,
+  candidate: FitCandidate,
+): { score: number; reasons: string[] } {
+  const role = [candidate.jobTitle, candidate.headline].filter(Boolean).join(" ");
+  const everything = [role, candidate.company, candidate.industry, candidate.location, candidate.summary]
+    .filter(Boolean)
+    .join(" ");
+  const excluded = hits(everything, campaign.exclusions);
+  if (excluded.length > 0) {
+    return { score: 5, reasons: [`Matches exclusion ${excluded.join(", ")}.`] };
+  }
+  // Mirrors the old keyword rule: any one matching field clears the default
+  // minimum of 50; no match at all stays below it.
+  let score = 35;
+  const reasons: string[] = [];
+  const title = hits(role, campaign.jobTitles);
+  if (title.length > 0) {
+    score += 40;
+    reasons.push(`Title matches ${title.join(", ")}.`);
+  }
+  const industry = hits([candidate.industry, candidate.headline].filter(Boolean).join(" "), campaign.industries);
+  if (industry.length > 0) {
+    score += 20;
+    reasons.push(`Industry matches ${industry.join(", ")}.`);
+  }
+  const location = campaign.locations.filter((term) =>
+    (candidate.location ?? "").toLowerCase().includes((term.split(",")[0] ?? term).trim().toLowerCase()),
+  );
+  if (location.length > 0) {
+    score += 20;
+    reasons.push(`Location matches ${location.join(", ")}.`);
+  }
+  const keywords = hits(everything, campaign.keywords);
+  if (keywords.length > 0) {
+    score += 10;
+    reasons.push(`Keywords match ${keywords.join(", ")}.`);
+  }
+  return { score: Math.min(score, 100), reasons: reasons.length > 0 ? reasons : ["No targeting field matched."] };
+}
 
 export class DemoAiProvider implements AiProvider {
   id = "demo";
@@ -107,6 +160,20 @@ export class DemoAiProvider implements AiProvider {
       provider: this.id,
       model: this.model,
       demo: true,
+    };
+  }
+
+  async scoreFitBatch(campaign: FitCampaign, candidates: FitCandidate[]): Promise<FitBatchResult> {
+    const output = {
+      results: candidates.map((candidate) => ({ key: candidate.key, ...demoFitScore(campaign, candidate) })),
+    };
+    return {
+      ...normalizeFitOutput(output, candidates),
+      provider: this.id,
+      model: this.model,
+      demo: true,
+      usage: { inputTokens: 0, outputTokens: 0 },
+      latencyMs: 0,
     };
   }
 }

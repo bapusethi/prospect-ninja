@@ -52,7 +52,7 @@ export const discoverCampaign = inngest.createFunction(
     id: "discover-campaign",
     triggers: [campaignDiscoverRequested],
     retries: 3,
-    // Keep provider (RocketReach) load bounded.
+    // Keep LinkedIn searches and AI scoring load bounded.
     concurrency: { limit: 2 },
   },
   async ({ event, step }) => {

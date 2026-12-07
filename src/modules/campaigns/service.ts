@@ -4,6 +4,7 @@ import {
   campaignInputSchema,
   campaignStatusSchema,
   clampDailyLimit,
+  clampMinMatchScore,
   companySizeBounds,
   parseIcp,
   type CampaignInput,
@@ -27,7 +28,7 @@ function hasTargeting(icp: ParsedIcp): boolean {
 
 /**
  * The form has no targeting fields, so fill them from the description with
- * OpenAI: discovery (RocketReach query + scoring) and message generation read them.
+ * OpenAI: discovery (LinkedIn search filters + AI fit scoring) and message generation read them.
  */
 async function withTargeting(
   description: string,
@@ -118,6 +119,7 @@ export async function createCampaign(userId: string, input: CampaignInput) {
       description: data.description,
       isActive: data.isActive,
       dailyDiscoverLimit: clampDailyLimit(data.dailyDiscoverLimit),
+      minMatchScore: clampMinMatchScore(data.minMatchScore),
       icp: icpForStorage(icp),
     },
   });
@@ -136,15 +138,31 @@ export async function updateCampaign(
   const icp = await withTargeting(data.description, data.icp, {
     descriptionChanged: data.description !== existing.description,
   });
-  return prisma.campaign.update({
-    where: { id },
-    data: {
-      name: data.name,
-      description: data.description,
-      isActive: data.isActive,
-      dailyDiscoverLimit: clampDailyLimit(data.dailyDiscoverLimit),
-      icp: icpForStorage(icp),
-    },
+  const storedIcp = icpForStorage(icp);
+  const targetingChanged =
+    data.description !== existing.description ||
+    JSON.stringify(parseIcp(storedIcp)) !== JSON.stringify(existing.icp);
+  return prisma.$transaction(async (tx) => {
+    if (targetingChanged) {
+      // Candidates scored against the old targeting no longer qualify, and the
+      // saved search position belongs to the old search.
+      await tx.prospectEvaluation.updateMany({
+        where: { campaignId: id, decision: "qualified" },
+        data: { decision: "stale" },
+      });
+    }
+    return tx.campaign.update({
+      where: { id },
+      data: {
+        name: data.name,
+        description: data.description,
+        isActive: data.isActive,
+        dailyDiscoverLimit: clampDailyLimit(data.dailyDiscoverLimit),
+        minMatchScore: clampMinMatchScore(data.minMatchScore ?? existing.minMatchScore),
+        icp: storedIcp,
+        ...(targetingChanged ? { discoveryCursor: null } : {}),
+      },
+    });
   });
 }
 

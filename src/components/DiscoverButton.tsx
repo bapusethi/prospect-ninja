@@ -22,6 +22,11 @@ export function DiscoverButton({ campaignId }: { campaignId: string }) {
         skippedDuplicates: number;
         demo?: boolean;
         draftsQueued?: boolean;
+        evaluated?: number;
+        belowThreshold?: number;
+        backlogUsed?: number;
+        minMatchScore?: number;
+        quotaReached?: boolean;
       };
     };
     setPending(false);
@@ -29,14 +34,24 @@ export function DiscoverButton({ campaignId }: { campaignId: string }) {
       setMessage(data.error ?? "Discovery failed.");
       return;
     }
-    const extra = data.result?.demo
-      ? " Demo provider — sample data only."
+    const result = data.result;
+    if (result?.quotaReached) {
+      setMessage("Today's prospect limit for this campaign is already reached.");
+      router.refresh();
+      return;
+    }
+    const extra = result?.demo
+      ? " Demo data — connect LinkedIn in Settings to search real people."
       : "";
+    const scoring =
+      result?.evaluated || result?.backlogUsed
+        ? ` AI scored ${result.evaluated ?? 0} new ${result.evaluated === 1 ? "person" : "people"}; ${result.belowThreshold ?? 0} scored below ${result.minMatchScore ?? 50}.${result.backlogUsed ? ` ${result.backlogUsed} came from earlier qualified matches.` : ""}`
+        : "";
     const drafts = data.result?.draftsQueued
       ? " Drafting messages in the background — refresh in a moment."
       : "";
     setMessage(
-      `Added ${data.result?.added ?? 0} prospects (${data.result?.skippedDuplicates ?? 0} duplicates skipped).${drafts}${extra}`,
+      `Added ${result?.added ?? 0} prospects (${result?.skippedDuplicates ?? 0} duplicates skipped).${scoring}${drafts}${extra}`,
     );
     router.refresh();
   }
