@@ -3,6 +3,8 @@ import { env } from "@/lib/env";
 import { DRAFT_JSON_SCHEMA } from "@/modules/ai/draftSchema";
 import { AI_SYSTEM_PROMPT, buildFactPack } from "@/modules/ai/facts";
 import { parseAiDraftOutput } from "@/modules/ai/output";
+import { AIProviderImpl } from "@/modules/ai/aiProviderImpl";
+import type { FitCampaign, FitCandidate } from "@/modules/ai/fit";
 import type { AiProvider, DraftContext, GeneratedDraft } from "@/modules/ai/types";
 
 // Cap on how much of the raw model output is echoed back in an error.
@@ -19,6 +21,11 @@ export class OpenAIProvider implements AiProvider {
   id = "openai";
   label = "OpenAI";
   model = env.openaiModel;
+
+  /** Fit scoring has no legacy implementation; it uses the AI SDK provider for OpenAI. */
+  scoreFitBatch(campaign: FitCampaign, candidates: FitCandidate[]) {
+    return new AIProviderImpl("openai").scoreFitBatch(campaign, candidates);
+  }
 
   async generate(context: DraftContext): Promise<GeneratedDraft> {
     if (!env.openaiApiKey) {

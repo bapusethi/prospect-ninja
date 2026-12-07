@@ -28,6 +28,12 @@ export type ProviderProspectRecord = {
   professionalSummary: string;
   profileUrl: string;
   isDemo: boolean;
+  /** The LinkedIn headline, when the provider returns one. */
+  headline?: string;
+  /** LinkedIn provider user id (Unipile), saved so sending can skip a profile lookup. */
+  linkedinProviderId?: string;
+  /** The provider's raw result, kept on the prospect and its evaluation. */
+  raw?: unknown;
 };
 
 export type ProspectMatch = {

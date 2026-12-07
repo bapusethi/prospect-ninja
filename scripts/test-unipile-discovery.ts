@@ -1,0 +1,245 @@
+/**
+ * Offline tests for Unipile LinkedIn discovery and AI fit-output handling.
+ * Stubs globalThis.fetch: no API key, database or LinkedIn searches needed.
+ * Run: npm run test:unipile-discovery
+ */
+export {};
+
+process.env.UNIPILE_API_KEY = "test-key";
+
+type Call = { url: string; method: string; body?: unknown };
+type Reply = { status: number; body: unknown };
+
+const calls: Call[] = [];
+let replies: Array<Reply | ((call: Call) => Reply)> = [];
+
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const call: Call = {
+    url: String(input),
+    method: init?.method ?? "GET",
+    body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+  };
+  calls.push(call);
+  const next = replies.shift();
+  if (!next) {
+    throw new Error(`Unexpected fetch: ${call.method} ${call.url}`);
+  }
+  const reply = typeof next === "function" ? next(call) : next;
+  return new Response(JSON.stringify(reply.body), { status: reply.status });
+}) as typeof fetch;
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new Error(`FAIL: ${message}`);
+  }
+}
+
+function person(n: number, overrides: Record<string, unknown> = {}) {
+  return {
+    object: "PeopleSearchResult" as const,
+    id: `ACoAA${n}`,
+    display_name: `Person${n} Middle Last${n}`,
+    public_identifier: `Person-${n}`,
+    profile_url: `https://www.linkedin.com/in/Person-${n}`,
+    headline: `Head of Sales at Company ${n} | Speaker`,
+    location: "Sydney, New South Wales, Australia",
+    industry: "Software Development",
+    network_distance: "SECOND_DEGREE",
+    product: "classic",
+    ...overrides,
+  };
+}
+
+function page(from: number, count: number, nextCursor?: string): Reply {
+  return {
+    status: 200,
+    body: {
+      data: Array.from({ length: count }, (_, i) => person(from + i)),
+      ...(nextCursor ? { next_cursor: nextCursor } : {}),
+    },
+  };
+}
+
+const criteria = {
+  jobTitles: ["Head of Sales", " VP Sales ", "Head of Sales"],
+  industries: ["SaaS", "Unknown industry"],
+  locations: ["Sydney, Australia"],
+  companySize: "11-50",
+  keywords: ["software"],
+  exclusions: ["Recruiter"],
+  limit: 10,
+};
+
+async function main() {
+  const {
+    buildSearchBody,
+    canonicalProfileUrl,
+    createUnipileProspectProvider,
+    personToRecord,
+    splitHeadline,
+    titleExpression,
+    MAX_PAGES_PER_RUN,
+  } = await import("../src/modules/discovery/unipileProvider");
+  const { normalizeFitOutput, chunk, mapWithConcurrency } = await import("../src/modules/ai/fit");
+
+  // Title expression.
+  assert(
+    titleExpression(criteria.jobTitles, criteria.exclusions) ===
+      '("Head of Sales" OR "VP Sales") NOT "Recruiter"',
+    `title expression, got ${titleExpression(criteria.jobTitles, criteria.exclusions)}`,
+  );
+  assert(titleExpression(["CEO"], []) === '"CEO"', "single title is not wrapped");
+  assert(titleExpression([], []) === undefined, "no titles → no filter");
+
+  // Filter ids: resolved ones kept, unresolved dropped, keywords/size not sent.
+  const resolved: Record<string, string> = {
+    "LOCATION:sydney, australia": "104769905",
+    "INDUSTRY:saas": "4",
+  };
+  const body = await buildSearchBody(criteria, async (type, text) => resolved[`${type}:${text.toLowerCase()}`]);
+  assert(JSON.stringify(body.location) === '["104769905"]', "location id");
+  assert(JSON.stringify(body.industry) === '["4"]', "unresolved industry dropped");
+  assert(body.keywords === undefined, "keywords are not sent");
+  assert(body.advanced_keywords?.title?.includes('NOT "Recruiter"'), "title filter set");
+
+  // Record mapping.
+  const record = personToRecord(person(7));
+  assert(record, "record mapped");
+  assert(record.provider === "unipile" && record.providerProspectId === "ACoAA7", "ids");
+  assert(record.linkedinProviderId === "ACoAA7", "provider id kept for sending");
+  assert(record.firstName === "Person7" && record.lastName === "Middle Last7", "name split");
+  assert(record.jobTitle === "Head of Sales" && record.company === "Company 7", "title/company from headline");
+  assert(record.profileUrl === "https://www.linkedin.com/in/person-7", `canonical url, got ${record.profileUrl}`);
+  assert(record.headline === "Head of Sales at Company 7 | Speaker", "headline kept");
+  assert(personToRecord(person(8, { public_identifier: undefined, profile_url: undefined })) === null, "no url → skipped");
+  assert(
+    canonicalProfileUrl({ profile_url: "https://www.linkedin.com/in/J%C3%B6rg-X/?trk=1" }) ===
+      "https://www.linkedin.com/in/j%C3%B6rg-x",
+    "url from profile_url, decoded and re-encoded",
+  );
+  assert(splitHeadline("Founder @ Acme").company === "Acme", "@ headline");
+  assert(splitHeadline("Independent consultant").company === "", "headline without company");
+
+  // Search: parameter lookups, then pages until the limit, cursor passed along.
+  const provider = createUnipileProspectProvider("acc_123");
+  calls.length = 0;
+  replies = [
+    // LOCATION and INDUSTRY lookups (one per distinct value)
+    (call) => ({
+      status: 200,
+      body: {
+        data: call.url.includes("keywords=Sydney")
+          ? [{ id: "104769905", name: "Sydney" }]
+          : call.url.includes("keywords=SaaS")
+            ? [{ id: "4", name: "Software Development" }]
+            : [],
+      },
+    }),
+    (call) => ({
+      status: 200,
+      body: {
+        data: call.url.includes("keywords=Sydney")
+          ? [{ id: "104769905", name: "Sydney" }]
+          : call.url.includes("keywords=SaaS")
+            ? [{ id: "4", name: "Software Development" }]
+            : [],
+      },
+    }),
+    (call) => ({ status: 200, body: { data: call.url.includes("keywords=SaaS") ? [{ id: "4", name: "Software" }] : [] } }),
+    page(0, 6, "c1"),
+    page(6, 6, "c2"),
+  ];
+  const first = await provider.searchProspects({ ...criteria, excludeIds: ["ACoAA2"] });
+  const lookups = calls.filter((c) => c.url.includes("/linkedin/search/parameters"));
+  const searches = calls.filter((c) => c.url.includes("/linkedin/search/people"));
+  assert(lookups.length === 3, `3 parameter lookups, got ${lookups.length}`);
+  assert(lookups.every((c) => c.url.startsWith("https://api.unipile.com/v2/acc_123/linkedin/search/parameters?type=")), "lookup url");
+  assert(searches.length === 2, `2 search pages, got ${searches.length}`);
+  assert(searches[0].method === "POST" && !searches[0].url.includes("cursor="), "first page has no cursor");
+  assert(searches[1].url.endsWith("/linkedin/search/people?cursor=c1"), "second page uses next_cursor");
+  assert(JSON.stringify(searches[0].body) === JSON.stringify(searches[1].body), "same body on every page");
+  assert(first.records.length === 11, `12 people minus 1 excluded, got ${first.records.length}`);
+  assert(first.nextCursor === "c2", "returns the cursor for the next run");
+
+  // Resume from a saved cursor; the last page ends the search.
+  calls.length = 0;
+  replies = [
+    { status: 200, body: { data: [{ id: "1", name: "Sydney" }] } },
+    { status: 200, body: { data: [{ id: "4", name: "Software" }] } },
+    { status: 200, body: { data: [] } },
+    page(12, 3),
+  ];
+  const resumed = await provider.searchProspects({ ...criteria, cursor: "c2" });
+  assert(calls.at(-1)?.url.endsWith("?cursor=c2"), "resumes from saved cursor");
+  assert(resumed.records.length === 3 && resumed.nextCursor === undefined, "exhausted search has no cursor");
+
+  // Page cap protects the LinkedIn account.
+  calls.length = 0;
+  replies = [
+    { status: 200, body: { data: [] } },
+    { status: 200, body: { data: [] } },
+    { status: 200, body: { data: [] } },
+    ...Array.from({ length: MAX_PAGES_PER_RUN }, (_, i) => page(100 + i * 2, 2, `x${i + 1}`)),
+  ];
+  const capped = await provider.searchProspects({ ...criteria, limit: 1000 });
+  assert(calls.filter((c) => c.url.includes("/search/people")).length === MAX_PAGES_PER_RUN, "page cap");
+  assert(capped.nextCursor === `x${MAX_PAGES_PER_RUN}`, "capped run keeps the cursor");
+
+  // A rejected saved cursor restarts the search once.
+  calls.length = 0;
+  replies = [
+    { status: 200, body: { data: [] } },
+    { status: 200, body: { data: [] } },
+    { status: 200, body: { data: [] } },
+    { status: 400, body: { title: "Invalid cursor" } },
+    page(0, 2),
+  ];
+  const restarted = await provider.searchProspects({ ...criteria, cursor: "stale" });
+  const restartSearches = calls.filter((c) => c.url.includes("/search/people"));
+  assert(restartSearches.length === 2 && !restartSearches[1].url.includes("cursor="), "restart without cursor");
+  assert(restarted.records.length === 2, "restart returns results");
+
+  // Connection checks.
+  replies = [{ status: 200, body: { id: "acc_123", status: "running" } }];
+  assert((await provider.validateConnection()).ok, "running account is ok");
+  replies = [{ status: 401, body: { detail: "disconnected" } }];
+  const expired = await provider.validateConnection();
+  assert(!expired.ok && expired.message.includes("Reconnect LinkedIn"), "expired session message");
+
+  // AI output normalisation.
+  const candidates = [{ key: "a", name: "A" }, { key: "b", name: "B" }, { key: "c", name: "C" }];
+  const normalized = normalizeFitOutput(
+    {
+      results: [
+        { key: "a", score: 150, reasons: ["  strong  ", "", "x", "y", "z"] },
+        { key: "a", score: 1, reasons: [] },
+        { key: "zzz", score: 90, reasons: [] },
+        { key: "b", score: -3, reasons: [] },
+      ],
+    },
+    candidates,
+  );
+  assert(normalized.results.length === 2, "unknown and duplicate keys ignored");
+  assert(normalized.results[0].score === 100 && normalized.results[1].score === 1, "scores clamped to 1-100");
+  assert(normalized.results[0].reasons.join("|") === "strong|x|y", "reasons trimmed and capped at 3");
+  assert(JSON.stringify(normalized.missingKeys) === '["c"]', "missing key reported");
+  assert(chunk([1, 2, 3, 4, 5], 2).length === 3, "chunk");
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const order = await mapWithConcurrency([30, 10, 20, 5], 2, async (ms, i) => {
+    inFlight += 1;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((r) => setTimeout(r, ms));
+    inFlight -= 1;
+    return i;
+  });
+  assert(order.join(",") === "0,1,2,3" && maxInFlight === 2, "concurrency limit and order");
+
+  console.log("Unipile discovery tests passed.");
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});

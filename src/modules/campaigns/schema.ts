@@ -31,6 +31,8 @@ export const companySizeSchema = z.enum([
 export const toneSchema = z.enum(MESSAGE_TONES);
 
 export const DAILY_PROSPECT_LIMIT = 15;
+/** Default minimum AI fit score (1-100) for a candidate to become a prospect. */
+export const DEFAULT_MIN_MATCH_SCORE = 50;
 
 export const icpSchema = z.object({
   jobTitles: stringList,
@@ -61,6 +63,11 @@ export const campaignInputSchema = z.object({
     .number()
     .transform((value) => clampDailyLimit(value))
     .default(DAILY_PROSPECT_LIMIT),
+  /** 1-100; missing means DEFAULT_MIN_MATCH_SCORE. Clamped when saved. */
+  minMatchScore: z.preprocess(
+    (value) => (value === undefined || value === null || value === "" ? undefined : Number(value)),
+    z.number().int("Minimum match score must be a whole number.").min(1).max(100).optional(),
+  ),
   icp: z.object({
     jobTitles: stringList,
     industries: stringList,
@@ -130,4 +137,11 @@ export function clampDailyLimit(value: number | undefined): number {
     return DAILY_PROSPECT_LIMIT;
   }
   return Math.min(Math.max(Math.trunc(value), 1), DAILY_PROSPECT_LIMIT);
+}
+
+export function clampMinMatchScore(value: number | undefined): number {
+  if (value === undefined || value === null || Number.isNaN(value)) {
+    return DEFAULT_MIN_MATCH_SCORE;
+  }
+  return Math.min(Math.max(Math.trunc(value), 1), 100);
 }
