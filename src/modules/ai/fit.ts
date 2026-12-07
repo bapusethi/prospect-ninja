@@ -21,7 +21,6 @@ export type FitCampaign = {
   keywords: string[];
   exclusions: string[];
   productService?: string;
-  outreachObjective?: string;
 };
 
 export type FitCandidate = {

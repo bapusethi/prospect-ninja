@@ -184,7 +184,6 @@ function fitCampaign(campaign: { name: string; description: string }, icp: Icp):
     keywords: icp.keywords,
     exclusions: icp.exclusions,
     productService: icp.productService,
-    outreachObjective: icp.outreachObjective,
   };
 }
 
