@@ -8,7 +8,6 @@ import { Field, Select, TextArea, TextInput } from "@/components/Field";
 import styles from "./CampaignForm.module.css";
 import {
   DAILY_PROSPECT_LIMIT,
-  DEFAULT_MIN_MATCH_SCORE,
   MESSAGE_TONES,
   type Icp,
 } from "@/modules/campaigns/schema";
@@ -23,7 +22,6 @@ export function CampaignForm({
     description: string;
     isActive: boolean;
     dailyDiscoverLimit: number;
-    minMatchScore: number;
     icp: Icp;
   };
 }) {
@@ -42,7 +40,6 @@ export function CampaignForm({
       description: String(formData.get("description") ?? ""),
       isActive: formData.get("isActive") === "on",
       dailyDiscoverLimit: DAILY_PROSPECT_LIMIT,
-      minMatchScore: Number(formData.get("minMatchScore") ?? DEFAULT_MIN_MATCH_SCORE),
       icp: {
         // Targeting fields are no longer on the form; keep any saved values on edit.
         jobTitles: icp?.jobTitles ?? [],
@@ -150,20 +147,6 @@ export function CampaignForm({
             minLength={5}
             defaultValue={icp?.outreachObjective}
             placeholder="Book a 15-minute intro call"
-          />
-        </Field>
-        <Field
-          label="Minimum AI match score"
-          hint="1–100. The AI scores each LinkedIn result against the campaign description; only people at or above this score become prospects."
-        >
-          <TextInput
-            name="minMatchScore"
-            type="number"
-            min={1}
-            max={100}
-            step={1}
-            required
-            defaultValue={initial?.minMatchScore ?? DEFAULT_MIN_MATCH_SCORE}
           />
         </Field>
         <Field label="Preferred message tone">
