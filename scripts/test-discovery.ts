@@ -1,5 +1,9 @@
 import { prisma } from "../src/lib/db";
-import { createCampaign } from "../src/modules/campaigns/service";
+import { utcDateOnly } from "../src/lib/dates";
+import { createCampaign, updateCampaign } from "../src/modules/campaigns/service";
+import type { FitBatchResult, FitCampaign, FitCandidate } from "../src/modules/ai/fit";
+import type { AiProvider } from "../src/modules/ai/types";
+import type { ProviderProspectRecord } from "../src/modules/discovery/types";
 import type { CampaignInput } from "../src/modules/campaigns/schema";
 import { demoProspectProvider } from "../src/modules/discovery/demoProvider";
 import type { ProspectProvider } from "../src/modules/discovery/types";
@@ -55,8 +59,240 @@ const errorProvider: ProspectProvider = {
   },
 };
 
-// Always use the demo provider here, so a real ROCKETREACH_API_KEY never spends credits in tests.
+// Always use the demo provider here, so a real LinkedIn account never runs searches in tests.
 const demo = demoProspectProvider;
+
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new Error(`FAIL: ${message}`);
+  }
+}
+
+/** 40 people over 4 pages of 10; cursor "p<n>" fetches page n. Score is encoded in the id. */
+function person(n: number): ProviderProspectRecord {
+  return {
+    provider: "stub-linkedin",
+    providerProspectId: `stub-${n}`,
+    firstName: `Stub${n}`,
+    lastName: "Person",
+    headline: `Head of Sales at Company ${n}`,
+    jobTitle: "Head of Sales",
+    company: `Company ${n}`,
+    industry: "",
+    location: "Sydney, Australia",
+    professionalSummary: "",
+    profileUrl: `https://www.linkedin.com/in/stub-person-${n}`,
+    isDemo: false,
+  };
+}
+
+function pagedProvider(log: { cursors: Array<string | undefined> }): ProspectProvider {
+  return {
+    id: "stub-linkedin",
+    label: "Stub LinkedIn",
+    async validateConnection() {
+      return { ok: true, message: "ok" };
+    },
+    async searchProspects(criteria) {
+      log.cursors.push(criteria.cursor);
+      const skip = new Set(criteria.excludeIds ?? []);
+      let page = criteria.cursor ? Number(criteria.cursor.slice(1)) : 0;
+      const records: ProviderProspectRecord[] = [];
+      while (page < 4 && records.length < criteria.limit) {
+        for (let i = 0; i < 10; i++) {
+          const record = person(page * 10 + i);
+          if (!skip.has(record.providerProspectId)) {
+            records.push(record);
+          }
+        }
+        page += 1;
+      }
+      return { records, nextCursor: page < 4 ? `p${page}` : undefined };
+    },
+    async getProspectDetails() {
+      return null;
+    },
+  };
+}
+
+/** Stub AI: person n scores 100 - 2n (n=0 → 100, n=25 → 50, n=39 → 22). */
+function stubAi(options: { omit?: Set<string>; junk?: boolean; failOnCall?: number } = {}) {
+  const state = { calls: 0, sizes: [] as number[] };
+  const ai: AiProvider = {
+    id: "stub-ai",
+    label: "Stub AI",
+    model: "stub-model",
+    async generate() {
+      throw new Error("not used");
+    },
+    async scoreFitBatch(_campaign: FitCampaign, candidates: FitCandidate[]): Promise<FitBatchResult> {
+      state.calls += 1;
+      state.sizes.push(candidates.length);
+      if (options.failOnCall === state.calls) {
+        throw new Error("AI unavailable.");
+      }
+      const results = candidates
+        .filter((c) => !(options.omit?.has(c.key) && state.calls === 1))
+        .map((c) => {
+          const n = Number(c.key.replace("stub-", ""));
+          return { key: c.key, score: 100 - 2 * n, reasons: [`stub ${n}`] };
+        });
+      if (options.junk) {
+        results.push({ key: "not-a-candidate", score: 99, reasons: [] });
+        results.push({ key: candidates[0].key, score: 1, reasons: ["duplicate key"] });
+      }
+      const { normalizeFitOutput } = await import("../src/modules/ai/fit");
+      return {
+        ...normalizeFitOutput({ results }, candidates),
+        provider: "stub-ai",
+        model: "stub-model",
+        demo: false,
+        usage: { inputTokens: 1000, outputTokens: 100 },
+        latencyMs: 5,
+      };
+    },
+  };
+  return { ai, state };
+}
+
+async function resetToday(campaignId: string) {
+  // Simulates the next day: today's run no longer counts against the quota.
+  // Move today's run to the day before the campaign's oldest run.
+  await prisma.$executeRaw`
+    UPDATE "DiscoveryRun"
+    SET "runDate" = (SELECT MIN("runDate") FROM "DiscoveryRun" WHERE "campaignId" = ${campaignId}) - 1
+    WHERE "campaignId" = ${campaignId} AND "runDate" = ${utcDateOnly()}
+  `;
+}
+
+async function aiScoringTests(ownerId: string) {
+  // UAD-2/3/4: 40 candidates, min score 50, quota 15.
+  const log = { cursors: [] as Array<string | undefined> };
+  const provider = pagedProvider(log);
+  const campaign = await createCampaign(ownerId, { ...icp, name: "AI scoring QA", minMatchScore: 50 });
+  assert(campaign.minMatchScore === 50, "min score saved");
+
+  const { ai, state } = stubAi({ junk: true });
+  const day1 = await discoverForCampaign(ownerId, campaign.id, provider, ai);
+  // limit = 2 x 15 = 30 → 3 pages of 10 → 30 candidates → batches 15 + 15.
+  assert(day1.providerReturned === 30, `day1 returned 30, got ${day1.providerReturned}`);
+  assert(state.calls === 2 && state.sizes.join(",") === "15,15", `two batch calls, got ${state.sizes}`);
+  assert(day1.added === 15, `day1 added 15, got ${day1.added}`);
+  assert(day1.evaluated === 30, `evaluated 30, got ${day1.evaluated}`);
+  // n=0..25 score >= 50 (26 people); n=26..29 below.
+  assert(day1.belowThreshold === 4, `4 below threshold, got ${day1.belowThreshold}`);
+  const prospects = await prisma.prospect.findMany({
+    where: { campaignId: campaign.id },
+    orderBy: { matchScore: "desc" },
+  });
+  assert(prospects[0].matchScore === 100 && prospects[14].matchScore === 72, "best 15 added, best first");
+  assert(prospects.every((p) => p.matchScore >= 50), "no prospect below the minimum");
+  const evals = await prisma.prospectEvaluation.findMany({ where: { campaignId: campaign.id } });
+  assert(evals.length === 30, `30 evaluation rows, got ${evals.length}`);
+  const decisions = (d: string) => evals.filter((e) => e.decision === d).length;
+  assert(decisions("added") === 15 && decisions("qualified") === 11 && decisions("below_threshold") === 4,
+    `decisions added/qualified/below = ${decisions("added")}/${decisions("qualified")}/${decisions("below_threshold")}`);
+  assert(evals.every((e) => e.batchId && e.minScoreAtEval === 50), "every evaluation linked to its batch");
+  assert(evals.filter((e) => e.decision === "added").every((e) => e.prospectId), "added rows link the prospect");
+  const junkScore = evals.find((e) => e.externalId === "stub-0")?.score;
+  assert(junkScore === 100, `duplicate key in AI output ignored, got ${junkScore}`);
+  const batches = await prisma.aiScoringBatch.findMany({ where: { campaignId: campaign.id } });
+  assert(batches.length === 2 && batches.every((b) => b.inputTokens === 1000 && b.status === "ok"), "batch accounting");
+  const saved = await prisma.campaign.findUniqueOrThrow({ where: { id: campaign.id } });
+  assert(saved.discoveryCursor === "p3", `cursor saved as p3, got ${saved.discoveryCursor}`);
+
+  // UAD-5 day 2: the 11 qualified leftovers come first; a search for the
+  // shortfall of 4 resumes from the saved cursor; nobody is scored twice.
+  await resetToday(campaign.id);
+  const second = stubAi();
+  const day2 = await discoverForCampaign(ownerId, campaign.id, provider, second.ai);
+  assert(log.cursors[1] === "p3", `day2 resumed from p3, got ${log.cursors[1]}`);
+  assert(day2.backlogUsed === 11, `11 from backlog, got ${day2.backlogUsed}`);
+  // The new page (people 30-39) all score below 50, so only the backlog is added.
+  assert(day2.added === 11 && day2.belowThreshold === 10, `day2 added 11, got ${day2.added}`);
+  assert(second.state.sizes.join(",") === "10", `only the 10 new people scored, got ${second.state.sizes}`);
+  const allEvals = await prisma.prospectEvaluation.count({ where: { campaignId: campaign.id } });
+  assert(allEvals === 40, `40 evaluations after day 2, got ${allEvals}`);
+
+  // Day 3: search exhausted (cursor null), backlog empty, nothing new.
+  await resetToday(campaign.id);
+  const after2 = await prisma.campaign.findUniqueOrThrow({ where: { id: campaign.id } });
+  assert(after2.discoveryCursor === null, "exhausted search clears the cursor");
+  const third = stubAi();
+  const day3 = await discoverForCampaign(ownerId, campaign.id, provider, third.ai);
+  assert(day3.added === 0 && third.state.calls === 0, "no re-scoring of evaluated people");
+
+  // Backlog covering the quota skips the search entirely.
+  const userB = await freshUser("backlog");
+  const campaignB = await createCampaign(userB, { ...icp, name: "AI backlog QA", dailyDiscoverLimit: 5 });
+  const logB = { cursors: [] as Array<string | undefined> };
+  await discoverForCampaign(userB, campaignB.id, pagedProvider(logB), stubAi().ai);
+  await resetToday(campaignB.id);
+  const backlogOnly = await discoverForCampaign(userB, campaignB.id, errorProvider, stubAi().ai);
+  assert(backlogOnly.added === 5 && backlogOnly.backlogUsed === 5, "backlog alone filled the quota, no search");
+
+  // Editing the description clears the cursor and makes the backlog stale.
+  // Run once more after a day so campaign B has a fresh backlog and a cursor.
+  await resetToday(campaignB.id);
+  await discoverForCampaign(userB, campaignB.id, pagedProvider(logB), stubAi().ai);
+  const before = await prisma.prospectEvaluation.count({ where: { campaignId: campaignB.id, decision: "qualified" } });
+  assert(before > 0, "campaign B still has qualified candidates");
+  await updateCampaign(userB, campaignB.id, { ...icp, name: "AI backlog QA", dailyDiscoverLimit: 5, description: "A different description for new targeting." });
+  const staleCount = await prisma.prospectEvaluation.count({ where: { campaignId: campaignB.id, decision: "stale" } });
+  const updatedB = await prisma.campaign.findUniqueOrThrow({ where: { id: campaignB.id } });
+  assert(staleCount === before && updatedB.discoveryCursor === null, "targeting change: stale backlog, cursor cleared");
+  assert(updatedB.minMatchScore === 50, "omitted min score keeps the saved value");
+
+  // A higher minimum adds fewer: min 90 → only n=0..5 qualify.
+  const userHigh = await freshUser("high");
+  const campaignHigh = await createCampaign(userHigh, { ...icp, name: "AI high bar QA", minMatchScore: 90 });
+  const high = await discoverForCampaign(userHigh, campaignHigh.id, pagedProvider({ cursors: [] }), stubAi().ai);
+  assert(high.added === 6, `min 90 adds 6, got ${high.added}`);
+
+  // Omitted keys get one retry in a smaller batch.
+  const userOmit = await freshUser("omit");
+  const campaignOmit = await createCampaign(userOmit, { ...icp, name: "AI omit QA", dailyDiscoverLimit: 5 });
+  const omitted = stubAi({ omit: new Set(["stub-1", "stub-2"]) });
+  await discoverForCampaign(userOmit, campaignOmit.id, pagedProvider({ cursors: [] }), omitted.ai);
+  assert(omitted.state.sizes.join(",") === "10,2", `retry batch of the 2 omitted, got ${omitted.state.sizes}`);
+  const omitBatches = await prisma.aiScoringBatch.findMany({ where: { campaignId: campaignOmit.id }, orderBy: { createdAt: "asc" } });
+  assert(omitBatches[0].status === "partial" && omitBatches[1].status === "ok", "partial batch recorded");
+
+  // An AI failure fails the run, adds nothing and keeps earlier batches.
+  const userFail = await freshUser("fail");
+  const campaignFail = await createCampaign(userFail, { ...icp, name: "AI fail QA" });
+  const failing = stubAi({ failOnCall: 2 });
+  let failed = false;
+  try {
+    await discoverForCampaign(userFail, campaignFail.id, pagedProvider({ cursors: [] }), failing.ai);
+  } catch (error) {
+    failed = error instanceof Error && error.message === "AI unavailable.";
+  }
+  assert(failed, "AI failure propagates");
+  const failProspects = await prisma.prospect.count({ where: { campaignId: campaignFail.id } });
+  const failBatches = await prisma.aiScoringBatch.findMany({ where: { campaignId: campaignFail.id } });
+  const failEvals = await prisma.prospectEvaluation.count({ where: { campaignId: campaignFail.id } });
+  assert(failProspects === 0, "no prospects after AI failure");
+  assert(failBatches.some((b) => b.status === "failed") && failBatches.some((b) => b.status === "ok"), "failed and ok batches recorded");
+  assert(failEvals > 0, "evaluations from the successful batch are kept");
+  const failRun = await prisma.discoveryRun.findFirstOrThrow({ where: { campaignId: campaignFail.id } });
+  assert(failRun.status === "failed", "run marked failed");
+}
+
+const scenarioUsers: string[] = [];
+/** A fresh user per scenario, so one scenario's prospects never dedupe another's. */
+async function freshUser(label: string) {
+  const user = await prisma.user.create({
+    data: {
+      email: `disc-ai-${label}-${Date.now()}-${scenarioUsers.length}@example.com`,
+      name: label,
+      passwordHash: "test-hash",
+    },
+  });
+  scenarioUsers.push(user.id);
+  return user.id;
+}
 
 async function main() {
   const suffix = Date.now().toString();
@@ -198,8 +434,10 @@ async function main() {
     throw new Error("Concurrent totals do not match stored rows.");
   }
 
+  await aiScoringTests(await freshUser("scoring"));
+
   await prisma.user.deleteMany({
-    where: { id: { in: [owner.id, other.id] } },
+    where: { id: { in: [owner.id, other.id, ...scenarioUsers] } },
   });
   console.log("Discovery module tests passed.");
 }

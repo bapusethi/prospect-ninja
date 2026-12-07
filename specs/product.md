@@ -35,7 +35,8 @@ A separate, lighter **Leads CRM** lets users manage their own lead list (manual 
 | Outreach message | One AI draft per prospect, moved through the approval/send state machine. |
 | Lead | A CRM contact the user owns directly, independent of campaigns. |
 | Lead outreach | An AI draft for a lead, one per lead × message type. Tracked, not sent by the app. |
-| Provider | A pluggable adapter: discovery (demo, RocketReach), send (demo, HeyReach, Unipile), AI (demo, OpenAI, Anthropic). |
+| Provider | A pluggable adapter: discovery (demo, Unipile LinkedIn search; RocketReach code kept but unused), send (demo, HeyReach, Unipile), AI (demo, OpenAI, Anthropic). |
+| Prospect evaluation | The AI fit score (1–100) and decision for one discovery candidate in one campaign. Every candidate is kept, added or not. |
 
 ---
 
@@ -47,7 +48,7 @@ A separate, lighter **Leads CRM** lets users manage their own lead list (manual 
 | Data | PostgreSQL via Prisma (`prisma/schema.prisma`) |
 | Auth | Auth.js v5, email + password (bcrypt), JWT sessions |
 | AI | Vercel AI SDK (OpenAI or Anthropic), legacy OpenAI SDK, or local demo templates |
-| Discovery | RocketReach People Search, or demo catalog |
+| Discovery | LinkedIn Classic people search via the user's Unipile account, scored by the AI provider; or demo catalog |
 | LinkedIn send / inbox | Unipile (linked account, webhooks), HeyReach (stub), or demo |
 | Background jobs | Inngest (cron fan-out, per-prospect draft generation); Vercel Cron fallback |
 | Hosting | Vercel + Supabase Postgres |
@@ -88,18 +89,19 @@ These hold everywhere. Changing one requires its own approved spec.
 - **CAMP-1** A campaign has: name (2–120 chars), description (10–1000 chars), active flag, daily discover limit, and an ICP.
 - **CAMP-2** ICP fields: job titles, industries, locations, keywords, exclusions (each ≤ 40 items of ≤ 120 chars); company size (bucket `1-10 | 11-50 | 51-200 | 201-500 | 501+` or exact min/max, exact range wins); product/service (10–2000 chars); outreach objective (5–500); optional sender name; tone (`professional | friendly | conversational | direct`).
 - **CAMP-3** The daily discover limit is clamped to 1–15; missing or invalid values become 15.
+- **CAMP-7** Each campaign has a minimum AI match score from 1 to 100 (default 50). Changing the description or targeting clears the saved search cursor and marks unused qualified candidates `stale` (spec 003).
 - **CAMP-4** When an AI key is configured, the system derives targeting (titles, locations, industry keywords, size range) from the description. It must only return criteria the description states or clearly implies.
 - **CAMP-5** Users can list, view, edit, pause/resume and delete their campaigns. Deleting cascades to prospects, runs and messages.
 - **CAMP-6** A paused campaign is skipped by scheduled discovery and rejects manual discovery with "Campaign is paused."
 
 ### 4.3 Discovery — `DISC`
 
-- **DISC-1** Discovery uses RocketReach when `ROCKETREACH_API_KEY` is set, otherwise the demo catalog (prospects flagged `isDemo`).
+- **DISC-1** Discovery uses LinkedIn Classic people search on the user's own linked Unipile account when that link is live, otherwise the demo catalog (prospects flagged `isDemo`). RocketReach is no longer selected (spec 003).
 - **DISC-2** Before calling a paid provider, the system checks today's remaining quota and returns `quotaReached` without a search if it is zero.
-- **DISC-3** The search requests 2× the remaining quota (demo: 50) and excludes external IDs already stored for this user and provider.
-- **DISC-4** Each result is dropped if it matches any exclusion term, then scored: title +30, industry +25, location (city part) +20, company size +15, keywords +10. Score 0 is dropped. Match reasons are stored.
+- **DISC-3** Qualified candidates from earlier runs are used first. If they do not cover the quota, the search resumes from the campaign's saved cursor and requests 2× the shortfall (demo: 50), skipping people already stored as prospects for this user or already evaluated for this campaign.
+- **DISC-4** A result matching any exclusion term is recorded as `excluded` without an AI call. The rest are scored 1–100 by the AI provider in batches (one call per 15 candidates; demo data uses local rules). Only candidates scoring at or above the campaign's `minMatchScore` (default 50) become prospects, highest score first. Every evaluation and every AI call (tokens, model, latency) is stored (spec 003).
 - **DISC-5** Results are inserted in a transaction holding `pg_advisory_xact_lock(campaignId)`; the `DiscoveryRun` for (campaign, UTC date) tracks the count and status. Insertion stops at the remaining quota (INV-5). Duplicates are counted as `skippedDuplicates` (INV-6).
-- **DISC-6** The response reports: added, skipped duplicates, remaining, daily limit, used today, provider, demo flag, provider-returned count, and whether the provider returned nothing.
+- **DISC-6** The response reports: added, skipped duplicates, remaining, daily limit, used today, provider, demo flag, provider-returned count, whether the provider returned nothing, and the AI scoring counts (evaluated, below threshold, excluded, backlog used, AI calls).
 - **DISC-7** Scheduled discovery runs daily at 08:00 UTC: Inngest fans out one `campaign/discover.requested` event per active campaign (deduped by campaign + day; retries 3; concurrency 2). Vercel Cron `GET /api/jobs/discover` with `Bearer $CRON_SECRET` is the fallback.
 - **DISC-8** Newly added prospects trigger `prospect/draft.requested` events (deduped by prospect). If Inngest is unreachable, discovery still succeeds and drafts can be generated manually.
 - **DISC-9** Users can trigger discovery manually per campaign and see the quota.
@@ -221,7 +223,7 @@ See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `Disc
 
 ## 8. Verification
 
-Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:approval-limit`, `test:impersonation`, `test:rocketreach`. New specs should name the script or manual check that proves each acceptance criterion.
+Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:approval-limit`, `test:impersonation`, `test:rocketreach`, `test:unipile-discovery`. New specs should name the script or manual check that proves each acceptance criterion.
 
 ---
 

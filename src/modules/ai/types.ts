@@ -1,4 +1,5 @@
 import type { AiDraftOutput } from "@/modules/ai/output";
+import type { FitBatchResult, FitCampaign, FitCandidate } from "@/modules/ai/fit";
 
 export type OutreachMessageType =
   | "connection_request"
@@ -43,6 +44,8 @@ export interface AiProvider {
   label: string;
   model: string;
   generate(context: DraftContext): Promise<GeneratedDraft>;
+  /** Rates a batch of discovery candidates 1-100 against a campaign, in one call. */
+  scoreFitBatch(campaign: FitCampaign, candidates: FitCandidate[]): Promise<FitBatchResult>;
 }
 
 export interface MessageGenerator {
