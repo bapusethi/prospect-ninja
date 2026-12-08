@@ -31,7 +31,8 @@ async function main() {
   }
   const icp = parseIcp(campaign.icp);
   console.log(`Campaign: ${campaign.name} (active: ${campaign.isActive}, min score: ${campaign.minMatchScore}, daily limit: ${campaign.dailyDiscoverLimit})`);
-  console.log("Titles:", icp.jobTitles, "| Exclusions:", icp.exclusions, "| Locations:", icp.locations);
+  console.log("Keywords:", icp.keywords, "| Titles:", icp.jobTitles, "| Exclusions:", icp.exclusions);
+  console.log("Locations:", icp.locations, "| Industries:", icp.industries);
   console.log("Saved cursor:", campaign.discoveryCursor ?? "none");
 
   // What happened on earlier runs.
@@ -95,7 +96,7 @@ async function main() {
     }
     return;
   }
-  console.log(`\n${bodies.length} search(es), one per title:`);
+  console.log(`\n${bodies.length} search(es), one per keyword or title:`);
   for (const [i, body] of bodies.entries()) {
     const page = await unipileClient.searchPeople(accountId, body);
     console.log(`\nSearch ${i + 1}: ${JSON.stringify(body)}`);

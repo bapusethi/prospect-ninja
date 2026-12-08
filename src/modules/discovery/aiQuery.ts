@@ -5,24 +5,23 @@ import { env } from "@/lib/env";
 /** One employee-count range: "1-50" or "501+". */
 const SIZE_RANGE = /^(\d+)(?:-(\d+)|\+)$/;
 
-/** LinkedIn's title filter takes at most this many titles (see unipileProvider). */
-export const MAX_DERIVED_TITLES = 12;
+/** Each keyword is its own LinkedIn search (see unipileProvider), so keep few. */
+export const MAX_DERIVED_KEYWORDS = 4;
 
 const TARGETING_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["job_titles", "excluded_titles", "locations", "industries", "company_size"],
+  required: ["keywords", "exclusions", "locations", "industries", "company_size"],
   properties: {
-    job_titles: {
+    keywords: {
       type: "array",
       items: { type: "string" },
-      description:
-        "Current job titles as people write them on LinkedIn, most likely first. At most 12.",
+      description: "1 to 4 short keyword searches, one to three words each, most useful first.",
     },
-    excluded_titles: {
+    exclusions: {
       type: "array",
       items: { type: "string" },
-      description: "Title words or phrases to exclude, only when the description asks for it.",
+      description: "Words or phrases that rule a person out, only when the description asks for it.",
     },
     locations: {
       type: "array",
@@ -43,30 +42,24 @@ const TARGETING_JSON_SCHEMA = {
   },
 };
 
-export const TARGETING_SYSTEM_PROMPT = `You turn a campaign description into LinkedIn people-search targeting.
-The job titles become a LinkedIn title filter: each one is matched as an exact phrase inside a person's current job title. A title nobody writes on their profile finds nobody.
+export const TARGETING_SYSTEM_PROMPT = `You turn a campaign description into LinkedIn people-search filters.
+The search is broad on purpose: an AI later reads every person found and scores how well they fit the campaign description. The filters only need to find the right pool of people; they do not need to pick them exactly.
 
-job_titles:
-- Work out who the people to contact are, then list the titles those people actually hold on LinkedIn.
-- When the description names a role by what it does rather than a real title, translate it. "Hiring managers for software engineers" are the people who run engineering teams and the people who recruit for them: e.g. "Engineering Manager", "Head of Engineering", "CTO", "VP Engineering", "Technical Recruiter", "Talent Acquisition". "Decision makers for marketing tools" → "CMO", "Head of Marketing", "Marketing Director", "VP Marketing".
-- Prefer short core phrases that match many variants: "Recruiter" also matches "Senior Technical Recruiter"; "Talent Acquisition" matches "Talent Acquisition Partner" and "Talent Acquisition Lead".
-- Include common abbreviations and spellings when people use them ("CTO" and "Chief Technology Officer").
-- Never use generic words that are not job titles, such as "Hiring Manager", "Decision Maker" or "Stakeholder", unless the description asks for that exact title.
-- At most 12 titles, most relevant first.
+keywords: 1 to 4 keyword searches. Each one is run as its own LinkedIn search and finds people whose profile (headline, current role, summary) contains those words. Use one to three plain words that the wanted people would have on their own profile: their field, specialty, technology or what they are doing. Do not use job titles or seniority words. Do not put the location or the industry in a keyword: those are separate filters.
 
-excluded_titles: only titles the description says to avoid. Otherwise empty.
+exclusions: only words or phrases the description says to avoid. Otherwise empty.
 
-locations: make ambiguous cities unambiguous by adding the country when it is clear from context.
+locations: only places the description names. Make an ambiguous city unambiguous by adding the country when it is clear from context. Never add a place the description does not name.
 
-industries: the industry of the companies these people work at, as LinkedIn industry names. Empty when the description does not say or imply one. Industries are used to judge fit, not to filter the search.
+industries: the LinkedIn industry names of the companies these people work at, only when the description states or clearly implies them. Use LinkedIn's own industry names.
 
 company_size: a single range in employees, "min-max" or "min+". "less than 50" → ["1-50"], "50 to 200" → ["50-200"], "over 1000" → ["1001+"]. Empty when not given.
 
-Leave a field empty when the description says nothing about it. Do not invent locations, industries or sizes.`;
+Leave a field empty when the description says nothing about it. Never invent criteria.`;
 
 const outputSchema = z.object({
-  job_titles: z.array(z.string()),
-  excluded_titles: z.array(z.string()),
+  keywords: z.array(z.string()),
+  exclusions: z.array(z.string()),
   locations: z.array(z.string()),
   industries: z.array(z.string()),
   company_size: z.array(z.string()),
@@ -91,7 +84,9 @@ export function isAiQueryAvailable(): boolean {
 }
 
 export type DerivedTargeting = {
+  /** Always empty: discovery searches by keyword, and the AI fit score judges roles. */
   jobTitles: string[];
+  keywords: string[];
   exclusions: string[];
   industries: string[];
   locations: string[];
@@ -124,8 +119,9 @@ export function targetingFromOutput(output: TargetingOutput): DerivedTargeting {
     .map((value) => value.replace(/\s+/g, ""))
     .find((value) => SIZE_RANGE.test(value));
   return {
-    jobTitles: cleanList(output.job_titles, MAX_DERIVED_TITLES),
-    exclusions: cleanList(output.excluded_titles, MAX_DERIVED_TITLES),
+    jobTitles: [],
+    keywords: cleanList(output.keywords, MAX_DERIVED_KEYWORDS),
+    exclusions: cleanList(output.exclusions),
     industries: cleanList(output.industries),
     locations: cleanList(output.locations),
     ...parseSizeRange(size),

@@ -150,22 +150,38 @@ async function resolveAll(
   return [...new Set(ids.filter((id): id is string => Boolean(id)))];
 }
 
+/** Most LinkedIn searches one campaign rotates through. */
+export const MAX_SEARCHES = 12;
+
 /**
- * Builds the Classic people search bodies, one per title group: title and
- * location only. Company size has no Classic filter, keywords narrow results
- * too much, and industry applies to the person's employer, so it drops
- * recruiters at agencies and depends on a guessed LinkedIn industry id. The
- * AI fit score judges all three.
+ * Builds the Classic people search bodies: one per keyword (and per title,
+ * when an ICP still has titles), each with the location and industry
+ * filters. Searches stay broad; the AI fit score picks the people. LinkedIn's
+ * OR is unreliable, so keywords and titles are never ORed together.
+ * Company size has no Classic filter; the AI fit score judges it.
  */
 export async function buildSearchBodies(
   criteria: ProspectSearchCriteria,
   resolve: ParameterResolver,
 ): Promise<UnipilePeopleSearchBody[]> {
-  const location = await resolveAll(resolve, "LOCATION", criteria.locations);
-  return titleExpressions(criteria.jobTitles, criteria.exclusions).map((title) => ({
-    ...(title ? { advanced_keywords: { title } } : {}),
-    ...(location.length > 0 ? { location } : {}),
-  }));
+  const [location, industry] = await Promise.all([
+    resolveAll(resolve, "LOCATION", criteria.locations),
+    resolveAll(resolve, "INDUSTRY", criteria.industries),
+  ]);
+  const keywords: Array<string | undefined> = clean(criteria.keywords);
+  if (keywords.length === 0) {
+    keywords.push(undefined);
+  }
+  const titles = titleExpressions(criteria.jobTitles, criteria.exclusions);
+  return keywords
+    .flatMap((keyword) => titles.map((title) => ({ keyword, title })))
+    .slice(0, MAX_SEARCHES)
+    .map(({ keyword, title }) => ({
+      ...(keyword ? { keywords: keyword } : {}),
+      ...(title ? { advanced_keywords: { title } } : {}),
+      ...(location.length > 0 ? { location } : {}),
+      ...(industry.length > 0 ? { industry } : {}),
+    }));
 }
 
 /** "https://www.linkedin.com/in/<slug>" from a public identifier or profile URL. */

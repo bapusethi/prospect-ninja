@@ -111,30 +111,50 @@ async function main() {
   assert(decodeCursor("WyJvbGQiXQ", 3).cursors.every((c) => c === undefined), "cursor from an older version starts over");
   assert(decodeCursor(encodeCursor(position), 2).next === 0, "cursor for other titles starts over");
 
-  // Location ids resolved; industry, keywords and size not sent.
+  // Bodies: one per keyword (and title), each with location and industry ids.
   const resolved: Record<string, string> = {
     "LOCATION:sydney, australia": "104769905",
+    "INDUSTRY:saas": "4",
   };
-  const [body] = await buildSearchBodies(criteria, async (type, text) => resolved[`${type}:${text.toLowerCase()}`]);
+  const resolver = async (type: string, text: string) => resolved[`${type}:${text.toLowerCase()}`];
+  const [body] = await buildSearchBodies(criteria, resolver);
   assert(JSON.stringify(body.location) === '["104769905"]', "location id");
-  assert(body.industry === undefined, "industry is not sent");
-  assert(body.keywords === undefined, "keywords are not sent");
+  assert(JSON.stringify(body.industry) === '["4"]', "industry id, unresolved dropped");
+  assert(body.keywords === "software", "keyword sent");
   assert(body.advanced_keywords?.title?.includes('NOT "Recruiter"'), "title filter set");
+  const byKeyword = await buildSearchBodies(
+    { ...criteria, jobTitles: [], exclusions: [], keywords: ["hiring", "React", "hiring"] },
+    resolver,
+  );
+  assert(
+    JSON.stringify(byKeyword) ===
+      JSON.stringify([
+        { keywords: "hiring", location: ["104769905"], industry: ["4"] },
+        { keywords: "React", location: ["104769905"], industry: ["4"] },
+      ]),
+    `one search per keyword, no title filter, got ${JSON.stringify(byKeyword)}`,
+  );
+  const plain = await buildSearchBodies({ ...criteria, jobTitles: [], exclusions: [], keywords: [], industries: [] }, resolver);
+  assert(JSON.stringify(plain) === '[{"location":["104769905"]}]', "no keywords or titles → one location search");
 
-  // Targeting from the AI answer: titles deduped and capped, size parsed.
-  const { targetingFromOutput, TARGETING_SYSTEM_PROMPT, MAX_DERIVED_TITLES } = await import("../src/modules/discovery/aiQuery");
+  // Targeting from the AI answer: no titles, keywords deduped and capped, size parsed.
+  const { targetingFromOutput, TARGETING_SYSTEM_PROMPT, MAX_DERIVED_KEYWORDS } = await import("../src/modules/discovery/aiQuery");
   const targeting = targetingFromOutput({
-    job_titles: ["Engineering Manager", "engineering manager ", "Head of Engineering", ...Array.from({ length: 20 }, (_, i) => `Title ${i}`)],
-    excluded_titles: [" Intern "],
+    keywords: ["hiring", "Hiring ", "software engineering", "React", "TypeScript", "Node"],
+    exclusions: [" Intern "],
     locations: ["Sydney, Australia"],
     industries: ["Software Development"],
     company_size: ["bad", "51 - 200"],
   });
-  assert(targeting.jobTitles.length === MAX_DERIVED_TITLES, "titles capped for the LinkedIn filter");
-  assert(targeting.jobTitles[0] === "Engineering Manager" && targeting.jobTitles[1] === "Head of Engineering", "titles deduped, order kept");
+  assert(targeting.jobTitles.length === 0, "no job titles derived");
+  assert(
+    JSON.stringify(targeting.keywords) === JSON.stringify(["hiring", "software engineering", "React", "TypeScript"]) &&
+      targeting.keywords.length === MAX_DERIVED_KEYWORDS,
+    `keywords deduped and capped, got ${JSON.stringify(targeting.keywords)}`,
+  );
   assert(JSON.stringify(targeting.exclusions) === '["Intern"]', "exclusions trimmed");
   assert(targeting.companySizeMin === 51 && targeting.companySizeMax === 200, "size range parsed");
-  assert(TARGETING_SYSTEM_PROMPT.includes("Hiring Manager"), "prompt warns against non-title words");
+  assert(!/job_titles|Hiring Manager|Engineering Manager/.test(TARGETING_SYSTEM_PROMPT), "prompt derives no titles and has no role examples to copy");
 
   // Record mapping.
   const record = personToRecord(person(7));
@@ -159,7 +179,9 @@ async function main() {
   assert(splitHeadline("Independent consultant").company === "", "headline without company");
 
   // Search: parameter lookups, then pages until the limit, cursor passed along.
-  const single = { ...criteria, jobTitles: ["Head of Sales"] };
+  // Paging tests use one title search, without keyword or industry lookups.
+  const base = { ...criteria, keywords: [], industries: [] };
+  const single = { ...base, jobTitles: ["Head of Sales"] };
   const one = (cursor: string | null | undefined) => encodeCursor({ next: 0, cursors: [cursor] });
   const provider = createUnipileProspectProvider("acc_123");
   calls.length = 0;
@@ -226,7 +248,7 @@ async function main() {
     page(204, 2, "c1"),
     page(206, 2, "a2"),
   ];
-  const rotated = await provider.searchProspects({ ...criteria, jobTitles: ["A", "B", "C"], exclusions: [], limit: 8 });
+  const rotated = await provider.searchProspects({ ...base, jobTitles: ["A", "B", "C"], exclusions: [], limit: 8 });
   const rotation = calls.filter((c) => c.url.includes("/search/people"));
   const titleOf = (c: Call) => (c.body as { advanced_keywords?: { title?: string } }).advanced_keywords?.title;
   assert(
@@ -241,7 +263,7 @@ async function main() {
   );
   calls.length = 0;
   replies = [{ status: 200, body: { data: [] } }, page(300, 2)];
-  const next = await provider.searchProspects({ ...criteria, jobTitles: ["A", "B", "C"], exclusions: [], limit: 2, cursor: rotated.nextCursor });
+  const next = await provider.searchProspects({ ...base, jobTitles: ["A", "B", "C"], exclusions: [], limit: 2, cursor: rotated.nextCursor });
   const nextSearch = calls.filter((c) => c.url.includes("/search/people"));
   assert(titleOf(nextSearch[0]) === '"C"' && nextSearch[0].url.endsWith("?cursor=c1"), "next run continues the rotation");
   assert(next.nextCursor === encodeCursor({ next: 0, cursors: ["a2", null, null] }), "finished titles stay done");
