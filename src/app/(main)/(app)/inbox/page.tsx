@@ -2,9 +2,10 @@ import Link from "next/link";
 import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
+import { InboxProfileLink } from "@/components/InboxProfileLink";
 import { InboxReplyActions } from "@/components/InboxReplyActions";
 import { PageHeader } from "@/components/PageHeader";
-import { IconInbox, IconLinkedIn } from "@/components/icons";
+import { IconInbox } from "@/components/icons";
 import {
   DATABASE_UNREACHABLE_MESSAGE,
   isPrismaUnavailable,
@@ -15,7 +16,12 @@ import {
   INBOX_STATUSES,
   isInboxStatus,
 } from "@/modules/inbox/constants";
-import { listInboxReplies, type InboxReply } from "@/modules/inbox/service";
+import {
+  listInbox,
+  type InboxConnection,
+  type InboxTab,
+  type InboxThreadSummary,
+} from "@/modules/inbox/service";
 import styles from "./inbox.module.css";
 
 const dateFormat = new Intl.DateTimeFormat("en-US", {
@@ -31,7 +37,15 @@ const TABS = [
     label: INBOX_STATUS_LABELS[status],
     href: `/inbox?status=${status}`,
   })),
+  { key: "connected", label: "Connected", href: "/inbox?status=connected" },
 ] as const;
+
+function parseTab(value: string | undefined): InboxTab | undefined {
+  if (value === "connected") {
+    return value;
+  }
+  return isInboxStatus(value) ? value : undefined;
+}
 
 export default async function InboxPage({
   searchParams,
@@ -40,24 +54,23 @@ export default async function InboxPage({
 }) {
   const user = await requireUser();
   const params = await searchParams;
-  const filter = isInboxStatus(params.status) ? params.status : undefined;
-  const activeTab = filter ?? "all";
-  let result: Awaited<ReturnType<typeof listInboxReplies>> | null = null;
+  const tab = parseTab(params.status);
+  const activeTab = tab ?? "all";
+  let result: Awaited<ReturnType<typeof listInbox>> | null = null;
   try {
-    result = await listInboxReplies(user.id, filter);
+    result = await listInbox(user.id, tab);
   } catch (error) {
     if (!isPrismaUnavailable(error)) {
       throw error;
     }
   }
-  const replies = result?.replies ?? [];
 
   return (
     <>
       <PageHeader
         kicker="Every reply, one place"
         title="Inbox"
-        description="Replies and accepted connections from LinkedIn, ready for your next move."
+        description="Conversations and accepted connections from LinkedIn, ready for your next move."
       />
 
       {!result ? <Banner tone="error">{DATABASE_UNREACHABLE_MESSAGE}</Banner> : null}
@@ -77,36 +90,24 @@ export default async function InboxPage({
 
       {result?.connected ? (
         <>
-          <nav className={styles.tabs} aria-label="Reply status">
-            {TABS.map((tab) => (
+          <nav className={styles.tabs} aria-label="Inbox view">
+            {TABS.map((item) => (
               <Link
-                key={tab.key}
-                href={tab.href}
-                className={`${styles.tab} ${tab.key === activeTab ? styles.tabActive : ""}`}
-                aria-current={tab.key === activeTab ? "page" : undefined}
+                key={item.key}
+                href={item.href}
+                className={`${styles.tab} ${item.key === activeTab ? styles.tabActive : ""}`}
+                aria-current={item.key === activeTab ? "page" : undefined}
               >
-                {tab.label}
-                <span className={styles.count}>{result.counts[tab.key]}</span>
+                {item.label}
+                <span className={styles.count}>{result.counts[item.key]}</span>
               </Link>
             ))}
           </nav>
 
-          {replies.length === 0 ? (
-            <EmptyState
-              icon={<IconInbox size={22} />}
-              title={filter ? `No replies marked ${INBOX_STATUS_LABELS[filter]}` : "No replies yet"}
-              description={
-                filter
-                  ? "Mark a reply with this status and it shows up here."
-                  : "When someone messages your linked LinkedIn account or accepts your connection request, it shows up here."
-              }
-            />
+          {tab === "connected" ? (
+            <ConnectionList connections={result.connections} />
           ) : (
-            <div className={styles.list}>
-              {replies.map((reply) => (
-                <ReplyCard key={reply.id} reply={reply} />
-              ))}
-            </div>
+            <ThreadList threads={result.threads} tab={tab} />
           )}
         </>
       ) : null}
@@ -114,12 +115,83 @@ export default async function InboxPage({
   );
 }
 
-function ReplyCard({ reply }: { reply: InboxReply }) {
-  const isConnection = reply.kind === "connection";
+function ThreadList({
+  threads,
+  tab,
+}: {
+  threads: InboxThreadSummary[];
+  tab: Exclude<InboxTab, "connected"> | undefined;
+}) {
+  if (threads.length === 0) {
+    return (
+      <EmptyState
+        icon={<IconInbox size={22} />}
+        title={tab ? `No conversations marked ${INBOX_STATUS_LABELS[tab]}` : "No conversations yet"}
+        description={
+          tab
+            ? "Mark a conversation with this status and it shows up here."
+            : "When someone messages your linked LinkedIn account, the conversation shows up here."
+        }
+      />
+    );
+  }
+  return (
+    <ul className={styles.threadList}>
+      {threads.map((thread) => (
+        <li key={thread.threadId}>
+          <Link href={`/inbox/${thread.threadId}`} className={styles.threadRow}>
+            <span className={styles.avatar} aria-hidden>
+              {thread.initials}
+            </span>
+            <span className={styles.threadBody}>
+              <span className={styles.threadTop}>
+                <span className={styles.threadName}>{thread.name}</span>
+                {thread.status ? (
+                  <span className={`${styles.pill} ${styles[`pill_${thread.status}`]}`}>
+                    {INBOX_STATUS_LABELS[thread.status]}
+                  </span>
+                ) : null}
+                <time className={styles.threadTime} dateTime={thread.lastAt.toISOString()}>
+                  {dateFormat.format(thread.lastAt)}
+                </time>
+              </span>
+              {thread.headline ? <span className={styles.threadHeadline}>{thread.headline}</span> : null}
+              <span className={styles.threadPreview}>
+                {thread.lastFromMe ? <span className={styles.threadYou}>You: </span> : null}
+                {thread.lastText}
+              </span>
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ConnectionList({ connections }: { connections: InboxConnection[] }) {
+  if (connections.length === 0) {
+    return (
+      <EmptyState
+        icon={<IconInbox size={22} />}
+        title="No accepted connections yet"
+        description="When someone accepts your LinkedIn connection request, they show up here."
+      />
+    );
+  }
+  return (
+    <div className={styles.list}>
+      {connections.map((connection) => (
+        <ConnectionCard key={connection.eventId} connection={connection} />
+      ))}
+    </div>
+  );
+}
+
+function ConnectionCard({ connection }: { connection: InboxConnection }) {
   const meta = [
-    reply.campaignName,
-    reply.sentAt ? `Sent ${dateFormat.format(reply.sentAt)}` : null,
-    `${isConnection ? "Connected" : "Replied"} ${dateFormat.format(reply.receivedAt)}`,
+    connection.campaignName,
+    connection.sentAt ? `Sent ${dateFormat.format(connection.sentAt)}` : null,
+    `Connected ${dateFormat.format(connection.connectedAt)}`,
   ].filter(Boolean);
 
   return (
@@ -127,29 +199,14 @@ function ReplyCard({ reply }: { reply: InboxReply }) {
       <div className={styles.head}>
         <div className={styles.person}>
           <span className={styles.avatar} aria-hidden>
-            {reply.initials}
+            {connection.initials}
           </span>
           <div>
-            <div className={styles.name}>{reply.name}</div>
-            {reply.headline ? <div className={styles.headline}>{reply.headline}</div> : null}
+            <div className={styles.name}>{connection.name}</div>
+            {connection.headline ? <div className={styles.headline}>{connection.headline}</div> : null}
           </div>
         </div>
-        {reply.profileUrl ? (
-          <a
-            className={styles.channel}
-            href={reply.profileUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Open LinkedIn profile"
-            aria-label={`Open ${reply.name}'s LinkedIn profile`}
-          >
-            <IconLinkedIn size={24} />
-          </a>
-        ) : (
-          <span className={styles.channel} title="LinkedIn">
-            <IconLinkedIn size={24} />
-          </span>
-        )}
+        <InboxProfileLink name={connection.name} profileUrl={connection.profileUrl} />
       </div>
 
       <div className={styles.meta}>
@@ -159,30 +216,32 @@ function ReplyCard({ reply }: { reply: InboxReply }) {
             {item}
           </span>
         ))}
-        {reply.status ? (
-          <span className={`${styles.pill} ${styles[`pill_${reply.status}`]}`}>
-            {INBOX_STATUS_LABELS[reply.status]}
+        {connection.status ? (
+          <span className={`${styles.pill} ${styles[`pill_${connection.status}`]}`}>
+            {INBOX_STATUS_LABELS[connection.status]}
           </span>
         ) : null}
       </div>
 
-      {isConnection ? (
+      {connection.threadId ? (
         <p className={styles.connected}>
-          {reply.firstName} accepted your connection request. Send a 1:1 message to start the conversation.
+          {connection.firstName} accepted your connection request and has messaged you.{" "}
+          <Link href={`/inbox/${connection.threadId}`} className={styles.inlineLink}>
+            View conversation
+          </Link>
         </p>
       ) : (
-        <blockquote className={styles.quote}>
-          <div className={styles.quoteLabel}>Reply from {reply.firstName}</div>
-          <p className={styles.quoteText}>{reply.text}</p>
-        </blockquote>
+        <p className={styles.connected}>
+          {connection.firstName} accepted your connection request. Send a 1:1 message to start the conversation.
+        </p>
       )}
 
       <InboxReplyActions
-        key={reply.status ?? "none"}
-        eventId={reply.id}
-        kind={reply.kind}
-        firstName={reply.firstName}
-        status={reply.status}
+        key={connection.status ?? "none"}
+        eventId={connection.eventId}
+        kind="connection"
+        firstName={connection.firstName}
+        status={connection.status}
       />
     </article>
   );

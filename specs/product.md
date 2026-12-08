@@ -158,8 +158,10 @@ draft ──edit──▶ pending_review ──approve──▶ approved ──s
 
 ### 4.9 Inbox — `INBX`
 
-- **INBX-1** The inbox lists, for the user's linked account, inbound messages and accepted connection requests from stored webhook events (latest 200), with name, headline, profile link, text, time, and the originating campaign / send time when matched.
-- **INBX-2** Triage status per LinkedIn member: `interested | not_now | meeting_booked` or none. It is shared by all of that member's items. Counts per status are shown.
+- **INBX-1** The inbox lists, for the user's linked account, one **thread** per LinkedIn member who has messaged us (built from the latest 200 inbound and 200 outbound stored webhook events), newest activity first, with name, headline, status and a preview of the latest message in either direction (ours prefixed "You:").
+- **INBX-4** Each thread opens at `/inbox/:threadId`, where `threadId` is the member's LinkedIn provider id, base64url-encoded. It shows, oldest first: their messages, our messages in the same chats (matched by `chat_id`), our sent campaign message (unless it also arrived as a chat message), and when they accepted our connection request. Unknown, malformed or foreign ids return 404.
+- **INBX-5** Accepted connection requests are listed in a separate **Connected** tab, with the campaign / send time when matched, status, a Message action, and a link to the conversation when that member has also messaged us. They do not appear as threads in the other tabs.
+- **INBX-2** Triage status per LinkedIn member: `interested | not_now | meeting_booked` or none. It is shared by the member's thread and connection. Status tabs filter threads; counts per status (threads) and for Connected are shown.
 - **INBX-3** Users can reply from the inbox: 1–8000 characters, sent as a 1:1 LinkedIn message via Unipile. Expired sessions prompt a reconnect.
 
 ### 4.10 Leads CRM — `LEAD`

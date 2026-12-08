@@ -17,12 +17,15 @@ export function InboxReplyActions({
   kind,
   firstName,
   status: savedStatus,
+  refreshOnSend = false,
 }: {
   eventId: string;
   /** connection: no thread yet, so the button starts a 1:1 chat. */
   kind: "message" | "connection";
   firstName: string;
   status: InboxStatus | null;
+  /** Re-render the page after sending, so a thread view picks up the new message. */
+  refreshOnSend?: boolean;
 }) {
   const isConnection = kind === "connection";
   const noun = isConnection ? "message" : "reply";
@@ -81,6 +84,9 @@ export function InboxReplyActions({
       setText("");
       setOpen(false);
       setSent(true);
+      if (refreshOnSend) {
+        router.refresh();
+      }
     } catch {
       setError("Network error. Try again.");
     } finally {
