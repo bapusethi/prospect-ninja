@@ -163,7 +163,7 @@ Rules for the "message" field (the text the prospect will read):
 - Do not make unsupported claims about the product.
 - Do not ask for a meeting, call, or time unless campaign.objectiveRequestsMeeting is "true".
 - Avoid aggressive sales language.
-- Keep the message crisp: short sentences, one idea each, no filler, no restating a point. Aim for 60 to 120 words; never go over 300 words, whatever the messageType.
+- Keep the message crisp: short sentences, one idea each, no filler, no restating a point. Aim for 200 to 250 words; never go over 300 words, whatever the messageType.
 - Respect campaign.messageType when present:
   - connection_request: short LinkedIn connection note (under 280 characters if possible) that still names the offering in a few words.
   - follow_up: brief follow-up (under 80 words) that references prior outreach intent without inventing a prior conversation.
