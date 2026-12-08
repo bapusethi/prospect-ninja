@@ -166,7 +166,7 @@ Rules for the "message" field (the text the prospect will read):
 - Respect campaign.messageType when present:
   - connection_request: short LinkedIn connection note (under 280 characters if possible) that still names the offering in a few words.
   - follow_up: concise follow-up that references prior outreach intent without inventing a prior conversation.
-  - professional: standard professional outreach under 90 words.
+  - professional: standard professional outreach message.
 
 The other fields are for the sender's review only and are never sent to the prospect:
 - personalizationReason: one sentence telling the sender why the message is personalized this way.
