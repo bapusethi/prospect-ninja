@@ -8,6 +8,8 @@ import { notFound, redirect } from "next/navigation";
 import { getAdminAccess } from "@/lib/admin";
 import { prisma as db } from "@/lib/db";
 import { ImpersonateButton } from "@/components/ImpersonateButton";
+import { TestUnipileConnectionButton } from "@/components/TestUnipileConnectionButton";
+import { UNIPILE_PROVIDER } from "@/modules/integrations/unipileAuth";
 import { impersonationBlockReason } from "@/modules/impersonation/service";
 
 export default async function AdminPage(props: PromisePageProps) {
@@ -33,6 +35,7 @@ export default async function AdminPage(props: PromisePageProps) {
   });
 
   const impersonateTarget = await userDetailTarget(params.nextadmin);
+  const unipileConnectionId = await unipileConnectionDetailTarget(params.nextadmin);
   let disabledReason: string | null = null;
   if (impersonateTarget) {
     disabledReason = impersonationBlockReason(user, impersonateTarget);
@@ -50,9 +53,34 @@ export default async function AdminPage(props: PromisePageProps) {
           disabledReason={disabledReason}
         />
       ) : null}
+      {unipileConnectionId ? (
+        <TestUnipileConnectionButton connectionId={unipileConnectionId} />
+      ) : null}
       <NextAdmin pageLoader={<PageLoader />} {...nextAdminProps} />
     </>
   );
+}
+
+/** `[model, id]` on a record detail page, or null on lists and "new" pages. */
+function detailSegments(param: string | string[] | undefined) {
+  const segments = typeof param === "string" ? [param] : param;
+  if (!segments || segments.length !== 2 || segments[1] === "new") {
+    return null;
+  }
+  return { model: segments[0].toLowerCase(), id: segments[1] };
+}
+
+/** The row id on /admin/integrationConnection/{id} when it's a Unipile row, else null. */
+async function unipileConnectionDetailTarget(param: string | string[] | undefined) {
+  const detail = detailSegments(param);
+  if (detail?.model !== "integrationconnection") {
+    return null;
+  }
+  const row = await db.integrationConnection.findUnique({
+    where: { id: detail.id },
+    select: { id: true, provider: true },
+  });
+  return row?.provider === UNIPILE_PROVIDER ? row.id : null;
 }
 
 /** The user on /admin/user/{id} (spec 002, IMP-6), or null on any other page. */
