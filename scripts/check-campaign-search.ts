@@ -71,10 +71,10 @@ async function main() {
     return items[0]?.id;
   };
   const bodies = await buildSearchBodies(criteriaFromIcp(icp, 10), resolve);
-  console.log(`\n${bodies.length} search(es), one per title group:`);
+  console.log(`\n${bodies.length} search(es), one per title:`);
   for (const [i, body] of bodies.entries()) {
     const page = await unipileClient.searchPeople(accountId, body);
-    console.log(`\nGroup ${i + 1}: ${JSON.stringify(body)}`);
+    console.log(`\nSearch ${i + 1}: ${JSON.stringify(body)}`);
     console.log(`First page: ${page.data.length}${page.total_count !== undefined ? ` (total ${page.total_count})` : ""}; next cursor: ${page.next_cursor ? "yes" : "none"}`);
     for (const person of page.data.slice(0, 5)) {
       const record = personToRecord(person);

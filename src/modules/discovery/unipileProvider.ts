@@ -26,11 +26,12 @@ export const MAX_PAGES_PER_RUN = 5;
 const MAX_TITLE_TERMS = 12;
 
 /**
- * Titles per LinkedIn search. LinkedIn silently returns nobody when the title
- * filter has many OR terms (8 failed, 2 worked), so long title lists are
- * searched in groups, one after another.
+ * Titles per LinkedIn search. Each title works on its own, but LinkedIn's OR
+ * is unreliable: in live probes some pairs and every set of three or more
+ * returned nobody. So each title is its own search, and runs rotate through
+ * them.
  */
-export const TITLE_GROUP_SIZE = 2;
+export const TITLE_GROUP_SIZE = 1;
 
 function clean(values: string[]) {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
@@ -84,27 +85,33 @@ export function titleExpressions(titles: string[], exclusions: string[]): Array<
   return groups;
 }
 
-/** Where a run stopped: the title group and that group's Unipile cursor. */
-type DiscoveryPosition = { group: number; cursor?: string };
+/**
+ * Where discovery stands for each title search: the next one to page, and
+ * each one's Unipile cursor, or done once it has no more pages.
+ */
+export type DiscoveryPosition = { next: number; cursors: Array<string | null | undefined> };
 
+/** undefined = not started, string = next page, null = done. */
 export function encodeCursor(position: DiscoveryPosition): string {
-  return JSON.stringify({ g: position.group, ...(position.cursor ? { c: position.cursor } : {}) });
+  return JSON.stringify({ v: 2, n: position.next, c: position.cursors.map((c) => (c === undefined ? 0 : c)) });
 }
 
-/** A cursor saved before title groups existed is from another search: start over. */
-export function decodeCursor(value: string | undefined, groupCount: number): DiscoveryPosition {
+/** A cursor saved by another version, or for other titles, starts over. */
+export function decodeCursor(value: string | undefined, searchCount: number): DiscoveryPosition {
+  const fresh = (): DiscoveryPosition => ({ next: 0, cursors: Array.from({ length: searchCount }, () => undefined) });
   if (!value) {
-    return { group: 0 };
+    return fresh();
   }
   try {
-    const parsed = JSON.parse(value) as { g?: unknown; c?: unknown };
-    const group = typeof parsed.g === "number" && Number.isInteger(parsed.g) ? parsed.g : 0;
-    if (group < 0 || group >= groupCount) {
-      return { group: 0 };
+    const parsed = JSON.parse(value) as { v?: unknown; n?: unknown; c?: unknown };
+    if (parsed.v !== 2 || !Array.isArray(parsed.c) || parsed.c.length !== searchCount) {
+      return fresh();
     }
-    return { group, cursor: typeof parsed.c === "string" && parsed.c ? parsed.c : undefined };
+    const next = typeof parsed.n === "number" && Number.isInteger(parsed.n) && parsed.n >= 0 && parsed.n < searchCount ? parsed.n : 0;
+    const cursors = parsed.c.map((c) => (typeof c === "string" && c ? c : c === null ? null : undefined));
+    return { next, cursors };
   } catch {
-    return { group: 0 };
+    return fresh();
   }
 }
 
@@ -258,18 +265,26 @@ export function createUnipileProspectProvider(
       const seen = new Set(criteria.excludeIds ?? []);
       const records: ProviderProspectRecord[] = [];
 
-      let { group, cursor } = decodeCursor(criteria.cursor, bodies.length);
-      let exhausted = false;
+      // One page per title search in turn, so every title gets its share.
+      const position = decodeCursor(criteria.cursor, bodies.length);
+      const isDone = (i: number) => position.cursors[i] === null;
       for (let page = 0; page < MAX_PAGES_PER_RUN && records.length < limit; page++) {
-        const body = bodies[group];
+        if (position.cursors.every((_, i) => isDone(i))) {
+          break;
+        }
+        let index = position.next;
+        while (isDone(index)) {
+          index = (index + 1) % bodies.length;
+        }
+        const body = bodies[index];
+        const cursor = position.cursors[index] ?? undefined;
         let result;
         try {
           result = await unipileClient.searchPeople(accountId, body, cursor);
         } catch (error) {
-          // A stale saved cursor: start this group over once.
-          if (page === 0 && cursor && error instanceof UnipileError && error.status === 400) {
+          // A stale saved cursor: start this title's search over once.
+          if (cursor && error instanceof UnipileError && error.status === 400) {
             console.warn("[discovery] saved cursor rejected; restarting search", error.message);
-            cursor = undefined;
             result = await unipileClient.searchPeople(accountId, body);
           } else {
             throw error;
@@ -283,20 +298,12 @@ export function createUnipileProspectProvider(
           seen.add(record.providerProspectId);
           records.push(record);
         }
-        if (result.next_cursor && result.data.length > 0) {
-          cursor = result.next_cursor;
-          continue;
-        }
-        // This title group is done; go on to the next one.
-        group += 1;
-        cursor = undefined;
-        if (group >= bodies.length) {
-          exhausted = true;
-          break;
-        }
+        position.cursors[index] = result.next_cursor && result.data.length > 0 ? result.next_cursor : null;
+        position.next = (index + 1) % bodies.length;
       }
 
-      return { records, nextCursor: exhausted ? undefined : encodeCursor({ group, cursor }) };
+      const exhausted = position.cursors.every((_, i) => isDone(i));
+      return { records, nextCursor: exhausted ? undefined : encodeCursor(position) };
     },
 
     async getProspectDetails() {

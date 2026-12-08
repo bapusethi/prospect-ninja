@@ -95,21 +95,21 @@ async function main() {
   assert(titleExpression(["CEO"], []) === '"CEO"', "single title is not wrapped");
   assert(titleExpression([], []) === undefined, "no titles → no filter");
 
-  // Title groups: covered titles dropped, at most two titles per search.
+  // Title searches: covered titles dropped, one title per search.
   assert(
     JSON.stringify(distinctTitles(["Talent Acquisition Partner", "Talent Acquisition", "CTO", "Director", "cto", "VP Engineering"])) ===
       '["Talent Acquisition","CTO","Director","VP Engineering"]',
     `covered titles dropped, got ${JSON.stringify(distinctTitles(["Talent Acquisition Partner", "Talent Acquisition", "CTO", "Director", "cto", "VP Engineering"]))}`,
   );
   assert(
-    JSON.stringify(titleExpressions(["A", "B", "C"], ["Intern"])) ===
-      JSON.stringify(['("A" OR "B") NOT "Intern"', '"C" NOT "Intern"']),
-    "groups of two, exclusions in each",
+    JSON.stringify(titleExpressions(["A", "B"], ["Intern"])) === JSON.stringify(['"A" NOT "Intern"', '"B" NOT "Intern"']),
+    "one title per search, exclusions in each",
   );
   assert(JSON.stringify(titleExpressions([], [])) === "[null]", "no titles → one search without a title filter");
-  assert(JSON.stringify(decodeCursor(encodeCursor({ group: 1, cursor: "x" }), 2)) === '{"group":1,"cursor":"x"}', "cursor round trip");
-  assert(JSON.stringify(decodeCursor("WyJvbGQiXQ", 2)) === '{"group":0}', "pre-group cursor starts over");
-  assert(JSON.stringify(decodeCursor('{"g":5,"c":"x"}', 2)) === '{"group":0}', "out-of-range group starts over");
+  const position = { next: 1, cursors: ["x", null, undefined] };
+  assert(JSON.stringify(decodeCursor(encodeCursor(position), 3)) === JSON.stringify(position), "cursor round trip");
+  assert(decodeCursor("WyJvbGQiXQ", 3).cursors.every((c) => c === undefined), "cursor from an older version starts over");
+  assert(decodeCursor(encodeCursor(position), 2).next === 0, "cursor for other titles starts over");
 
   // Location ids resolved; industry, keywords and size not sent.
   const resolved: Record<string, string> = {
@@ -159,6 +159,8 @@ async function main() {
   assert(splitHeadline("Independent consultant").company === "", "headline without company");
 
   // Search: parameter lookups, then pages until the limit, cursor passed along.
+  const single = { ...criteria, jobTitles: ["Head of Sales"] };
+  const one = (cursor: string | null | undefined) => encodeCursor({ next: 0, cursors: [cursor] });
   const provider = createUnipileProspectProvider("acc_123");
   calls.length = 0;
   replies = [
@@ -170,18 +172,18 @@ async function main() {
     page(0, 6, "c1"),
     page(6, 6, "c2"),
   ];
-  const first = await provider.searchProspects({ ...criteria, excludeIds: ["ACoAA2"] });
+  const first = await provider.searchProspects({ ...single, excludeIds: ["ACoAA2"] });
   const lookups = calls.filter((c) => c.url.includes("/linkedin/search/parameters"));
   const searches = calls.filter((c) => c.url.includes("/linkedin/search/people"));
   assert(lookups.length === 1, `1 parameter lookup, got ${lookups.length}`);
-  assert(JSON.stringify(searches[0].body) === '{"advanced_keywords":{"title":"(\\"Head of Sales\\" OR \\"VP Sales\\") NOT \\"Recruiter\\""},"location":["104769905"]}', `search body, got ${JSON.stringify(searches[0].body)}`);
+  assert(JSON.stringify(searches[0].body) === '{"advanced_keywords":{"title":"\\"Head of Sales\\" NOT \\"Recruiter\\""},"location":["104769905"]}', `search body, got ${JSON.stringify(searches[0].body)}`);
   assert(lookups.every((c) => c.url.startsWith("https://api.unipile.com/v2/acc_123/linkedin/search/parameters?type=")), "lookup url");
   assert(searches.length === 2, `2 search pages, got ${searches.length}`);
   assert(searches[0].method === "POST" && !searches[0].url.includes("cursor="), "first page has no cursor");
   assert(searches[1].url.endsWith("/linkedin/search/people?cursor=c1"), "second page uses next_cursor");
   assert(JSON.stringify(searches[0].body) === JSON.stringify(searches[1].body), "same body on every page");
   assert(first.records.length === 11, `12 people minus 1 excluded, got ${first.records.length}`);
-  assert(first.nextCursor === encodeCursor({ group: 0, cursor: "c2" }), `returns the cursor for the next run, got ${first.nextCursor}`);
+  assert(first.nextCursor === one("c2"), `returns the cursor for the next run, got ${first.nextCursor}`);
 
   // Resume from a saved cursor; the last page ends the search.
   calls.length = 0;
@@ -189,7 +191,7 @@ async function main() {
     { status: 200, body: { data: [{ id: "1", name: "Sydney" }] } },
     page(12, 3),
   ];
-  const resumed = await provider.searchProspects({ ...criteria, cursor: first.nextCursor });
+  const resumed = await provider.searchProspects({ ...single, cursor: first.nextCursor });
   assert(calls.at(-1)?.url.endsWith("?cursor=c2"), "resumes from saved cursor");
   assert(resumed.records.length === 3 && resumed.nextCursor === undefined, "exhausted search has no cursor");
 
@@ -199,37 +201,50 @@ async function main() {
     { status: 200, body: { data: [] } },
     ...Array.from({ length: MAX_PAGES_PER_RUN }, (_, i) => page(100 + i * 2, 2, `x${i + 1}`)),
   ];
-  const capped = await provider.searchProspects({ ...criteria, limit: 1000 });
+  const capped = await provider.searchProspects({ ...single, limit: 1000 });
   assert(calls.filter((c) => c.url.includes("/search/people")).length === MAX_PAGES_PER_RUN, "page cap");
-  assert(capped.nextCursor === encodeCursor({ group: 0, cursor: `x${MAX_PAGES_PER_RUN}` }), "capped run keeps the cursor");
+  assert(capped.nextCursor === one(`x${MAX_PAGES_PER_RUN}`), "capped run keeps the cursor");
 
-  // A rejected saved cursor restarts the search once.
+  // A rejected saved cursor restarts that search once.
   calls.length = 0;
   replies = [
     { status: 200, body: { data: [] } },
     { status: 400, body: { title: "Invalid cursor" } },
     page(0, 2),
   ];
-  const restarted = await provider.searchProspects({ ...criteria, cursor: encodeCursor({ group: 0, cursor: "stale" }) });
+  const restarted = await provider.searchProspects({ ...single, cursor: one("stale") });
   const restartSearches = calls.filter((c) => c.url.includes("/search/people"));
   assert(restartSearches.length === 2 && !restartSearches[1].url.includes("cursor="), "restart without cursor");
   assert(restarted.records.length === 2, "restart returns results");
 
-  // Several title groups: one finishes, the run moves on to the next.
+  // Several titles: one page each in turn; a finished title is skipped.
   calls.length = 0;
   replies = [
     { status: 200, body: { data: [{ id: "104769905", name: "Sydney" }] } },
-    page(200, 3),
-    page(203, 4, "g1"),
+    page(200, 2, "a1"),
+    page(202, 2),
+    page(204, 2, "c1"),
+    page(206, 2, "a2"),
   ];
-  const grouped = await provider.searchProspects({ ...criteria, jobTitles: ["A", "B", "C"], exclusions: [], limit: 7 });
-  const groupSearches = calls.filter((c) => c.url.includes("/search/people"));
+  const rotated = await provider.searchProspects({ ...criteria, jobTitles: ["A", "B", "C"], exclusions: [], limit: 8 });
+  const rotation = calls.filter((c) => c.url.includes("/search/people"));
   const titleOf = (c: Call) => (c.body as { advanced_keywords?: { title?: string } }).advanced_keywords?.title;
-  assert(groupSearches.length === 2, `one search per group, got ${groupSearches.length}`);
-  assert(titleOf(groupSearches[0]) === '("A" OR "B")' && titleOf(groupSearches[1]) === '"C"', "second group searched after the first");
-  assert(!groupSearches[1].url.includes("cursor="), "next group starts without a cursor");
-  assert(grouped.records.length === 7, `records from both groups, got ${grouped.records.length}`);
-  assert(grouped.nextCursor === encodeCursor({ group: 1, cursor: "g1" }), `cursor remembers the group, got ${grouped.nextCursor}`);
+  assert(
+    JSON.stringify(rotation.map(titleOf)) === JSON.stringify(['"A"', '"B"', '"C"', '"A"']),
+    `titles searched in turn, got ${JSON.stringify(rotation.map(titleOf))}`,
+  );
+  assert(rotation[3].url.endsWith("?cursor=a1"), "each title keeps its own cursor");
+  assert(rotated.records.length === 8, `records from every title, got ${rotated.records.length}`);
+  assert(
+    rotated.nextCursor === encodeCursor({ next: 1, cursors: ["a2", null, "c1"] }),
+    `cursor remembers each title, got ${rotated.nextCursor}`,
+  );
+  calls.length = 0;
+  replies = [{ status: 200, body: { data: [] } }, page(300, 2)];
+  const next = await provider.searchProspects({ ...criteria, jobTitles: ["A", "B", "C"], exclusions: [], limit: 2, cursor: rotated.nextCursor });
+  const nextSearch = calls.filter((c) => c.url.includes("/search/people"));
+  assert(titleOf(nextSearch[0]) === '"C"' && nextSearch[0].url.endsWith("?cursor=c1"), "next run continues the rotation");
+  assert(next.nextCursor === encodeCursor({ next: 0, cursors: ["a2", null, null] }), "finished titles stay done");
 
   // Connection checks.
   replies = [{ status: 200, body: { id: "acc_123", status: "running" } }];
