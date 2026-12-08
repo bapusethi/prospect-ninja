@@ -130,9 +130,6 @@ export class DemoAiProvider implements AiProvider {
       } else if (objective) {
         lines.push(objective);
       }
-      if (sender) {
-        lines.push("", sender);
-      }
     }
 
     const evidence = [
