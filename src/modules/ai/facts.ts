@@ -157,16 +157,17 @@ Rules for the "message" field (the text the prospect will read):
 - If recentActivity is empty, do not mention posts, activity, or anything they wrote or shared.
 - Never use sensitive personal information (phone numbers, personal emails) in the message.
 - Avoid generic openings such as "I hope this message finds you well" or "I came across your profile".
-- If senderName is missing, do not introduce or sign with any person. Never invent a sender name.
+- If senderName is missing, do not introduce yourself as any person. Never invent a sender name.
+- End the message on its last line of content. Never add a sign-off, closing line ("Best regards", "Regards", "Cheers", "Thanks", "Best", and the like), the sender's name, or a signature at the bottom.
 - If productService is missing, do not mention a product or invent an offering.
 - Do not make unsupported claims about the product.
 - Do not ask for a meeting, call, or time unless campaign.objectiveRequestsMeeting is "true".
 - Avoid aggressive sales language.
-- The message must never be longer than 300 words, whatever the messageType.
+- Keep the message crisp: short sentences, one idea each, no filler, no restating a point. Aim for 60 to 120 words; never go over 300 words, whatever the messageType.
 - Respect campaign.messageType when present:
   - connection_request: short LinkedIn connection note (under 280 characters if possible) that still names the offering in a few words.
-  - follow_up: concise follow-up that references prior outreach intent without inventing a prior conversation.
-  - professional: standard professional outreach message.
+  - follow_up: brief follow-up (under 80 words) that references prior outreach intent without inventing a prior conversation.
+  - professional: professional outreach message, within the word range above.
 
 The other fields are for the sender's review only and are never sent to the prospect:
 - personalizationReason: one sentence telling the sender why the message is personalized this way.
