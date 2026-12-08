@@ -4,10 +4,12 @@
  * on the campaign owner's linked account; no AI calls, nothing is saved.
  * Run: npm run check:campaign-search -- <campaignId>
  *      npm run check:campaign-search -- <campaignId> --probe
+ *      npm run check:campaign-search -- <campaignId> --title '"A" OR "B"' ['"C" OR "D"' ...]
  *
  * --probe also searches each title on its own, plus a few combinations (about
  * 10 more searches), and prints how many people each returns, to find which
- * titles LinkedIn rejects.
+ * titles LinkedIn rejects. --title instead searches each given title
+ * expression with the campaign's locations, skipping the campaign's own searches.
  */
 import { prisma } from "../src/lib/db";
 import { utcDateOnly } from "../src/lib/dates";
@@ -71,6 +73,28 @@ async function main() {
     return items[0]?.id;
   };
   const bodies = await buildSearchBodies(criteriaFromIcp(icp, 10), resolve);
+
+  const at = process.argv.indexOf("--title");
+  if (at !== -1) {
+    const expressions = process.argv.slice(at + 1).filter((arg) => !arg.startsWith("--"));
+    console.log("\nCustom title expressions (people on the first page; whether there is a next page):");
+    for (const title of expressions) {
+      const body: UnipilePeopleSearchBody = { advanced_keywords: { title }, ...(bodies[0]?.location ? { location: bodies[0].location } : {}) };
+      try {
+        const page = await unipileClient.searchPeople(accountId, body);
+        console.log(`\n${title}\n→ ${page.data.length}${page.total_count !== undefined ? ` (total ${page.total_count})` : ""}, next page: ${page.next_cursor ? "yes" : "no"}`);
+        for (const person of page.data.slice(0, 3)) {
+          const record = personToRecord(person);
+          console.log(record ? `  - ${record.firstName} ${record.lastName} | ${record.headline}` : `  - skipped: ${person.display_name ?? person.id}`);
+        }
+      } catch (error) {
+        console.log(`\n${title}\n→ error ${error instanceof Error ? error.message : String(error)}`);
+      }
+      // Space out LinkedIn calls, as Unipile advises.
+      await new Promise((resolve) => setTimeout(resolve, 1500 + Math.random() * 1500));
+    }
+    return;
+  }
   console.log(`\n${bodies.length} search(es), one per title:`);
   for (const [i, body] of bodies.entries()) {
     const page = await unipileClient.searchPeople(accountId, body);
