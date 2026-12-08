@@ -19,9 +19,20 @@ import {
   MESSAGE_STATUS,
 } from "@/modules/outreach/constants";
 import { z } from "zod";
+import {
+  countWords,
+  draftWordLimitMessage,
+  MAX_DRAFT_CHARS,
+  MAX_DRAFT_WORDS,
+} from "@/modules/ai/output";
 
 const editSchema = z.object({
-  body: z.string().trim().min(10).max(2000),
+  body: z
+    .string()
+    .trim()
+    .min(10)
+    .max(MAX_DRAFT_CHARS)
+    .refine((body) => countWords(body) <= MAX_DRAFT_WORDS, draftWordLimitMessage),
 });
 
 async function writeAudit(input: {

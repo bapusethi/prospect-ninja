@@ -1,5 +1,11 @@
 import { z } from "zod";
 import {
+  countWords,
+  draftWordLimitMessage,
+  MAX_DRAFT_CHARS,
+  MAX_DRAFT_WORDS,
+} from "@/modules/ai/output";
+import {
   LEAD_MESSAGE_TYPES,
   LEAD_OUTREACH_STATUS,
 } from "@/modules/lead-outreach/constants";
@@ -13,7 +19,12 @@ export const generateLeadOutreachSchema = z.object({
 });
 
 export const editLeadOutreachSchema = z.object({
-  body: z.string().trim().min(10).max(2000),
+  body: z
+    .string()
+    .trim()
+    .min(10)
+    .max(MAX_DRAFT_CHARS)
+    .refine((body) => countWords(body) <= MAX_DRAFT_WORDS, draftWordLimitMessage),
 });
 
 export const leadOutreachStatusSchema = z.object({
