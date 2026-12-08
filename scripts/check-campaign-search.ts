@@ -5,14 +5,15 @@
  * Run: npm run check:campaign-search -- <campaignId>
  *      npm run check:campaign-search -- <campaignId> --probe
  *
- * --probe also tries variants of the title filter (about 8 more searches) and
- * prints how many people each returns, to find what LinkedIn rejects.
+ * --probe also searches each title on its own, plus a few combinations (about
+ * 10 more searches), and prints how many people each returns, to find which
+ * titles LinkedIn rejects.
  */
 import { prisma } from "../src/lib/db";
 import { utcDateOnly } from "../src/lib/dates";
 import { parseIcp } from "../src/modules/campaigns/schema";
 import { criteriaFromIcp } from "../src/modules/discovery/types";
-import { buildSearchBodies, personToRecord, titleExpression } from "../src/modules/discovery/unipileProvider";
+import { buildSearchBodies, distinctTitles, personToRecord, titleExpression } from "../src/modules/discovery/unipileProvider";
 import type { UnipilePeopleSearchBody } from "../src/modules/integrations/unipileClient";
 import { unipileClient } from "../src/modules/integrations/unipileClient";
 import { getLiveUnipileAccountId } from "../src/modules/integrations/service";
@@ -93,22 +94,20 @@ async function probe(accountId: string, titles: string[], location: string[] | u
     ...(title ? { advanced_keywords: { title } } : {}),
     ...(location?.length ? { location } : {}),
   });
-  const firstTwo = titles.slice(0, 2);
+  const distinct = distinctTitles(titles);
   const variants: Array<[string, UnipilePeopleSearchBody]> = [
-    ["Location only, no title", withLocation(undefined)],
-    ["Full expression, no location", { advanced_keywords: { title: titleExpression(titles, []) } }],
-    ["Full expression, Sydney only", { ...withLocation(titleExpression(titles, [])), ...(location?.length ? { location: location.slice(0, 1) } : {}) }],
-    [`One title, quoted: "${titles[0]}"`, withLocation(`"${titles[0]}"`)],
-    [`One title, unquoted: ${titles[0]}`, withLocation(titles[0])],
-    ["Two titles, quoted, with parentheses", withLocation(`(${firstTwo.map((t) => `"${t}"`).join(" OR ")})`)],
-    ["Two titles, quoted, no parentheses", withLocation(firstTwo.map((t) => `"${t}"`).join(" OR "))],
-    ["All titles, quoted, no parentheses", withLocation(titles.map((t) => `"${t}"`).join(" OR "))],
+    ...distinct.map((title): [string, UnipilePeopleSearchBody] => [`"${title}" alone`, withLocation(`"${title}"`)]),
+    ...distinct
+      .filter((title) => /^[A-Z]{2,4}$/.test(title))
+      .map((title): [string, UnipilePeopleSearchBody] => [`${title} unquoted`, withLocation(title)]),
+    ["Three titles (first three)", withLocation(titleExpression(distinct.slice(0, 3), []))],
+    ["All titles except CTO", withLocation(titleExpression(distinct.filter((title) => title.toUpperCase() !== "CTO"), []))],
   ];
-  console.log("\nProbe (people on the first page; total when LinkedIn gives one):");
+  console.log("\nProbe (people on the first page; whether there is a next page):");
   for (const [label, body] of variants) {
     try {
       const page = await unipileClient.searchPeople(accountId, body);
-      console.log(`- ${label}: ${page.data.length}${page.total_count !== undefined ? ` (total ${page.total_count})` : ""}`);
+      console.log(`- ${label}: ${page.data.length}${page.total_count !== undefined ? ` (total ${page.total_count})` : ""}, next page: ${page.next_cursor ? "yes" : "no"}`);
     } catch (error) {
       console.log(`- ${label}: error ${error instanceof Error ? error.message : String(error)}`);
     }
