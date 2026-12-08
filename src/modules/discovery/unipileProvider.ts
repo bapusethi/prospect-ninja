@@ -86,8 +86,11 @@ async function resolveAll(
 }
 
 /**
- * Builds the Classic people search body. Company size has no Classic filter
- * and keywords narrow results too much; the AI fit score judges both.
+ * Builds the Classic people search body: title and location only.
+ * Company size has no Classic filter, keywords narrow results too much, and
+ * industry applies to the person's employer, so it drops recruiters at
+ * agencies and depends on a guessed LinkedIn industry id. The AI fit score
+ * judges all three.
  */
 export async function buildSearchBody(
   criteria: ProspectSearchCriteria,
@@ -98,15 +101,9 @@ export async function buildSearchBody(
   if (title) {
     body.advanced_keywords = { title };
   }
-  const [location, industry] = await Promise.all([
-    resolveAll(resolve, "LOCATION", criteria.locations),
-    resolveAll(resolve, "INDUSTRY", criteria.industries),
-  ]);
+  const location = await resolveAll(resolve, "LOCATION", criteria.locations);
   if (location.length > 0) {
     body.location = location;
-  }
-  if (industry.length > 0) {
-    body.industry = industry;
   }
   return body;
 }

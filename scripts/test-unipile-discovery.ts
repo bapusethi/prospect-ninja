@@ -91,16 +91,30 @@ async function main() {
   assert(titleExpression(["CEO"], []) === '"CEO"', "single title is not wrapped");
   assert(titleExpression([], []) === undefined, "no titles → no filter");
 
-  // Filter ids: resolved ones kept, unresolved dropped, keywords/size not sent.
+  // Location ids resolved; industry, keywords and size not sent.
   const resolved: Record<string, string> = {
     "LOCATION:sydney, australia": "104769905",
-    "INDUSTRY:saas": "4",
   };
   const body = await buildSearchBody(criteria, async (type, text) => resolved[`${type}:${text.toLowerCase()}`]);
   assert(JSON.stringify(body.location) === '["104769905"]', "location id");
-  assert(JSON.stringify(body.industry) === '["4"]', "unresolved industry dropped");
+  assert(body.industry === undefined, "industry is not sent");
   assert(body.keywords === undefined, "keywords are not sent");
   assert(body.advanced_keywords?.title?.includes('NOT "Recruiter"'), "title filter set");
+
+  // Targeting from the AI answer: titles deduped and capped, size parsed.
+  const { targetingFromOutput, TARGETING_SYSTEM_PROMPT, MAX_DERIVED_TITLES } = await import("../src/modules/discovery/aiQuery");
+  const targeting = targetingFromOutput({
+    job_titles: ["Engineering Manager", "engineering manager ", "Head of Engineering", ...Array.from({ length: 20 }, (_, i) => `Title ${i}`)],
+    excluded_titles: [" Intern "],
+    locations: ["Sydney, Australia"],
+    industries: ["Software Development"],
+    company_size: ["bad", "51 - 200"],
+  });
+  assert(targeting.jobTitles.length === MAX_DERIVED_TITLES, "titles capped for the LinkedIn filter");
+  assert(targeting.jobTitles[0] === "Engineering Manager" && targeting.jobTitles[1] === "Head of Engineering", "titles deduped, order kept");
+  assert(JSON.stringify(targeting.exclusions) === '["Intern"]', "exclusions trimmed");
+  assert(targeting.companySizeMin === 51 && targeting.companySizeMax === 200, "size range parsed");
+  assert(TARGETING_SYSTEM_PROMPT.includes("Hiring Manager"), "prompt warns against non-title words");
 
   // Record mapping.
   const record = personToRecord(person(7));
@@ -124,35 +138,19 @@ async function main() {
   const provider = createUnipileProspectProvider("acc_123");
   calls.length = 0;
   replies = [
-    // LOCATION and INDUSTRY lookups (one per distinct value)
+    // One LOCATION lookup; industries are not looked up.
     (call) => ({
       status: 200,
-      body: {
-        data: call.url.includes("keywords=Sydney")
-          ? [{ id: "104769905", name: "Sydney" }]
-          : call.url.includes("keywords=SaaS")
-            ? [{ id: "4", name: "Software Development" }]
-            : [],
-      },
+      body: { data: call.url.includes("type=LOCATION&keywords=Sydney") ? [{ id: "104769905", name: "Sydney" }] : [] },
     }),
-    (call) => ({
-      status: 200,
-      body: {
-        data: call.url.includes("keywords=Sydney")
-          ? [{ id: "104769905", name: "Sydney" }]
-          : call.url.includes("keywords=SaaS")
-            ? [{ id: "4", name: "Software Development" }]
-            : [],
-      },
-    }),
-    (call) => ({ status: 200, body: { data: call.url.includes("keywords=SaaS") ? [{ id: "4", name: "Software" }] : [] } }),
     page(0, 6, "c1"),
     page(6, 6, "c2"),
   ];
   const first = await provider.searchProspects({ ...criteria, excludeIds: ["ACoAA2"] });
   const lookups = calls.filter((c) => c.url.includes("/linkedin/search/parameters"));
   const searches = calls.filter((c) => c.url.includes("/linkedin/search/people"));
-  assert(lookups.length === 3, `3 parameter lookups, got ${lookups.length}`);
+  assert(lookups.length === 1, `1 parameter lookup, got ${lookups.length}`);
+  assert(JSON.stringify(searches[0].body) === '{"advanced_keywords":{"title":"(\\"Head of Sales\\" OR \\"VP Sales\\") NOT \\"Recruiter\\""},"location":["104769905"]}', `search body, got ${JSON.stringify(searches[0].body)}`);
   assert(lookups.every((c) => c.url.startsWith("https://api.unipile.com/v2/acc_123/linkedin/search/parameters?type=")), "lookup url");
   assert(searches.length === 2, `2 search pages, got ${searches.length}`);
   assert(searches[0].method === "POST" && !searches[0].url.includes("cursor="), "first page has no cursor");
@@ -165,8 +163,6 @@ async function main() {
   calls.length = 0;
   replies = [
     { status: 200, body: { data: [{ id: "1", name: "Sydney" }] } },
-    { status: 200, body: { data: [{ id: "4", name: "Software" }] } },
-    { status: 200, body: { data: [] } },
     page(12, 3),
   ];
   const resumed = await provider.searchProspects({ ...criteria, cursor: "c2" });
@@ -177,8 +173,6 @@ async function main() {
   calls.length = 0;
   replies = [
     { status: 200, body: { data: [] } },
-    { status: 200, body: { data: [] } },
-    { status: 200, body: { data: [] } },
     ...Array.from({ length: MAX_PAGES_PER_RUN }, (_, i) => page(100 + i * 2, 2, `x${i + 1}`)),
   ];
   const capped = await provider.searchProspects({ ...criteria, limit: 1000 });
@@ -188,8 +182,6 @@ async function main() {
   // A rejected saved cursor restarts the search once.
   calls.length = 0;
   replies = [
-    { status: 200, body: { data: [] } },
-    { status: 200, body: { data: [] } },
     { status: 200, body: { data: [] } },
     { status: 400, body: { title: "Invalid cursor" } },
     page(0, 2),
