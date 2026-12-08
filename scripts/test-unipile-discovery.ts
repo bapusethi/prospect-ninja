@@ -131,6 +131,10 @@ async function main() {
       "https://www.linkedin.com/in/j%C3%B6rg-x",
     "url from profile_url, decoded and re-encoded",
   );
+  assert(
+    canonicalProfileUrl({ public_identifier: "ACoAABl3ZAYB6lXk_h5PZK" }) === "https://www.linkedin.com/in/ACoAABl3ZAYB6lXk_h5PZK",
+    "member id keeps its case",
+  );
   assert(splitHeadline("Founder @ Acme").company === "Acme", "@ headline");
   assert(splitHeadline("Independent consultant").company === "", "headline without company");
 

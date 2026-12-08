@@ -122,7 +122,11 @@ export function canonicalProfileUrl(person: Pick<UnipileSearchPerson, "public_id
   } catch {
     // keep as-is
   }
-  return `https://www.linkedin.com/in/${encodeURIComponent(slug.toLowerCase())}`;
+  // Vanity slugs are case-insensitive, so lowercase them for deduping. People
+  // outside the user's network come back as a member id ("ACoAA..."), which is
+  // case-sensitive and must keep its case to open.
+  const path = /^ACo/.test(slug) ? slug : slug.toLowerCase();
+  return `https://www.linkedin.com/in/${encodeURIComponent(path)}`;
 }
 
 /** "VP Sales at Acme | ex-Foo" → { title: "VP Sales", company: "Acme" }. */
