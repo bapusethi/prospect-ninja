@@ -3,12 +3,17 @@
  * Unipile and what comes back. Runs one LinkedIn search page on the campaign
  * owner's linked account; no AI calls, nothing is saved.
  * Run: npm run check:campaign-search -- <campaignId>
+ *      npm run check:campaign-search -- <campaignId> --probe
+ *
+ * --probe also tries variants of the title filter (about 8 more searches) and
+ * prints how many people each returns, to find what LinkedIn rejects.
  */
 import { prisma } from "../src/lib/db";
 import { utcDateOnly } from "../src/lib/dates";
 import { parseIcp } from "../src/modules/campaigns/schema";
 import { criteriaFromIcp } from "../src/modules/discovery/types";
-import { buildSearchBody, personToRecord } from "../src/modules/discovery/unipileProvider";
+import { buildSearchBody, personToRecord, titleExpression } from "../src/modules/discovery/unipileProvider";
+import type { UnipilePeopleSearchBody } from "../src/modules/integrations/unipileClient";
 import { unipileClient } from "../src/modules/integrations/unipileClient";
 import { getLiveUnipileAccountId } from "../src/modules/integrations/service";
 
@@ -72,6 +77,39 @@ async function main() {
   for (const person of page.data) {
     const record = personToRecord(person);
     console.log(record ? `- ${record.firstName} ${record.lastName} | ${record.headline} | ${record.location}` : `- skipped (no profile URL): ${person.display_name ?? person.id}`);
+  }
+
+  if (process.argv.includes("--probe")) {
+    await probe(accountId, icp.jobTitles, body.location);
+  }
+}
+
+async function probe(accountId: string, titles: string[], location: string[] | undefined) {
+  const withLocation = (title: string | undefined): UnipilePeopleSearchBody => ({
+    ...(title ? { advanced_keywords: { title } } : {}),
+    ...(location?.length ? { location } : {}),
+  });
+  const firstTwo = titles.slice(0, 2);
+  const variants: Array<[string, UnipilePeopleSearchBody]> = [
+    ["Location only, no title", withLocation(undefined)],
+    ["Full expression, no location", { advanced_keywords: { title: titleExpression(titles, []) } }],
+    ["Full expression, Sydney only", { ...withLocation(titleExpression(titles, [])), ...(location?.length ? { location: location.slice(0, 1) } : {}) }],
+    [`One title, quoted: "${titles[0]}"`, withLocation(`"${titles[0]}"`)],
+    [`One title, unquoted: ${titles[0]}`, withLocation(titles[0])],
+    ["Two titles, quoted, with parentheses", withLocation(`(${firstTwo.map((t) => `"${t}"`).join(" OR ")})`)],
+    ["Two titles, quoted, no parentheses", withLocation(firstTwo.map((t) => `"${t}"`).join(" OR "))],
+    ["All titles, quoted, no parentheses", withLocation(titles.map((t) => `"${t}"`).join(" OR "))],
+  ];
+  console.log("\nProbe (people on the first page; total when LinkedIn gives one):");
+  for (const [label, body] of variants) {
+    try {
+      const page = await unipileClient.searchPeople(accountId, body);
+      console.log(`- ${label}: ${page.data.length}${page.total_count !== undefined ? ` (total ${page.total_count})` : ""}`);
+    } catch (error) {
+      console.log(`- ${label}: error ${error instanceof Error ? error.message : String(error)}`);
+    }
+    // Space out LinkedIn calls, as Unipile advises.
+    await new Promise((resolve) => setTimeout(resolve, 1500 + Math.random() * 1500));
   }
 }
 
