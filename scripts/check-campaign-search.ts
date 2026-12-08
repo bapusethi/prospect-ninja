@@ -1,7 +1,7 @@
 /**
  * Live check of one campaign's discovery search: what Discover sends to
- * Unipile and what comes back. Runs one LinkedIn search page on the campaign
- * owner's linked account; no AI calls, nothing is saved.
+ * Unipile and what comes back. Runs the first page of each title-group search
+ * on the campaign owner's linked account; no AI calls, nothing is saved.
  * Run: npm run check:campaign-search -- <campaignId>
  *      npm run check:campaign-search -- <campaignId> --probe
  *
@@ -12,7 +12,7 @@ import { prisma } from "../src/lib/db";
 import { utcDateOnly } from "../src/lib/dates";
 import { parseIcp } from "../src/modules/campaigns/schema";
 import { criteriaFromIcp } from "../src/modules/discovery/types";
-import { buildSearchBody, personToRecord, titleExpression } from "../src/modules/discovery/unipileProvider";
+import { buildSearchBodies, personToRecord, titleExpression } from "../src/modules/discovery/unipileProvider";
 import type { UnipilePeopleSearchBody } from "../src/modules/integrations/unipileClient";
 import { unipileClient } from "../src/modules/integrations/unipileClient";
 import { getLiveUnipileAccountId } from "../src/modules/integrations/service";
@@ -69,18 +69,22 @@ async function main() {
     console.log(`${type} "${text}" →`, items.length ? items.map((i) => `${i.name} (${i.id})`).join("; ") : "no match (filter dropped)");
     return items[0]?.id;
   };
-  const body = await buildSearchBody(criteriaFromIcp(icp, 10), resolve);
-  console.log("Search body:", JSON.stringify(body));
-
-  const page = await unipileClient.searchPeople(accountId, body);
-  console.log(`\nLinkedIn total: ${page.total_count ?? "not given"}; this page: ${page.data.length}; next cursor: ${page.next_cursor ? "yes" : "none"}`);
-  for (const person of page.data) {
-    const record = personToRecord(person);
-    console.log(record ? `- ${record.firstName} ${record.lastName} | ${record.headline} | ${record.location}` : `- skipped (no profile URL): ${person.display_name ?? person.id}`);
+  const bodies = await buildSearchBodies(criteriaFromIcp(icp, 10), resolve);
+  console.log(`\n${bodies.length} search(es), one per title group:`);
+  for (const [i, body] of bodies.entries()) {
+    const page = await unipileClient.searchPeople(accountId, body);
+    console.log(`\nGroup ${i + 1}: ${JSON.stringify(body)}`);
+    console.log(`First page: ${page.data.length}${page.total_count !== undefined ? ` (total ${page.total_count})` : ""}; next cursor: ${page.next_cursor ? "yes" : "none"}`);
+    for (const person of page.data.slice(0, 5)) {
+      const record = personToRecord(person);
+      console.log(record ? `- ${record.firstName} ${record.lastName} | ${record.headline} | ${record.location}` : `- skipped (no profile URL): ${person.display_name ?? person.id}`);
+    }
+    // Space out LinkedIn calls, as Unipile advises.
+    await new Promise((resolve) => setTimeout(resolve, 1500 + Math.random() * 1500));
   }
 
   if (process.argv.includes("--probe")) {
-    await probe(accountId, icp.jobTitles, body.location);
+    await probe(accountId, icp.jobTitles, bodies[0]?.location);
   }
 }
 

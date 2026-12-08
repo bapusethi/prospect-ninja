@@ -22,8 +22,15 @@ export const UNIPILE_DISCOVERY_PROVIDER = "unipile";
 /** Each page is a LinkedIn search on the user's account, so keep runs small. */
 export const MAX_PAGES_PER_RUN = 5;
 
-/** The longest title expression LinkedIn reliably accepts. */
+/** Titles kept from the ICP; the AI prompt also caps at this many. */
 const MAX_TITLE_TERMS = 12;
+
+/**
+ * Titles per LinkedIn search. LinkedIn silently returns nobody when the title
+ * filter has many OR terms (8 failed, 2 worked), so long title lists are
+ * searched in groups, one after another.
+ */
+export const TITLE_GROUP_SIZE = 2;
 
 function clean(values: string[]) {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
@@ -48,6 +55,57 @@ export function titleExpression(titles: string[], exclusions: string[]): string 
     parts.push(`NOT ${term}`);
   }
   return parts.join(" ");
+}
+
+/**
+ * Drops titles another title already matches: a phrase is matched anywhere in
+ * a job title, so "Talent Acquisition" covers "Talent Acquisition Partner".
+ */
+export function distinctTitles(titles: string[]): string[] {
+  const list = clean(titles);
+  const lower = list.map((title) => title.toLowerCase());
+  const covers = (phrase: string, title: string) =>
+    new RegExp(`(^|[^a-z0-9])${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9])`).test(title);
+  return list.filter((_, i) =>
+    !lower.some((other, j) => j !== i && (other === lower[i] ? j < i : covers(other, lower[i]))),
+  );
+}
+
+/** Title expressions for each search group, exclusions in every one. */
+export function titleExpressions(titles: string[], exclusions: string[]): Array<string | undefined> {
+  const list = distinctTitles(titles).slice(0, MAX_TITLE_TERMS);
+  if (list.length === 0) {
+    return [titleExpression([], exclusions)];
+  }
+  const groups: Array<string | undefined> = [];
+  for (let i = 0; i < list.length; i += TITLE_GROUP_SIZE) {
+    groups.push(titleExpression(list.slice(i, i + TITLE_GROUP_SIZE), exclusions));
+  }
+  return groups;
+}
+
+/** Where a run stopped: the title group and that group's Unipile cursor. */
+type DiscoveryPosition = { group: number; cursor?: string };
+
+export function encodeCursor(position: DiscoveryPosition): string {
+  return JSON.stringify({ g: position.group, ...(position.cursor ? { c: position.cursor } : {}) });
+}
+
+/** A cursor saved before title groups existed is from another search: start over. */
+export function decodeCursor(value: string | undefined, groupCount: number): DiscoveryPosition {
+  if (!value) {
+    return { group: 0 };
+  }
+  try {
+    const parsed = JSON.parse(value) as { g?: unknown; c?: unknown };
+    const group = typeof parsed.g === "number" && Number.isInteger(parsed.g) ? parsed.g : 0;
+    if (group < 0 || group >= groupCount) {
+      return { group: 0 };
+    }
+    return { group, cursor: typeof parsed.c === "string" && parsed.c ? parsed.c : undefined };
+  } catch {
+    return { group: 0 };
+  }
 }
 
 export type ParameterResolver = (
@@ -86,26 +144,21 @@ async function resolveAll(
 }
 
 /**
- * Builds the Classic people search body: title and location only.
- * Company size has no Classic filter, keywords narrow results too much, and
- * industry applies to the person's employer, so it drops recruiters at
- * agencies and depends on a guessed LinkedIn industry id. The AI fit score
- * judges all three.
+ * Builds the Classic people search bodies, one per title group: title and
+ * location only. Company size has no Classic filter, keywords narrow results
+ * too much, and industry applies to the person's employer, so it drops
+ * recruiters at agencies and depends on a guessed LinkedIn industry id. The
+ * AI fit score judges all three.
  */
-export async function buildSearchBody(
+export async function buildSearchBodies(
   criteria: ProspectSearchCriteria,
   resolve: ParameterResolver,
-): Promise<UnipilePeopleSearchBody> {
-  const body: UnipilePeopleSearchBody = {};
-  const title = titleExpression(criteria.jobTitles, criteria.exclusions);
-  if (title) {
-    body.advanced_keywords = { title };
-  }
+): Promise<UnipilePeopleSearchBody[]> {
   const location = await resolveAll(resolve, "LOCATION", criteria.locations);
-  if (location.length > 0) {
-    body.location = location;
-  }
-  return body;
+  return titleExpressions(criteria.jobTitles, criteria.exclusions).map((title) => ({
+    ...(title ? { advanced_keywords: { title } } : {}),
+    ...(location.length > 0 ? { location } : {}),
+  }));
 }
 
 /** "https://www.linkedin.com/in/<slug>" from a public identifier or profile URL. */
@@ -201,18 +254,19 @@ export function createUnipileProspectProvider(
       if (limit === 0) {
         return { records: [], nextCursor: criteria.cursor };
       }
-      const body = await buildSearchBody(criteria, resolverFactory(accountId));
+      const bodies = await buildSearchBodies(criteria, resolverFactory(accountId));
       const seen = new Set(criteria.excludeIds ?? []);
       const records: ProviderProspectRecord[] = [];
 
-      let cursor = criteria.cursor;
+      let { group, cursor } = decodeCursor(criteria.cursor, bodies.length);
       let exhausted = false;
       for (let page = 0; page < MAX_PAGES_PER_RUN && records.length < limit; page++) {
+        const body = bodies[group];
         let result;
         try {
           result = await unipileClient.searchPeople(accountId, body, cursor);
         } catch (error) {
-          // A stale saved cursor: start the search over once.
+          // A stale saved cursor: start this group over once.
           if (page === 0 && cursor && error instanceof UnipileError && error.status === 400) {
             console.warn("[discovery] saved cursor rejected; restarting search", error.message);
             cursor = undefined;
@@ -229,14 +283,20 @@ export function createUnipileProspectProvider(
           seen.add(record.providerProspectId);
           records.push(record);
         }
-        if (!result.next_cursor || result.data.length === 0) {
+        if (result.next_cursor && result.data.length > 0) {
+          cursor = result.next_cursor;
+          continue;
+        }
+        // This title group is done; go on to the next one.
+        group += 1;
+        cursor = undefined;
+        if (group >= bodies.length) {
           exhausted = true;
           break;
         }
-        cursor = result.next_cursor;
       }
 
-      return { records, nextCursor: exhausted ? undefined : cursor };
+      return { records, nextCursor: exhausted ? undefined : encodeCursor({ group, cursor }) };
     },
 
     async getProspectDetails() {
