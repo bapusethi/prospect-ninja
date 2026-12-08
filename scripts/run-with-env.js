@@ -9,9 +9,11 @@ if (args.length === 0) {
   process.exit(1);
 }
 
+// Without a shell, arguments with spaces ("Engineering Manager") reach the
+// command intact. Windows needs the shell to find npx.cmd.
 const child = spawn(args[0], args.slice(1), {
   stdio: "inherit",
-  shell: true,
+  shell: process.platform === "win32",
   env: process.env,
 });
 

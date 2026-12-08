@@ -22,8 +22,16 @@ export const UNIPILE_DISCOVERY_PROVIDER = "unipile";
 /** Each page is a LinkedIn search on the user's account, so keep runs small. */
 export const MAX_PAGES_PER_RUN = 5;
 
-/** The longest title expression LinkedIn reliably accepts. */
+/** Titles kept from the ICP; the AI prompt also caps at this many. */
 const MAX_TITLE_TERMS = 12;
+
+/**
+ * Titles per LinkedIn search. Each title works on its own, but LinkedIn's OR
+ * is unreliable: in live probes some pairs and every set of three or more
+ * returned nobody. So each title is its own search, and runs rotate through
+ * them.
+ */
+export const TITLE_GROUP_SIZE = 1;
 
 function clean(values: string[]) {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
@@ -48,6 +56,63 @@ export function titleExpression(titles: string[], exclusions: string[]): string 
     parts.push(`NOT ${term}`);
   }
   return parts.join(" ");
+}
+
+/**
+ * Drops titles another title already matches: a phrase is matched anywhere in
+ * a job title, so "Talent Acquisition" covers "Talent Acquisition Partner".
+ */
+export function distinctTitles(titles: string[]): string[] {
+  const list = clean(titles);
+  const lower = list.map((title) => title.toLowerCase());
+  const covers = (phrase: string, title: string) =>
+    new RegExp(`(^|[^a-z0-9])${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9])`).test(title);
+  return list.filter((_, i) =>
+    !lower.some((other, j) => j !== i && (other === lower[i] ? j < i : covers(other, lower[i]))),
+  );
+}
+
+/** Title expressions for each search group, exclusions in every one. */
+export function titleExpressions(titles: string[], exclusions: string[]): Array<string | undefined> {
+  const list = distinctTitles(titles).slice(0, MAX_TITLE_TERMS);
+  if (list.length === 0) {
+    return [titleExpression([], exclusions)];
+  }
+  const groups: Array<string | undefined> = [];
+  for (let i = 0; i < list.length; i += TITLE_GROUP_SIZE) {
+    groups.push(titleExpression(list.slice(i, i + TITLE_GROUP_SIZE), exclusions));
+  }
+  return groups;
+}
+
+/**
+ * Where discovery stands for each title search: the next one to page, and
+ * each one's Unipile cursor, or done once it has no more pages.
+ */
+export type DiscoveryPosition = { next: number; cursors: Array<string | null | undefined> };
+
+/** undefined = not started, string = next page, null = done. */
+export function encodeCursor(position: DiscoveryPosition): string {
+  return JSON.stringify({ v: 2, n: position.next, c: position.cursors.map((c) => (c === undefined ? 0 : c)) });
+}
+
+/** A cursor saved by another version, or for other titles, starts over. */
+export function decodeCursor(value: string | undefined, searchCount: number): DiscoveryPosition {
+  const fresh = (): DiscoveryPosition => ({ next: 0, cursors: Array.from({ length: searchCount }, () => undefined) });
+  if (!value) {
+    return fresh();
+  }
+  try {
+    const parsed = JSON.parse(value) as { v?: unknown; n?: unknown; c?: unknown };
+    if (parsed.v !== 2 || !Array.isArray(parsed.c) || parsed.c.length !== searchCount) {
+      return fresh();
+    }
+    const next = typeof parsed.n === "number" && Number.isInteger(parsed.n) && parsed.n >= 0 && parsed.n < searchCount ? parsed.n : 0;
+    const cursors = parsed.c.map((c) => (typeof c === "string" && c ? c : c === null ? null : undefined));
+    return { next, cursors };
+  } catch {
+    return fresh();
+  }
 }
 
 export type ParameterResolver = (
@@ -85,27 +150,38 @@ async function resolveAll(
   return [...new Set(ids.filter((id): id is string => Boolean(id)))];
 }
 
+/** Most LinkedIn searches one campaign rotates through. */
+export const MAX_SEARCHES = 12;
+
 /**
- * Builds the Classic people search body: title and location only.
- * Company size has no Classic filter, keywords narrow results too much, and
- * industry applies to the person's employer, so it drops recruiters at
- * agencies and depends on a guessed LinkedIn industry id. The AI fit score
- * judges all three.
+ * Builds the Classic people search bodies: one per keyword (and per title,
+ * when an ICP still has titles), each with the location and industry
+ * filters. Searches stay broad; the AI fit score picks the people. LinkedIn's
+ * OR is unreliable, so keywords and titles are never ORed together.
+ * Company size has no Classic filter; the AI fit score judges it.
  */
-export async function buildSearchBody(
+export async function buildSearchBodies(
   criteria: ProspectSearchCriteria,
   resolve: ParameterResolver,
-): Promise<UnipilePeopleSearchBody> {
-  const body: UnipilePeopleSearchBody = {};
-  const title = titleExpression(criteria.jobTitles, criteria.exclusions);
-  if (title) {
-    body.advanced_keywords = { title };
+): Promise<UnipilePeopleSearchBody[]> {
+  const [location, industry] = await Promise.all([
+    resolveAll(resolve, "LOCATION", criteria.locations),
+    resolveAll(resolve, "INDUSTRY", criteria.industries),
+  ]);
+  const keywords: Array<string | undefined> = clean(criteria.keywords);
+  if (keywords.length === 0) {
+    keywords.push(undefined);
   }
-  const location = await resolveAll(resolve, "LOCATION", criteria.locations);
-  if (location.length > 0) {
-    body.location = location;
-  }
-  return body;
+  const titles = titleExpressions(criteria.jobTitles, criteria.exclusions);
+  return keywords
+    .flatMap((keyword) => titles.map((title) => ({ keyword, title })))
+    .slice(0, MAX_SEARCHES)
+    .map(({ keyword, title }) => ({
+      ...(keyword ? { keywords: keyword } : {}),
+      ...(title ? { advanced_keywords: { title } } : {}),
+      ...(location.length > 0 ? { location } : {}),
+      ...(industry.length > 0 ? { industry } : {}),
+    }));
 }
 
 /** "https://www.linkedin.com/in/<slug>" from a public identifier or profile URL. */
@@ -122,7 +198,11 @@ export function canonicalProfileUrl(person: Pick<UnipileSearchPerson, "public_id
   } catch {
     // keep as-is
   }
-  return `https://www.linkedin.com/in/${encodeURIComponent(slug.toLowerCase())}`;
+  // Vanity slugs are case-insensitive, so lowercase them for deduping. People
+  // outside the user's network come back as a member id ("ACoAA..."), which is
+  // case-sensitive and must keep its case to open.
+  const path = /^ACo/.test(slug) ? slug : slug.toLowerCase();
+  return `https://www.linkedin.com/in/${encodeURIComponent(path)}`;
 }
 
 /** "VP Sales at Acme | ex-Foo" → { title: "VP Sales", company: "Acme" }. */
@@ -197,21 +277,30 @@ export function createUnipileProspectProvider(
       if (limit === 0) {
         return { records: [], nextCursor: criteria.cursor };
       }
-      const body = await buildSearchBody(criteria, resolverFactory(accountId));
+      const bodies = await buildSearchBodies(criteria, resolverFactory(accountId));
       const seen = new Set(criteria.excludeIds ?? []);
       const records: ProviderProspectRecord[] = [];
 
-      let cursor = criteria.cursor;
-      let exhausted = false;
+      // One page per title search in turn, so every title gets its share.
+      const position = decodeCursor(criteria.cursor, bodies.length);
+      const isDone = (i: number) => position.cursors[i] === null;
       for (let page = 0; page < MAX_PAGES_PER_RUN && records.length < limit; page++) {
+        if (position.cursors.every((_, i) => isDone(i))) {
+          break;
+        }
+        let index = position.next;
+        while (isDone(index)) {
+          index = (index + 1) % bodies.length;
+        }
+        const body = bodies[index];
+        const cursor = position.cursors[index] ?? undefined;
         let result;
         try {
           result = await unipileClient.searchPeople(accountId, body, cursor);
         } catch (error) {
-          // A stale saved cursor: start the search over once.
-          if (page === 0 && cursor && error instanceof UnipileError && error.status === 400) {
+          // A stale saved cursor: start this title's search over once.
+          if (cursor && error instanceof UnipileError && error.status === 400) {
             console.warn("[discovery] saved cursor rejected; restarting search", error.message);
-            cursor = undefined;
             result = await unipileClient.searchPeople(accountId, body);
           } else {
             throw error;
@@ -225,14 +314,12 @@ export function createUnipileProspectProvider(
           seen.add(record.providerProspectId);
           records.push(record);
         }
-        if (!result.next_cursor || result.data.length === 0) {
-          exhausted = true;
-          break;
-        }
-        cursor = result.next_cursor;
+        position.cursors[index] = result.next_cursor && result.data.length > 0 ? result.next_cursor : null;
+        position.next = (index + 1) % bodies.length;
       }
 
-      return { records, nextCursor: exhausted ? undefined : cursor };
+      const exhausted = position.cursors.every((_, i) => isDone(i));
+      return { records, nextCursor: exhausted ? undefined : encodeCursor(position) };
     },
 
     async getProspectDetails() {

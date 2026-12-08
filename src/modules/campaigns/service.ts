@@ -19,6 +19,7 @@ type ParsedIcp = ReturnType<typeof campaignInputSchema.parse>["icp"];
 function hasTargeting(icp: ParsedIcp): boolean {
   return (
     icp.jobTitles.length > 0 ||
+    icp.keywords.length > 0 ||
     icp.industries.length > 0 ||
     icp.locations.length > 0 ||
     Boolean(icp.companySize) ||
@@ -51,7 +52,7 @@ async function withTargeting(
   };
   if (!hasTargeting(derived)) {
     throw new Error(
-      "Could not work out who to target from the campaign description. Mention the roles, locations, industries or company size you are looking for.",
+      "Could not work out who to target from the campaign description. Mention what the people do, where they are, their industry or company size.",
     );
   }
   return derived;
