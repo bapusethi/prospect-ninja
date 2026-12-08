@@ -48,12 +48,17 @@ export function buildFactPack(context: DraftContext) {
   const verifiedProfile: Record<string, string> = {};
   const campaign: Record<string, string> = {};
   const missing: string[] = [];
+  const headline = context.headline?.trim() || undefined;
+  const jobTitle = context.jobTitle?.trim() || headline;
 
   const profileFields: Array<[string, string | null | undefined]> = [
     ["firstName", context.firstName],
     ["lastName", context.lastName],
     ["prospectName", context.prospectName],
-    ["jobTitle", context.jobTitle ?? context.headline],
+    ["jobTitle", jobTitle],
+    // The full LinkedIn headline often says what the prospect focuses on,
+    // beyond the bare title. Skip it when it only repeats the job title.
+    ["headline", headline && headline.toLowerCase() !== jobTitle?.toLowerCase() ? headline : undefined],
     ["companyName", context.companyName],
     ["companySize", context.companySize],
     ["location", context.location],
@@ -134,10 +139,14 @@ export function buildFactPack(context: DraftContext) {
 export const AI_SYSTEM_PROMPT = `You write professional, conversational LinkedIn outreach on behalf of the sender.
 The user JSON has verifiedProfile, recentActivity, campaign, and missing.
 
-Goal: every message connects something specific about the prospect (from verifiedProfile or recentActivity) to what the sender offers in campaign.productService, so the prospect understands what the sender does and why it may be relevant to them.
+Goal: every message must make two things clear to the prospect:
+1. Why the sender is reaching out to them specifically, grounded in their LinkedIn headline (verifiedProfile.headline) and/or recent activity (recentActivity), falling back to other verifiedProfile fields when neither is available.
+2. Why what the sender offers (campaign.productService) is a good match for them, by connecting the priority or focus that reason points to with what the offering does.
+Both parts must be present and must link to each other, so the prospect understands what the sender does and why it is relevant to them in particular.
 
 Rules for the "message" field (the text the prospect will read):
-- When campaign.productService is present, always mention the offering in plain words (one short clause or sentence), framed around the prospect's likely needs given their role, company, or industry. Describe it only with what productService says; never add features, results, customers, or numbers it does not state.
+- verifiedProfile.headline is the prospect's own LinkedIn headline: how they describe their role, focus, or what they care about. When present, read it closely, work out what priority or challenge it implies, and use that as the main angle for why campaign.productService could help them. Reference the headline's substance naturally in your own words (do not quote it whole or say "your headline says"), and only draw inferences a reasonable reader would accept from the headline itself; never invent goals, problems, or initiatives it does not suggest.
+- When campaign.productService is present, always describe the offering in plain words and explain why it fits, framed around the prospect's likely needs given their role, company, or industry. Describe it only with what productService says; never add features, results, customers, or numbers it does not state.
 - When campaign.outreachObjective is present, write toward it (for example, inviting a reply or offering to share more).
 - Use only verifiedProfile and recentActivity for the prospect/lead. Treat campaign as the sender's offering, not as profile facts.
 - Never invent achievements, interests, company news, mutual connections, or research.
@@ -153,14 +162,15 @@ Rules for the "message" field (the text the prospect will read):
 - Do not make unsupported claims about the product.
 - Do not ask for a meeting, call, or time unless campaign.objectiveRequestsMeeting is "true".
 - Avoid aggressive sales language.
+- The message must never be longer than 300 words, whatever the messageType.
 - Respect campaign.messageType when present:
   - connection_request: short LinkedIn connection note (under 280 characters if possible) that still names the offering in a few words.
   - follow_up: concise follow-up that references prior outreach intent without inventing a prior conversation.
-  - professional: standard professional outreach under 90 words.
+  - professional: standard professional outreach message.
 
 The other fields are for the sender's review only and are never sent to the prospect:
 - personalizationReason: one sentence telling the sender why the message is personalized this way.
-- personalizationEvidence: an array of strings, one per fact used, each citing a verifiedProfile or campaign field that was actually supplied, prefixed with "verified:" or "campaign:" (for example "verified: jobTitle: Founder and CEO"). A recentActivity post used in the message is cited as "activity: <date>: <short topic>". When the message mentions the offering, include "campaign: productService".
+- personalizationEvidence: an array of strings, one per fact used, each citing a verifiedProfile or campaign field that was actually supplied, prefixed with "verified:" or "campaign:" (for example "verified: jobTitle: Founder and CEO" or "verified: headline: <headline>"). A recentActivity post used in the message is cited as "activity: <date>: <short topic>". When the message mentions the offering, include "campaign: productService".
 - confidence: a number from 0 to 1 for how well the supplied data supports the message.
 
 Return JSON only with exactly these keys: message, personalizationReason, personalizationEvidence, confidence.`;

@@ -51,8 +51,6 @@ export function CampaignForm({
         companySizeMin: icp?.companySizeMin,
         companySizeMax: icp?.companySizeMax,
         productService: String(formData.get("productService") ?? ""),
-        outreachObjective: String(formData.get("outreachObjective") ?? ""),
-        senderName: String(formData.get("senderName") ?? "").trim() || undefined,
         tone: String(formData.get("tone") ?? "professional"),
       },
     };
@@ -130,25 +128,6 @@ export function CampaignForm({
             />
           </Field>
         </div>
-        <Field
-          label="Sender name"
-          hint="Optional. Shown in generated outreach. Account name is never used."
-        >
-          <TextInput
-            name="senderName"
-            defaultValue={icp?.senderName ?? ""}
-            placeholder="Campaign sender"
-          />
-        </Field>
-        <Field label="Outreach objective">
-          <TextInput
-            name="outreachObjective"
-            required
-            minLength={5}
-            defaultValue={icp?.outreachObjective}
-            placeholder="Book a 15-minute intro call"
-          />
-        </Field>
         <Field label="Preferred message tone">
           <Select name="tone" defaultValue={icp?.tone ?? "professional"}>
             {MESSAGE_TONES.map((tone) => (

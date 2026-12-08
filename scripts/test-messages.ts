@@ -8,7 +8,7 @@ import {
   openaiProvider,
   OpenAiRateLimitError,
 } from "../src/modules/ai/openaiProvider";
-import { createCampaign, updateCampaign } from "../src/modules/campaigns/service";
+import { createCampaign } from "../src/modules/campaigns/service";
 import type { CampaignInput } from "../src/modules/campaigns/schema";
 import { discoverForCampaign } from "../src/modules/prospects/service";
 import {
@@ -31,7 +31,6 @@ const icp: CampaignInput = {
     keywords: [],
     exclusions: [],
     productService: "Human-approved LinkedIn outreach for B2B teams.",
-    outreachObjective: "Share how teams keep outreach human-approved.",
     tone: "professional",
   },
 };
@@ -170,18 +169,11 @@ async function main() {
     "Confirm replacement",
   );
 
-  await updateCampaign(owner.id, campaign.id, {
-    ...icp,
-    icp: { ...icp.icp, senderName: "Outreach Studio" },
-  });
   const replaced = await generateDraftForProspect(owner.id, prospects[0].id, {
     replaceExisting: true,
   });
-  if (!replaced.body.includes("Outreach Studio")) {
-    throw new Error("Configured campaign sender name was not used.");
-  }
   if (replaced.body.includes("Divya Prakash")) {
-    throw new Error("Account name leaked after sender profile was set.");
+    throw new Error("Account name leaked into a regenerated draft.");
   }
 
   const unnamed = await demoAiProvider.generate({

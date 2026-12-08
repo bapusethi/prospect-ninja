@@ -2,6 +2,44 @@ import { z } from "zod";
 
 const MAX_EVIDENCE_LENGTH = 240;
 
+/** Hard cap on the length of a draft message, AI-generated or edited. */
+export const MAX_DRAFT_WORDS = 300;
+/** Generous character ceiling so word count stays the binding limit. */
+export const MAX_DRAFT_CHARS = 4000;
+
+export function countWords(text: string): number {
+  const trimmed = text.trim();
+  return trimmed ? trimmed.split(/\s+/).length : 0;
+}
+
+export const draftWordLimitMessage = `Message must be ${MAX_DRAFT_WORDS} words or fewer.`;
+
+// Safety net if the model ignores the prompt's word limit: keep the first
+// MAX_DRAFT_WORDS words, preferring to end on a full sentence, and keep the
+// original whitespace (line breaks) intact.
+export function capDraftWords(text: string): string {
+  if (countWords(text) <= MAX_DRAFT_WORDS) {
+    return text;
+  }
+  const words = Array.from(text.matchAll(/\S+/g));
+  const last = words[MAX_DRAFT_WORDS - 1];
+  const cut = text.slice(0, last.index + last[0].length);
+  const sentenceEnd = Math.max(
+    cut.lastIndexOf(". "),
+    cut.lastIndexOf("! "),
+    cut.lastIndexOf("? "),
+    cut.lastIndexOf(".\n"),
+    cut.lastIndexOf("!\n"),
+    cut.lastIndexOf("?\n"),
+    /[.!?]$/.test(cut) ? cut.length - 1 : -1,
+  );
+  // Only back up to a sentence end if it keeps most of the message.
+  if (sentenceEnd >= cut.length * 0.6) {
+    return cut.slice(0, sentenceEnd + 1).trimEnd();
+  }
+  return `${cut.trimEnd()}…`;
+}
+
 // Evidence items are short citations of source fields. Long values (e.g. a
 // verbose campaign productService) are truncated instead of failing the draft.
 // Array.from splits by code point so emoji are never cut in half, which would
@@ -15,7 +53,12 @@ function truncateEvidence(value: string): string {
 }
 
 export const aiDraftOutputSchema = z.object({
-  message: z.string().trim().min(20).max(2000),
+  message: z
+    .string()
+    .trim()
+    .min(20)
+    .max(MAX_DRAFT_CHARS * 2)
+    .transform(capDraftWords),
   personalizationReason: z.string().trim().min(5).max(500),
   personalizationEvidence: z
     .array(z.string().trim().min(1).transform(truncateEvidence))

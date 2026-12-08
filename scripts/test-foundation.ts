@@ -21,7 +21,6 @@ const sample: CampaignInput = {
     keywords: [],
     exclusions: [],
     productService: "Human-approved LinkedIn outreach for B2B teams.",
-    outreachObjective: "Share a concise intro without fabricating research.",
     tone: "professional",
   },
 };

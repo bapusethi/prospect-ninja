@@ -31,7 +31,6 @@ const campaignInput = (name: string): CampaignInput => ({
     keywords: [],
     exclusions: [],
     productService: "Human-approved LinkedIn outreach for B2B teams.",
-    outreachObjective: "Share how teams keep outreach human-approved.",
     tone: "professional",
   },
 });
