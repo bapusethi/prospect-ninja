@@ -23,9 +23,10 @@ import {
   type FitModelOutput,
 } from "@/modules/ai/fit";
 import { env } from "@/lib/env";
-import { AI_SYSTEM_PROMPT, buildFactPack } from "@/modules/ai/facts";
+import { buildFactPack } from "@/modules/ai/facts";
+import { getActivePrompt, PROMPT_KEYS } from "@/modules/prompts/service";
 import { parseAiDraftOutput } from "@/modules/ai/output";
-import type { AiProvider, DraftContext, GeneratedDraft } from "@/modules/ai/types";
+import type { AiProvider, DraftContext, GenerateOptions, GeneratedDraft } from "@/modules/ai/types";
 import type { AiDraftOutput } from "@/modules/ai/output";
 
 export type AiProviderName = "openai" | "anthropic";
@@ -123,6 +124,14 @@ function toProviderError(error: unknown, provider: string, model: string): Error
   return error instanceof Error ? error : new Error(`${provider} request failed.`);
 }
 
+/** The playground's prompt when given (an unsaved prompt has no version), else the active one. */
+export async function resolveDraftPrompt(options: GenerateOptions) {
+  if (options.systemPrompt !== undefined) {
+    return { content: options.systemPrompt, version: null };
+  }
+  return getActivePrompt(PROMPT_KEYS.outreachDraft);
+}
+
 export class AIProviderImpl implements AiProvider {
   id: AiProviderName;
   label: string;
@@ -135,15 +144,16 @@ export class AIProviderImpl implements AiProvider {
     this.model = PROVIDERS[provider].model();
   }
 
-  async generate(context: DraftContext): Promise<GeneratedDraft> {
+  async generate(context: DraftContext, options: GenerateOptions = {}): Promise<GeneratedDraft> {
     const facts = buildFactPack(context);
+    const prompt = await resolveDraftPrompt(options);
 
     let output: AiDraftOutput;
     try {
       const completion = await generateText({
         model: PROVIDERS[this.id].languageModel(this.model),
         temperature: this.id === "openai" ? 0.4 : undefined,
-        instructions: AI_SYSTEM_PROMPT,
+        instructions: prompt.content,
         prompt: JSON.stringify(facts),
         output: Output.object({
           schema: draftSchema,
@@ -170,7 +180,8 @@ export class AIProviderImpl implements AiProvider {
       ...parsed,
       provider: this.id,
       model: this.model,
-      demo: false
+      demo: false,
+      promptVersion: prompt.version,
     };
   }
 

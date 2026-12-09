@@ -20,17 +20,18 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  campaigns           Campaign[]
-  connections         IntegrationConnection[]
-  prospects           Prospect[]
-  leads               Lead[]
-  leadOutreaches      LeadOutreach[]
-  leadOutreachEvents  LeadOutreachEvent[]
-  auditEvents         MessageAuditEvent[]
-  leadReplyStatuses   LeadReplyStatus[]
-  approvalUsage       ApprovalUsage[]
-  prospectEvaluations ProspectEvaluation[]
-  aiScoringBatches    AiScoringBatch[]
+  campaigns            Campaign[]
+  connections          IntegrationConnection[]
+  prospects            Prospect[]
+  leads                Lead[]
+  leadOutreaches       LeadOutreach[]
+  leadOutreachEvents   LeadOutreachEvent[]
+  auditEvents          MessageAuditEvent[]
+  leadReplyStatuses    LeadReplyStatus[]
+  approvalUsage        ApprovalUsage[]
+  prospectEvaluations  ProspectEvaluation[]
+  aiScoringBatches     AiScoringBatch[]
+  systemPromptVersions SystemPromptVersion[]
 }
 
 model Campaign {
@@ -376,4 +377,30 @@ model ApprovalUsage {
   updatedAt DateTime @updatedAt
 
   @@unique([userId, day])
+}
+
+/// One immutable version of an AI system prompt (spec 004, PRM-1). Saving creates version N+1.
+model SystemPromptVersion {
+  id          String              @id @default(cuid())
+  /// Which prompt this is, e.g. "outreach_draft".
+  key         String
+  version     Int
+  content     String              @db.Text
+  note        String              @default("")
+  createdById String?
+  createdBy   User?               @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime            @default(now())
+  activeFor   ActiveSystemPrompt?
+
+  @@unique([key, version])
+  @@index([key, createdAt])
+}
+
+/// The version in use for each prompt key (spec 004, PRM-2). One row per key = exactly one active version.
+model ActiveSystemPrompt {
+  key           String              @id
+  versionId     String              @unique
+  version       SystemPromptVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  activatedById String?
+  activatedAt   DateTime            @default(now())
 }

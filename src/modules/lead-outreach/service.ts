@@ -225,6 +225,7 @@ export async function generateLeadOutreach(
         provider: draft.provider,
         model: draft.model,
         demo: draft.demo,
+        promptVersion: draft.promptVersion,
         regenerated: true,
         messageType,
       },
@@ -249,6 +250,7 @@ export async function generateLeadOutreach(
       provider: draft.provider,
       model: draft.model,
       demo: draft.demo,
+      promptVersion: draft.promptVersion,
       messageType,
     },
   });

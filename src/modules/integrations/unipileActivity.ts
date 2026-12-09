@@ -80,7 +80,8 @@ function toRecentPosts(items: UnipilePost[], now: number): RecentPost[] {
     }));
 }
 
-function cachedPosts(value: Prisma.JsonValue | null): RecentPost[] {
+/** Posts cached on a prospect, without calling LinkedIn. */
+export function cachedPosts(value: Prisma.JsonValue | null): RecentPost[] {
   return Array.isArray(value) ? (value as unknown as RecentPost[]) : [];
 }
 

@@ -78,6 +78,14 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 - A purple banner with **Stop impersonating** shows on every page. Logging out also ends it. Admins can't impersonate themselves or other admins.
 - Tests: `npm run test:impersonation`. See [`specs/002-admin-impersonation.md`](specs/002-admin-impersonation.md).
 
+## Prompt playground
+
+- The system prompt that writes outreach drafts lives in the database as numbered versions. One version is active, and every new draft uses it. If none is active, drafting uses the prompt in code (`DEFAULT_DRAFT_SYSTEM_PROMPT`). Migration `0013_system_prompts` seeds v1 from that prompt.
+- Admins (`ADMIN_EMAILS`) open **Prompt playground** in the `/admin` sidebar (`/admin/prompts`). There they edit a prompt and generate a test draft for any prospect, optionally side by side with the active version. Test drafts use the prospect's cached LinkedIn posts only, and nothing is saved.
+- **Save as new version** creates version N+1. **Save & make active** also makes it the version every new draft uses. **Activate** switches to any earlier version (rollback). Versions are never edited.
+- Each `generated` audit event records the `promptVersion` that wrote the draft.
+- Tests: `npm run test:system-prompts`. See [`specs/004-system-prompt-versions.md`](specs/004-system-prompt-versions.md).
+
 ## Deploy (Vercel)
 
 1. Create a hosted Postgres database (this project uses Supabase).

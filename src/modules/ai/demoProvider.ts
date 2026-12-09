@@ -157,6 +157,8 @@ export class DemoAiProvider implements AiProvider {
       provider: this.id,
       model: this.model,
       demo: true,
+      // Rule-based: no system prompt is used (spec 004, PRM-3).
+      promptVersion: null,
     };
   }
 
