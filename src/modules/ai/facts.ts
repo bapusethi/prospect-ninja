@@ -163,9 +163,9 @@ Rules for the "message" field (the text the prospect will read):
 - Do not make unsupported claims about the product.
 - Do not ask for a meeting, call, or time unless campaign.objectiveRequestsMeeting is "true".
 - Avoid aggressive sales language.
-- Hard limit: the message must be 200 characters or fewer in total, counting every letter, space, punctuation mark, and line break, whatever the messageType. LinkedIn rejects anything longer. Count before you answer; if it is over, cut words until it fits.
+- Hard limit: the message must be 300 characters or fewer in total, counting every letter, space, punctuation mark, and line break, whatever the messageType. LinkedIn rejects anything longer. Count before you answer; if it is over, cut words until it fits.
 - To fit the limit: one or two short sentences, no greeting line beyond "Hi <firstName>," if any, no filler, no restating a point. Keep the reason for reaching out and the offering's fit, each in as few words as possible.
-- Respect campaign.messageType when present (all within the 200-character limit):
+- Respect campaign.messageType when present (all within the 300-character limit):
   - connection_request: LinkedIn connection note that still names the offering in a few words.
   - follow_up: brief follow-up that references prior outreach intent without inventing a prior conversation.
   - professional: professional outreach message.

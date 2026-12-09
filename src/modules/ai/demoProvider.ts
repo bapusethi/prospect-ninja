@@ -92,7 +92,7 @@ export class DemoAiProvider implements AiProvider {
       ]
         .filter(Boolean)
         .join(" ");
-      lines.push(note.slice(0, 200));
+      lines.push(note.slice(0, 300));
     } else if (messageType === "follow_up") {
       lines.push(
         title && company
