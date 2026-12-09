@@ -37,13 +37,23 @@ export type GeneratedDraft = AiDraftOutput & {
   provider: string;
   model: string;
   demo: boolean;
+  /**
+   * The stored system prompt version that wrote this draft (spec 004, PRM-4).
+   * null for the prompt in code, an unsaved playground prompt, or demo output.
+   */
+  promptVersion: number | null;
+};
+
+export type GenerateOptions = {
+  /** Use this system prompt instead of the active one (the admin playground, PRM-6). */
+  systemPrompt?: string;
 };
 
 export interface AiProvider {
   id: string;
   label: string;
   model: string;
-  generate(context: DraftContext): Promise<GeneratedDraft>;
+  generate(context: DraftContext, options?: GenerateOptions): Promise<GeneratedDraft>;
   /** Rates a batch of discovery candidates 1-100 against a campaign, in one call. */
   scoreFitBatch(campaign: FitCampaign, candidates: FitCandidate[]): Promise<FitBatchResult>;
 }

@@ -136,7 +136,12 @@ export function buildFactPack(context: DraftContext) {
   return { verifiedProfile, recentActivity, campaign, missing };
 }
 
-export const AI_SYSTEM_PROMPT = `You write professional, conversational LinkedIn outreach on behalf of the sender.
+/**
+ * The draft prompt in code: the seed of version 1 in the database, and the
+ * fallback when there is no active version (spec 004, PRM-3). Real drafting
+ * reads the active version through getActivePrompt().
+ */
+export const DEFAULT_DRAFT_SYSTEM_PROMPT = `You write professional, conversational LinkedIn outreach on behalf of the sender.
 The user JSON has verifiedProfile, recentActivity, campaign, and missing.
 
 Goal: every message must make two things clear to the prospect:
@@ -176,3 +181,6 @@ The other fields are for the sender's review only and are never sent to the pros
 - confidence: a number from 0 to 1 for how well the supplied data supports the message.
 
 Return JSON only with exactly these keys: message, personalizationReason, personalizationEvidence, confidence.`;
+
+/** @deprecated The old name. Real drafting uses getActivePrompt() (spec 004). */
+export const AI_SYSTEM_PROMPT = DEFAULT_DRAFT_SYSTEM_PROMPT;

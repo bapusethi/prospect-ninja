@@ -1,3 +1,4 @@
+import { NextResponse } from "next/server";
 import { getSessionContext } from "@/lib/session";
 
 export { isAdminEmail } from "@/lib/adminEmails";
@@ -16,4 +17,19 @@ export async function getAdminAccess() {
     isAdmin: Boolean(user && isAdminEmail(user.email)),
     impersonating,
   };
+}
+
+/**
+ * Guard for admin API routes: the admin user, or the response to return
+ * (401 signed out, 404 for non-admins, so /api/admin stays hidden).
+ */
+export async function requireAdminApi() {
+  const { user, isAdmin } = await getAdminAccess();
+  if (!user) {
+    return { user: null, response: NextResponse.json({ error: "Unauthorized." }, { status: 401 }) };
+  }
+  if (!isAdmin) {
+    return { user: null, response: NextResponse.json({ error: "Not found." }, { status: 404 }) };
+  }
+  return { user, response: null };
 }

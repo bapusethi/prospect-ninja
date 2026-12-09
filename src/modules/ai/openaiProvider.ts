@@ -1,11 +1,11 @@
 import OpenAI from "openai";
 import { env } from "@/lib/env";
 import { DRAFT_JSON_SCHEMA } from "@/modules/ai/draftSchema";
-import { AI_SYSTEM_PROMPT, buildFactPack } from "@/modules/ai/facts";
+import { buildFactPack } from "@/modules/ai/facts";
 import { parseAiDraftOutput } from "@/modules/ai/output";
-import { AIProviderImpl } from "@/modules/ai/aiProviderImpl";
+import { AIProviderImpl, resolveDraftPrompt } from "@/modules/ai/aiProviderImpl";
 import type { FitCampaign, FitCandidate } from "@/modules/ai/fit";
-import type { AiProvider, DraftContext, GeneratedDraft } from "@/modules/ai/types";
+import type { AiProvider, DraftContext, GenerateOptions, GeneratedDraft } from "@/modules/ai/types";
 
 // Cap on how much of the raw model output is echoed back in an error.
 const MAX_RAW_IN_ERROR = 3000;
@@ -27,12 +27,13 @@ export class OpenAIProvider implements AiProvider {
     return new AIProviderImpl("openai").scoreFitBatch(campaign, candidates);
   }
 
-  async generate(context: DraftContext): Promise<GeneratedDraft> {
+  async generate(context: DraftContext, options: GenerateOptions = {}): Promise<GeneratedDraft> {
     if (!env.openaiApiKey) {
       throw new Error("OPENAI_API_KEY is not set.");
     }
     const client = new OpenAI({ apiKey: env.openaiApiKey });
     const facts = buildFactPack(context);
+    const prompt = await resolveDraftPrompt(options);
 
     try {
       const completion = await client.chat.completions.create({
@@ -49,7 +50,7 @@ export class OpenAIProvider implements AiProvider {
           },
         },
         messages: [
-          { role: "system", content: AI_SYSTEM_PROMPT },
+          { role: "system", content: prompt.content },
           { role: "user", content: JSON.stringify(facts) },
         ],
       });
@@ -75,6 +76,7 @@ export class OpenAIProvider implements AiProvider {
         provider: this.id,
         model: this.model,
         demo: false,
+        promptVersion: prompt.version,
       };
     } catch (error) {
       const status = (error as { status?: number }).status;

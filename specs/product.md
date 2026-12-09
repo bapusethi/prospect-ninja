@@ -119,6 +119,8 @@ These hold everywhere. Changing one requires its own approved spec.
 - **AI-4** Generation never overwrites a message that has been approved, rejected or processed.
 - **AI-5** Bulk generation per campaign skips prospects that already have a draft and reports succeeded / failed / skipped. OpenAI calls are throttled 350 ms apart. Background generation: retries 3, concurrency 3.
 - **AI-6** Drafts are labelled in the UI: Generating, Generated, Edited, Failed, or DEMO OUTPUT.
+- **AI-7** The draft system prompt is stored as immutable, numbered versions (`SystemPromptVersion`), and exactly one is active (`ActiveSystemPrompt`). Every draft uses the active version, falling back to the prompt in code when there is none. The `generated` audit event records `promptVersion` (spec 004).
+- **AI-8** Admins edit and test prompts at `/admin/prompts`: a test draft for any prospect uses cached posts only and writes nothing. Saving creates version N+1, and any version can be made active (spec 004).
 
 ### 4.6 Message review and send — `SEND`
 
@@ -208,7 +210,7 @@ Errors are JSON `{ error: string }` with an HTTP status.
 
 ## 6. Data model
 
-See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `Lead`, `LeadOutreach`, `LeadOutreachEvent`, `ApprovalUsage` (approvals per user per UTC day). All user-owned rows cascade on user delete; webhook events do not.
+See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `Lead`, `LeadOutreach`, `LeadOutreachEvent`, `ApprovalUsage` (approvals per user per UTC day), `SystemPromptVersion` and `ActiveSystemPrompt` (versioned AI prompts, spec 004). All user-owned rows cascade on user delete; webhook events do not.
 
 ---
 
@@ -225,7 +227,7 @@ See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `Disc
 
 ## 8. Verification
 
-Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:approval-limit`, `test:impersonation`, `test:rocketreach`, `test:unipile-discovery`. New specs should name the script or manual check that proves each acceptance criterion.
+Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:approval-limit`, `test:impersonation`, `test:system-prompts`, `test:rocketreach`, `test:unipile-discovery`. New specs should name the script or manual check that proves each acceptance criterion.
 
 ---
 

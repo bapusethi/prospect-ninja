@@ -6,7 +6,11 @@ import { usableProductDescription } from "@/modules/ai/facts";
 import { parseIcp } from "@/modules/campaigns/schema";
 import { getActiveProvider } from "@/modules/integrations/service";
 import { markNeedsReconnect } from "@/modules/integrations/unipileAuth";
-import { getRecentPostsForProspect } from "@/modules/integrations/unipileActivity";
+import {
+  getRecentPostsForProspect,
+  type RecentPost,
+} from "@/modules/integrations/unipileActivity";
+import type { DraftContext, OutreachMessageType } from "@/modules/ai/types";
 import {
   DailyApprovalLimitError,
   getApprovalUsage,
@@ -94,6 +98,64 @@ export async function generateDraftForProspect(
   return message;
 }
 
+type ProspectForDraft = {
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  jobTitle: string | null;
+  headline: string | null;
+  companyName: string | null;
+  companySize: string | null;
+  location: string | null;
+  industry: string | null;
+  summary: string | null;
+};
+
+type CampaignForDraft = { name: string; description: string; icp: Prisma.JsonValue };
+
+/** Drafting needs a real product description; placeholder copy is refused (AI-2). */
+export function assertCampaignCanDraft(campaign: CampaignForDraft) {
+  if (!usableProductDescription(parseIcp(campaign.icp).productService)) {
+    throw new Error(
+      "Configure a real product or service description on the campaign before generating outreach. Placeholder or test copy cannot be used.",
+    );
+  }
+}
+
+/**
+ * The AI input for a prospect's draft. Shared by real drafting and the admin
+ * prompt playground, so a test draft sees exactly what production sends (spec 004, PRM-6).
+ */
+export function buildProspectDraftContext(
+  prospect: ProspectForDraft,
+  campaign: CampaignForDraft,
+  posts: RecentPost[],
+  messageType?: OutreachMessageType,
+): DraftContext {
+  const icp = parseIcp(campaign.icp);
+  return {
+    firstName: prospect.firstName,
+    lastName: prospect.lastName,
+    prospectName: prospect.fullName,
+    jobTitle: prospect.jobTitle,
+    headline: prospect.headline,
+    companyName: prospect.companyName,
+    companySize: prospect.companySize,
+    location: prospect.location,
+    industry: prospect.industry,
+    summary: prospect.summary,
+    recentPosts: posts,
+    campaignName: campaign.name,
+    campaignDescription: campaign.description,
+    icpTitles: icp.jobTitles,
+    icpIndustries: icp.industries,
+    icpLocations: icp.locations,
+    productService: icp.productService,
+    tone: icp.tone,
+    ...(messageType ? { messageType } : {}),
+  };
+}
+
 /** Drafts one prospect; `fetchedLive` says whether LinkedIn was called for their posts. */
 async function draftProspect(
   userId: string,
@@ -120,36 +182,14 @@ async function draftProspect(
     );
   }
 
-  const icp = parseIcp(prospect.campaign.icp);
-  if (!usableProductDescription(icp.productService)) {
-    throw new Error(
-      "Configure a real product or service description on the campaign before generating outreach. Placeholder or test copy cannot be used.",
-    );
-  }
+  assertCampaignCanDraft(prospect.campaign);
   // Recent LinkedIn posts personalise the draft; empty when LinkedIn isn't linked.
   const activity = await getRecentPostsForProspect(userId, prospect);
 
   const provider = getAiProvider();
-  const draft = await provider.generate({
-    firstName: prospect.firstName,
-    lastName: prospect.lastName,
-    prospectName: prospect.fullName,
-    jobTitle: prospect.jobTitle,
-    headline: prospect.headline,
-    companyName: prospect.companyName,
-    companySize: prospect.companySize,
-    location: prospect.location,
-    industry: prospect.industry,
-    summary: prospect.summary,
-    recentPosts: activity.posts,
-    campaignName: prospect.campaign.name,
-    campaignDescription: prospect.campaign.description,
-    icpTitles: icp.jobTitles,
-    icpIndustries: icp.industries,
-    icpLocations: icp.locations,
-    productService: icp.productService,
-    tone: icp.tone,
-  });
+  const draft = await provider.generate(
+    buildProspectDraftContext(prospect, prospect.campaign, activity.posts),
+  );
 
   const payload = {
     body: draft.message,
@@ -191,6 +231,7 @@ async function draftProspect(
           model: draft.model,
           regenerated: Boolean(existing),
           recentPosts: activity.posts.length,
+          promptVersion: draft.promptVersion,
         },
       },
     });
