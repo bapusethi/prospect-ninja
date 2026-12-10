@@ -10,6 +10,18 @@ export const FIT_BATCH_SIZE = 15;
 export const FIT_BATCH_CONCURRENCY = 2;
 export const MAX_FIT_REASONS = 3;
 
+/**
+ * Highest score for someone with no LinkedIn posts in the last 90 days. Kept
+ * below any sensible minimum so inactive members are not picked as prospects.
+ */
+export const NO_RECENT_POSTS_MAX_SCORE = 20;
+export const NO_RECENT_POSTS_REASON = "No LinkedIn posts in the last 90 days";
+/** Posts per candidate sent to the scoring model, and characters per post. */
+export const FIT_MAX_POSTS = 3;
+export const FIT_MAX_POST_CHARS = 280;
+
+export type FitPost = { date: string; text: string; isRepost: boolean };
+
 export type FitCampaign = {
   name: string;
   description: string;
@@ -33,6 +45,13 @@ export type FitCandidate = {
   industry?: string;
   location?: string;
   summary?: string;
+  /**
+   * "checked": their LinkedIn posts were read and `recentPosts` holds the
+   * last 90 days (possibly none). Omitted when they could not be checked,
+   * which never counts against them.
+   */
+  postActivity?: "checked";
+  recentPosts?: FitPost[];
 };
 
 export type FitScore = { key: string; score: number; reasons: string[] };
@@ -91,6 +110,12 @@ Rules:
 - A candidate matching an exclusion scores 10 or lower.
 - Score each candidate on their own merits, not relative to the others.
 - 80-100: strong match on role and context. 50-79: plausible match. 1-49: weak or no match.
+- LinkedIn activity: when a candidate has postActivity "checked", recentPosts lists their posts from the last 90 days.
+  An empty recentPosts means they have not posted recently and are unlikely to see or answer outreach:
+  score them ${NO_RECENT_POSTS_MAX_SCORE} or lower and give the reason "${NO_RECENT_POSTS_REASON}".
+  When they do post, posts about the campaign's topic, their role or their company's challenges raise the score;
+  cite one briefly as a reason, e.g. "Posted about hiring SDRs".
+  A candidate without postActivity was not checked: judge them on their profile alone.
 - Reasons are short phrases citing the candidate's data, e.g. "Title: Head of Sales".
 Return exactly one result per candidate, using its key unchanged.`;
 
@@ -106,7 +131,11 @@ function compact<T extends Record<string, unknown>>(value: T): Partial<T> {
 export function buildFitPrompt(campaign: FitCampaign, candidates: FitCandidate[]): string {
   return JSON.stringify({
     campaign: compact(campaign),
-    candidates: candidates.map((candidate) => compact(candidate)),
+    candidates: candidates.map((candidate) => ({
+      ...compact(candidate),
+      // An empty list is the signal, so keep it for checked candidates.
+      ...(candidate.postActivity === "checked" ? { recentPosts: candidate.recentPosts ?? [] } : {}),
+    })),
   });
 }
 
@@ -127,7 +156,8 @@ export function normalizeFitOutput(
   output: FitModelOutput | null | undefined,
   candidates: FitCandidate[],
 ): { results: FitScore[]; missingKeys: string[] } {
-  const wanted = new Set(candidates.map((candidate) => candidate.key));
+  const byCandidate = new Map(candidates.map((candidate) => [candidate.key, candidate]));
+  const wanted = new Set(byCandidate.keys());
   const byKey = new Map<string, FitScore>();
   for (const item of output?.results ?? []) {
     const key = typeof item?.key === "string" ? item.key.trim() : "";
@@ -143,11 +173,29 @@ export function normalizeFitOutput(
       .map((reason) => reason.trim().slice(0, 200))
       .filter(Boolean)
       .slice(0, MAX_FIT_REASONS);
-    byKey.set(key, { key, score, reasons });
+    byKey.set(key, applyActivityRule({ key, score, reasons }, byCandidate.get(key)!));
   }
   return {
     results: candidates.map((c) => byKey.get(c.key)).filter((r): r is FitScore => Boolean(r)),
     missingKeys: candidates.map((c) => c.key).filter((key) => !byKey.has(key)),
+  };
+}
+
+/**
+ * Enforces the activity rule whatever the model answered: a candidate checked
+ * and found with no recent posts is capped at NO_RECENT_POSTS_MAX_SCORE.
+ */
+export function applyActivityRule(result: FitScore, candidate: FitCandidate): FitScore {
+  if (candidate.postActivity !== "checked" || (candidate.recentPosts?.length ?? 0) > 0) {
+    return result;
+  }
+  const hasReason = result.reasons.some((reason) => /no .*post/i.test(reason));
+  return {
+    ...result,
+    score: Math.min(result.score, NO_RECENT_POSTS_MAX_SCORE),
+    reasons: hasReason
+      ? result.reasons
+      : [NO_RECENT_POSTS_REASON, ...result.reasons].slice(0, MAX_FIT_REASONS),
   };
 }
 
