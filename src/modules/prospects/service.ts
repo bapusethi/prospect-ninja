@@ -21,6 +21,7 @@ import {
 } from "@/modules/campaigns/schema";
 import { getProspectProvider } from "@/modules/discovery";
 import { isExcluded } from "@/modules/discovery/match";
+import { MESSAGE_STATUS } from "@/modules/outreach/constants";
 import { criteriaFromIcp } from "@/modules/discovery/types";
 import type { ProspectProvider } from "@/modules/discovery/types";
 import type { ProviderProspectRecord } from "@/modules/discovery/types";
@@ -171,7 +172,79 @@ export const EVALUATION_DECISION = {
   duplicate: "duplicate",
   /** Qualified under an ICP that has since changed. */
   stale: "stale",
+  /** Added, then deleted by the user; never discovered again. */
+  discarded: "discarded",
 } as const;
+
+/** Messages that went out (or were recorded): their prospect is kept as contact history. */
+const CONTACTED_STATUSES = new Set<string>([
+  MESSAGE_STATUS.sent,
+  MESSAGE_STATUS.invitationSent,
+  MESSAGE_STATUS.demoRecorded,
+]);
+
+/**
+ * Deletes (discards) a prospect. A prospect discovered today gives its slot back
+ * to today's discovery quota for its campaign, so the user can discover another.
+ * The person is remembered as discarded and is not discovered again.
+ */
+export async function deleteProspect(userId: string, id: string) {
+  const prospect = await prisma.prospect.findFirst({
+    where: { id, userId },
+    select: {
+      id: true,
+      campaignId: true,
+      provider: true,
+      externalId: true,
+      discoveredAt: true,
+      messages: { select: { status: true }, take: 1 },
+    },
+  });
+  if (!prospect) {
+    throw new Error("Prospect not found.");
+  }
+  const status = prospect.messages[0]?.status;
+  if (status && CONTACTED_STATUSES.has(status)) {
+    throw new Error("This prospect was already contacted, so it is kept in your history.");
+  }
+
+  const today = utcDateOnly();
+  const discoveredToday = prospect.discoveredAt >= today;
+  let refunded = false;
+
+  await runInteractiveTransaction(async (tx) => {
+    // Same lock as discovery, so a refund can't race a run's quota check.
+    await tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtext(${prospect.campaignId}))
+    `;
+    const linked = await tx.prospectEvaluation.updateMany({
+      where: { prospectId: prospect.id },
+      data: { decision: EVALUATION_DECISION.discarded },
+    });
+    if (linked.count === 0) {
+      // Added before evaluations were linked: record the discard by provider ID.
+      await tx.prospectEvaluation.updateMany({
+        where: { campaignId: prospect.campaignId, externalId: prospect.externalId },
+        data: { decision: EVALUATION_DECISION.discarded },
+      });
+    }
+    await tx.prospect.delete({ where: { id: prospect.id } });
+    if (discoveredToday) {
+      const run = await tx.discoveryRun.updateMany({
+        where: {
+          campaignId: prospect.campaignId,
+          runDate: today,
+          discoveredCount: { gt: 0 },
+        },
+        data: { discoveredCount: { decrement: 1 } },
+      });
+      refunded = run.count > 0;
+    }
+  });
+
+  const quota = await getDiscoveryQuota(userId, prospect.campaignId);
+  return { deleted: true, refunded, quota };
+}
 
 function fitCampaign(campaign: { name: string; description: string }, icp: Icp): FitCampaign {
   return {
@@ -384,7 +457,13 @@ export async function discoverForCampaign(
           select: { externalId: true, linkedinUrl: true },
         }),
         prisma.prospectEvaluation.findMany({
-          where: { campaignId },
+          // This campaign's evaluations, plus people the user discarded anywhere.
+          where: {
+            OR: [
+              { campaignId },
+              { userId, decision: EVALUATION_DECISION.discarded },
+            ],
+          },
           select: { externalId: true },
         }),
       ]);
@@ -529,6 +608,24 @@ export async function discoverForCampaign(
         },
         select: { id: true },
       });
+      const discarded =
+        !duplicate &&
+        (await tx.prospectEvaluation.findFirst({
+          where: {
+            userId,
+            externalId: normalized.externalId,
+            decision: EVALUATION_DECISION.discarded,
+          },
+          select: { id: true },
+        }));
+      if (discarded) {
+        // The user deleted this person from another campaign: never add them again.
+        await tx.prospectEvaluation.update({
+          where: { id: evaluation.id },
+          data: { decision: EVALUATION_DECISION.discarded },
+        });
+        continue;
+      }
       if (duplicate) {
         skippedDuplicates += 1;
         await tx.prospectEvaluation.update({

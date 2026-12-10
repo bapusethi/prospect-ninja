@@ -8,6 +8,7 @@ import type { CampaignInput } from "../src/modules/campaigns/schema";
 import { demoProspectProvider } from "../src/modules/discovery/demoProvider";
 import type { ProspectProvider } from "../src/modules/discovery/types";
 import {
+  deleteProspect,
   discoverForCampaign,
   getDiscoveryQuota,
   getProspect,
@@ -280,6 +281,76 @@ async function aiScoringTests(ownerId: string) {
   assert(failRun.status === "failed", "run marked failed");
 }
 
+/** Deleting a prospect frees today's slot, and the person is never discovered again. */
+async function deleteTests(ownerId: string) {
+  const campaign = await createCampaign(ownerId, { ...icp, name: "Delete QA", minMatchScore: 50, dailyDiscoverLimit: 5 });
+  const provider = pagedProvider({ cursors: [] });
+  const day1 = await discoverForCampaign(ownerId, campaign.id, provider, stubAi().ai);
+  assert(day1.added === 5, `added 5, got ${day1.added}`);
+  const full = await discoverForCampaign(ownerId, campaign.id, provider, stubAi().ai);
+  assert(full.quotaReached, "quota reached before any delete");
+
+  // Delete the best two: their slots come back today.
+  const [first, second] = await prisma.prospect.findMany({
+    where: { campaignId: campaign.id },
+    orderBy: { matchScore: "desc" },
+    take: 2,
+  });
+  await prisma.outreachMessage.create({
+    data: { prospectId: first.id, campaignId: campaign.id, status: "draft", body: "hi" },
+  });
+  const removed = await deleteProspect(ownerId, first.id);
+  assert(removed.refunded && removed.quota.remaining === 1, `one slot freed, got ${removed.quota.remaining}`);
+  assert((await prisma.outreachMessage.count({ where: { prospectId: first.id } })) === 0, "draft deleted with the prospect");
+  await deleteProspect(ownerId, second.id);
+  const evals = await prisma.prospectEvaluation.findMany({
+    where: { campaignId: campaign.id, externalId: { in: [first.externalId, second.externalId] } },
+  });
+  assert(evals.length === 2 && evals.every((e) => e.decision === "discarded"), "evaluations marked discarded");
+
+  const refill = await discoverForCampaign(ownerId, campaign.id, provider, stubAi().ai);
+  assert(refill.added === 2, `two more discovered after deleting two, got ${refill.added}`);
+  const ids = (await prisma.prospect.findMany({ where: { campaignId: campaign.id }, select: { externalId: true } }))
+    .map((p) => p.externalId);
+  assert(ids.length === 5 && !ids.includes(first.externalId) && !ids.includes(second.externalId), "deleted people not re-added");
+
+  // Another campaign of the same user never adds a discarded person either.
+  const other = await createCampaign(ownerId, { ...icp, name: "Delete QA 2", minMatchScore: 50, dailyDiscoverLimit: 15 });
+  await discoverForCampaign(ownerId, other.id, pagedProvider({ cursors: [] }), stubAi().ai);
+  const otherIds = (await prisma.prospect.findMany({ where: { campaignId: other.id }, select: { externalId: true } }))
+    .map((p) => p.externalId);
+  assert(!otherIds.includes(first.externalId) && !otherIds.includes(second.externalId), "discarded skipped by other campaigns");
+
+  // A prospect from an earlier day is deleted without changing today's quota.
+  const old = await prisma.prospect.findFirstOrThrow({ where: { campaignId: campaign.id } });
+  await prisma.prospect.update({ where: { id: old.id }, data: { discoveredAt: new Date(Date.now() - 3 * 86_400_000) } });
+  const oldDelete = await deleteProspect(ownerId, old.id);
+  assert(!oldDelete.refunded && oldDelete.quota.remaining === 0, "older prospect gives no slot back");
+
+  // Contacted prospects are kept.
+  const sent = await prisma.prospect.findFirstOrThrow({ where: { campaignId: campaign.id } });
+  await prisma.outreachMessage.create({
+    data: { prospectId: sent.id, campaignId: campaign.id, status: "sent", body: "hi" },
+  });
+  let blocked = false;
+  try {
+    await deleteProspect(ownerId, sent.id);
+  } catch {
+    blocked = true;
+  }
+  assert(blocked, "contacted prospect cannot be deleted");
+
+  // Another user's prospect is not found.
+  const stranger = await freshUser("delete-stranger");
+  let hidden = false;
+  try {
+    await deleteProspect(stranger, sent.id);
+  } catch (error) {
+    hidden = error instanceof Error && error.message === "Prospect not found.";
+  }
+  assert(hidden, "cannot delete another user's prospect");
+}
+
 const scenarioUsers: string[] = [];
 /** A fresh user per scenario, so one scenario's prospects never dedupe another's. */
 async function freshUser(label: string) {
@@ -435,6 +506,7 @@ async function main() {
   }
 
   await aiScoringTests(await freshUser("scoring"));
+  await deleteTests(await freshUser("delete"));
 
   await prisma.user.deleteMany({
     where: { id: { in: [owner.id, other.id, ...scenarioUsers] } },

@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/Badge";
 import { BulkGenerateButton } from "@/components/BulkGenerateButton";
 import { GenerateMessageButton } from "@/components/GenerateMessageButton";
+import { ProspectDeleteButton } from "@/components/ProspectDeleteButton";
 import { ProspectDiscoveryBar } from "@/components/ProspectDiscoveryBar";
 import tableStyles from "@/components/CampaignTable.module.css";
 import { formatDateShort } from "@/lib/dates";
@@ -56,7 +57,7 @@ export default async function ProspectsPage({
       <PageHeader
         kicker="Discovery"
         title="Prospects"
-        description="Up to 15 new sample prospects per campaign per day. Demo records are synthetic and labelled."
+        description="Up to 15 new prospects per campaign per day. Delete a prospect you don't want to free its slot and discover another today. Demo records are synthetic and labelled."
       />
       <Banner tone="warn">
         Discovery uses the demo provider unless an official API is configured.
@@ -204,6 +205,7 @@ export default async function ProspectsPage({
                           prospectId={prospect.id}
                           hasDraft={Boolean(prospect.messages[0])}
                         />
+                        <ProspectDeleteButton prospectId={prospect.id} />
                       </div>
                     </td>
                   </tr>

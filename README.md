@@ -63,6 +63,7 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 
 - Max **15** new prospects per campaign per day (`dailyDiscoverLimit`, hard-capped).
 - Duplicates skipped by LinkedIn URL and provider external ID.
+- **Deleting a prospect** (Prospects list or prospect page, or `DELETE /api/v1/prospects/{id}`) also deletes its draft. If it was discovered today, its slot goes back to today's quota so you can discover someone else. Deleted people are remembered as `discarded` and never discovered again, in any of your campaigns. Prospects already contacted (sent / invitation sent / demo recorded) can't be deleted.
 - Local: `npm run job:discover`
 - Vercel: cron hits `GET /api/jobs/discover` with `Authorization: Bearer $CRON_SECRET`
 
