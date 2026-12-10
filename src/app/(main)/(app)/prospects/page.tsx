@@ -15,7 +15,7 @@ import tableStyles from "@/components/CampaignTable.module.css";
 import { formatDateShort } from "@/lib/dates";
 import { requireUser } from "@/lib/session";
 import { listCampaigns } from "@/modules/campaigns/service";
-import { draftGenerationLabel } from "@/modules/outreach/constants";
+import { draftGenerationLabel, isContactedStatus } from "@/modules/outreach/constants";
 import { listProspects } from "@/modules/prospects/service";
 
 function reasons(value: unknown): string {
@@ -205,7 +205,9 @@ export default async function ProspectsPage({
                           prospectId={prospect.id}
                           hasDraft={Boolean(prospect.messages[0])}
                         />
-                        <ProspectDeleteButton prospectId={prospect.id} />
+                        {isContactedStatus(prospect.messages[0]?.status) ? null : (
+                          <ProspectDeleteButton prospectId={prospect.id} />
+                        )}
                       </div>
                     </td>
                   </tr>

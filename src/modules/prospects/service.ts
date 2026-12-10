@@ -21,7 +21,7 @@ import {
 } from "@/modules/campaigns/schema";
 import { getProspectProvider } from "@/modules/discovery";
 import { isExcluded } from "@/modules/discovery/match";
-import { MESSAGE_STATUS } from "@/modules/outreach/constants";
+import { isContactedStatus } from "@/modules/outreach/constants";
 import { criteriaFromIcp } from "@/modules/discovery/types";
 import type { ProspectProvider } from "@/modules/discovery/types";
 import type { ProviderProspectRecord } from "@/modules/discovery/types";
@@ -176,13 +176,6 @@ export const EVALUATION_DECISION = {
   discarded: "discarded",
 } as const;
 
-/** Messages that went out (or were recorded): their prospect is kept as contact history. */
-const CONTACTED_STATUSES = new Set<string>([
-  MESSAGE_STATUS.sent,
-  MESSAGE_STATUS.invitationSent,
-  MESSAGE_STATUS.demoRecorded,
-]);
-
 /**
  * Deletes (discards) a prospect. A prospect discovered today gives its slot back
  * to today's discovery quota for its campaign, so the user can discover another.
@@ -203,8 +196,7 @@ export async function deleteProspect(userId: string, id: string) {
   if (!prospect) {
     throw new Error("Prospect not found.");
   }
-  const status = prospect.messages[0]?.status;
-  if (status && CONTACTED_STATUSES.has(status)) {
+  if (isContactedStatus(prospect.messages[0]?.status)) {
     throw new Error("This prospect was already contacted, so it is kept in your history.");
   }
 

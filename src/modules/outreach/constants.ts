@@ -10,6 +10,15 @@ export const MESSAGE_STATUS = {
   failed: "failed",
 } as const;
 
+/** A message that went out (or was recorded): its prospect is kept as contact history. */
+export function isContactedStatus(status?: string | null): boolean {
+  return (
+    status === MESSAGE_STATUS.sent ||
+    status === MESSAGE_STATUS.invitationSent ||
+    status === MESSAGE_STATUS.demoRecorded
+  );
+}
+
 export type MessageStatus =
   (typeof MESSAGE_STATUS)[keyof typeof MESSAGE_STATUS];
 
