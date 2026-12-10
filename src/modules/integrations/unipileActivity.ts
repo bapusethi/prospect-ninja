@@ -80,6 +80,19 @@ function toRecentPosts(items: UnipilePost[], now: number): RecentPost[] {
     }));
 }
 
+/**
+ * The member's posts from the last 90 days, newest first (at most 5). Throws
+ * when Unipile fails, so callers can tell "no posts" from "could not check".
+ */
+export async function fetchRecentPosts(
+  accountId: string,
+  providerId: string,
+  now = Date.now(),
+): Promise<RecentPost[]> {
+  const items = await unipileClient.getUserPosts(accountId, providerId, FETCH_LIMIT);
+  return toRecentPosts(items, now);
+}
+
 /** Posts cached on a prospect, without calling LinkedIn. */
 export function cachedPosts(value: Prisma.JsonValue | null): RecentPost[] {
   return Array.isArray(value) ? (value as unknown as RecentPost[]) : [];
@@ -127,8 +140,7 @@ export async function getRecentPostsForProspect(
       }
     }
 
-    const items = await unipileClient.getUserPosts(accountId, providerId, FETCH_LIMIT);
-    const posts = toRecentPosts(items, now);
+    const posts = await fetchRecentPosts(accountId, providerId, now);
 
     // Cache an empty list too, so a prospect who doesn't post isn't re-fetched.
     await prisma.prospect.update({

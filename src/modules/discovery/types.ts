@@ -34,6 +34,13 @@ export type ProviderProspectRecord = {
   linkedinProviderId?: string;
   /** The provider's raw result, kept on the prospect and its evaluation. */
   raw?: unknown;
+  /**
+   * LinkedIn posts from the last 90 days, read before AI scoring. Set (even
+   * to []) only when the check succeeded; undefined means not checked.
+   */
+  recentPosts?: Array<{ date: string; text: string; isRepost: boolean; url?: string }>;
+  /** ISO time `recentPosts` was read. */
+  recentPostsFetchedAt?: string;
 };
 
 export type ProspectMatch = {

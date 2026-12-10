@@ -7,6 +7,8 @@ import {
   chunk,
   FIT_BATCH_CONCURRENCY,
   FIT_BATCH_SIZE,
+  FIT_MAX_POST_CHARS,
+  FIT_MAX_POSTS,
   mapWithConcurrency,
   type FitBatchResult,
   type FitCampaign,
@@ -22,6 +24,9 @@ import {
 import { getProspectProvider } from "@/modules/discovery";
 import { isExcluded } from "@/modules/discovery/match";
 import { criteriaFromIcp } from "@/modules/discovery/types";
+import { fetchRecentPosts } from "@/modules/integrations/unipileActivity";
+import { UnipileError } from "@/modules/integrations/unipileClient";
+import { getLiveUnipileAccountId } from "@/modules/integrations/service";
 import type { ProspectProvider } from "@/modules/discovery/types";
 import type { ProviderProspectRecord } from "@/modules/discovery/types";
 
@@ -197,7 +202,64 @@ function fitCandidate(record: ProviderProspectRecord): FitCandidate {
     industry: record.industry,
     location: record.location,
     summary: record.professionalSummary,
+    ...(record.recentPosts
+      ? {
+          postActivity: "checked" as const,
+          recentPosts: record.recentPosts.slice(0, FIT_MAX_POSTS).map((post) => ({
+            date: post.date,
+            text: Array.from(post.text).slice(0, FIT_MAX_POST_CHARS).join(""),
+            isRepost: post.isRepost,
+          })),
+        }
+      : {}),
   };
+}
+
+/** LinkedIn post lookups in flight at once during one discovery run. */
+const POST_FETCH_CONCURRENCY = 3;
+
+/**
+ * Reads each candidate's recent LinkedIn posts through the user's linked
+ * account and sets `recentPosts` on the record, so the AI can score down
+ * people who don't post. A failed lookup leaves the record unchecked (it is
+ * not penalised); once LinkedIn asks for a reconnect, the rest are skipped.
+ */
+async function attachRecentPosts(userId: string, records: ProviderProspectRecord[]) {
+  const pending = records.filter((record) => !record.isDemo && record.linkedinProviderId);
+  if (pending.length === 0) {
+    return { checked: 0, inactive: 0 };
+  }
+  const accountId = await getLiveUnipileAccountId(userId);
+  if (!accountId) {
+    return { checked: 0, inactive: 0 };
+  }
+  let stop = false;
+  let checked = 0;
+  let inactive = 0;
+  await mapWithConcurrency(pending, POST_FETCH_CONCURRENCY, async (record) => {
+    if (stop) {
+      return;
+    }
+    try {
+      const now = Date.now();
+      const posts = await fetchRecentPosts(accountId, record.linkedinProviderId!, now);
+      record.recentPosts = posts;
+      record.recentPostsFetchedAt = new Date(now).toISOString();
+      checked += 1;
+      if (posts.length === 0) {
+        inactive += 1;
+      }
+    } catch (error) {
+      console.warn(
+        `[discovery] could not read posts for ${record.providerProspectId}:`,
+        error instanceof Error ? error.message : error,
+      );
+      if (error instanceof UnipileError && error.needsReconnect) {
+        stop = true;
+      }
+    }
+  });
+  return { checked, inactive };
 }
 
 /** The search record kept on an evaluation, so a later run can add it without searching again. */
@@ -343,6 +405,8 @@ export async function discoverForCampaign(
       excluded: 0,
       backlogUsed: 0,
       aiBatches: 0,
+      postsChecked: 0,
+      inactive: 0,
     };
   }
 
@@ -357,6 +421,8 @@ export async function discoverForCampaign(
   let belowThreshold = 0;
   let excluded = 0;
   let aiBatches = 0;
+  let postsChecked = 0;
+  let inactive = 0;
   let searched = false;
   let nextCursor: string | undefined;
 
@@ -430,7 +496,14 @@ export async function discoverForCampaign(
         }
       }
 
-      // 4. AI fit scores, in bulk. Each batch is written as it finishes, so a
+      // 4. Recent LinkedIn posts: people who haven't posted in 90 days score low.
+      if (toScore.length > 0) {
+        const activity = await attachRecentPosts(userId, toScore);
+        postsChecked = activity.checked;
+        inactive = activity.inactive;
+      }
+
+      // 5. AI fit scores, in bulk. Each batch is written as it finishes, so a
       //    failure later in the run never charges for the same person twice.
       if (toScore.length > 0) {
         const scoring = await scoreCandidates({
@@ -475,7 +548,7 @@ export async function discoverForCampaign(
     throw error;
   }
 
-  // 5. Add the best qualified candidates (backlog and new) up to today's quota.
+  // 6. Add the best qualified candidates (backlog and new) up to today's quota.
   const added: Array<{
     id: string;
     fullName: string;
@@ -558,6 +631,7 @@ export async function discoverForCampaign(
           industry: normalized.industry,
           summary: normalized.summary,
           linkedinProviderId: normalized.linkedinProviderId,
+          ...recentPostsData(recordFromEvaluation(evaluation.rawProfile)),
           matchScore: evaluation.score,
           matchReasons: reasons,
           isDemo: normalized.isDemo,
@@ -605,6 +679,23 @@ export async function discoverForCampaign(
     excluded,
     backlogUsed,
     aiBatches,
+    postsChecked,
+    inactive,
+  };
+}
+
+/** Posts read during scoring become the prospect's post cache, so drafting skips a lookup. */
+function recentPostsData(record: ProviderProspectRecord) {
+  if (!record.recentPosts || !record.recentPostsFetchedAt) {
+    return {};
+  }
+  const fetchedAt = new Date(record.recentPostsFetchedAt);
+  if (Number.isNaN(fetchedAt.getTime())) {
+    return {};
+  }
+  return {
+    recentPosts: record.recentPosts as unknown as Prisma.InputJsonValue,
+    recentPostsFetchedAt: fetchedAt,
   };
 }
 
