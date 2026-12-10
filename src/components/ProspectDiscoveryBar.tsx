@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/Button";
 import { Select } from "@/components/Field";
+import { PROSPECT_DELETED_EVENT } from "@/components/ProspectDeleteButton";
 
 type CampaignOption = { id: string; name: string; isActive: boolean };
 
@@ -32,6 +33,14 @@ export function ProspectDiscoveryBar({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Bumped when a prospect is deleted, so the quota (which may have a freed slot) reloads.
+  const [quotaVersion, setQuotaVersion] = useState(0);
+
+  useEffect(() => {
+    const onDeleted = () => setQuotaVersion((version) => version + 1);
+    window.addEventListener(PROSPECT_DELETED_EVENT, onDeleted);
+    return () => window.removeEventListener(PROSPECT_DELETED_EVENT, onDeleted);
+  }, []);
 
   useEffect(() => {
     if (!campaignId) {
@@ -57,7 +66,7 @@ export function ProspectDiscoveryBar({
     return () => {
       cancelled = true;
     };
-  }, [campaignId]);
+  }, [campaignId, quotaVersion]);
 
   async function discover() {
     if (!campaignId) {
@@ -90,7 +99,7 @@ export function ProspectDiscoveryBar({
     }
     if (data.result?.quotaReached) {
       setMessage(
-        `Today's limit of ${data.result.dailyLimit} prospects is already used for this campaign. Try again tomorrow.`,
+        `Today's limit of ${data.result.dailyLimit} prospects is already used for this campaign. Delete prospects you don't want to free slots, or try again tomorrow.`,
       );
     } else if (data.result?.emptyProvider && data.result.added === 0) {
       setMessage("The provider returned no matching prospects for this ICP.");

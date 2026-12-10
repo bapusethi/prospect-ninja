@@ -3,9 +3,11 @@ import { notFound } from "next/navigation";
 import { Banner } from "@/components/Banner";
 import { Card } from "@/components/Card";
 import { GenerateMessageButton } from "@/components/GenerateMessageButton";
+import { ProspectDeleteButton } from "@/components/ProspectDeleteButton";
 import { PageHeader } from "@/components/PageHeader";
 import { formatDate } from "@/lib/dates";
 import { requireUser } from "@/lib/session";
+import { isContactedStatus } from "@/modules/outreach/constants";
 import { getProspect } from "@/modules/prospects/service";
 
 export default async function ProspectDetailPage({
@@ -83,6 +85,13 @@ export default async function ProspectDetailPage({
             {prospect.messages[0] ? (
               <Link href={`/prospects/${prospect.id}/message`}>View draft</Link>
             ) : null}
+            {isContactedStatus(prospect.messages[0]?.status) ? null : (
+              <ProspectDeleteButton
+                prospectId={prospect.id}
+                label="Delete prospect"
+                redirectTo="/prospects"
+              />
+            )}
           </div>
           <p style={{ marginTop: 12 }}>
             <Link href="/prospects">Back to prospects</Link>
