@@ -40,13 +40,13 @@ Prefix: `PWR` (password reset).
 
 ### PWR-1 — Email provider
 
-Transactional email MUST be sent over **SMTP** through a provider with a permanent free tier, configured entirely by environment variables so the provider can be swapped without code changes.
+Transactional email MUST be sent over **SMTP** through **Resend**, which has a permanent free tier. Connection details come only from environment variables, so nothing provider-specific is hard-coded.
 
-The default provider is **Resend** (`smtp.resend.com`, port 465, user `resend`, password = API key). Free tier at the time of writing: 3,000 emails/month, 100/day (UTC day), on a verified sending domain. **Brevo** (`smtp-relay.brevo.com`, port 587, 300 emails/day free) is the documented fallback if a second provider or a higher daily cap is needed.
+Resend settings: `smtp.resend.com`, port 465, user `resend`, password = API key. Free tier at the time of writing: 3,000 emails/month, 100/day (UTC day), on a verified sending domain. There is no secondary provider.
 
 Rationale:
 
-- Both accept plain SMTP, so the app uses one generic SMTP client (Nodemailer) rather than a vendor SDK.
+- Resend accepts plain SMTP, so the app uses a generic SMTP client (Nodemailer) rather than a vendor SDK.
 - Vercel serverless functions (Node.js runtime) can open outbound SMTP connections on 465/587; port 25 is not used.
 - Gmail SMTP is rejected: app passwords need 2FA on a personal account, low and opaque limits, and poor deliverability from a shared IP when the From domain isn't Gmail.
 - At 100/day, Resend covers this product comfortably: a reset is one email, and PWR-8 caps each address at a handful per hour.
@@ -58,7 +58,6 @@ When `SMTP_HOST` is unset, the app MUST NOT fail: in development it logs the ema
 **Acceptance criteria**
 
 - [ ] Given `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `EMAIL_FROM` set to Resend values, when a reset is requested for an existing user, then the email arrives from `EMAIL_FROM`.
-- [ ] Given the same variables set to Brevo values instead, then the same flow works with no code change.
 - [ ] Given `SMTP_HOST` unset locally, when a reset is requested, then the reset link is printed to the server log and no error is shown.
 - [ ] Given `SMTP_HOST` unset in production, then an error is logged, no link is logged, and the user still sees the generic confirmation.
 - [ ] No SMTP credential appears in any client bundle or API response (INV-8).
@@ -78,7 +77,7 @@ On submit, if the (lowercased, trimmed) email belongs to a user, the app MUST cr
 
 ### PWR-3 — No account enumeration
 
-The response to a reset request MUST be identical whether or not the email has an account, whether the request was rate limited per email, and whether sending succeeded: the page shows *"If an account exists for that email, we've sent a link to reset your password. It expires in 30 minutes."*
+The response to a reset request MUST be identical whether or not the email has an account, whether the request was rate limited per email, and whether sending succeeded: the page shows *"If an account exists for that email, we've sent a link to reset your password. It expires in 60 minutes."*
 
 The response time SHOULD NOT reveal it either: the email is sent **after** the response (Next.js `after()`), so a slow SMTP handshake doesn't distinguish real accounts.
 
@@ -96,7 +95,7 @@ A reset token MUST be:
 
 - generated with `crypto.randomBytes(32)` and encoded base64url (43 chars, 256 bits);
 - stored **only as a SHA-256 hash** (`tokenHash`), never in plaintext; the plaintext exists only in the email link;
-- valid for **30 minutes** from creation (`expiresAt`);
+- valid for **60 minutes** from creation (`expiresAt`);
 - **single-use**: consumed atomically (`usedAt` set in the same transaction that changes the password);
 - bound to one user (`userId`, cascade-deleted with the user).
 
@@ -106,8 +105,8 @@ Expired and used tokens MAY be deleted lazily: whenever a token is created, dele
 
 **Acceptance criteria**
 
-- [ ] Given a token is created, then the database holds its SHA-256 hash, not the token, and `expiresAt` is 30 minutes ahead.
-- [ ] Given a token older than 30 minutes, when it is used, then the reset fails with "This link has expired" and the password is unchanged.
+- [ ] Given a token is created, then the database holds its SHA-256 hash, not the token, and `expiresAt` is 60 minutes ahead.
+- [ ] Given a token older than 60 minutes, when it is used, then the reset fails with "This link has expired" and the password is unchanged.
 - [ ] Given a token already used, when it is used again, then the reset fails with "This link has already been used".
 - [ ] Given two valid tokens for the same user, when one is used, then the other no longer works.
 - [ ] Given two concurrent submissions of the same token, then exactly one succeeds.
@@ -119,7 +118,7 @@ The email MUST:
 - be sent from `EMAIL_FROM` (e.g. `Prospect Ninja <no-reply@mail.example.com>`), on a domain verified with the provider (SPF and DKIM);
 - have subject **Reset your Prospect Ninja password**;
 - contain the link `{AUTH_URL}/reset-password?token={token}`, built from `resolveAuthUrl()` (never from the request `Host` header, so a forged header can't redirect the link to another site);
-- say the link expires in 30 minutes, works once, and can be ignored if the user didn't ask for it;
+- say the link expires in 60 minutes, works once, and can be ignored if the user didn't ask for it;
 - have both a plain-text and a simple HTML part, with no images, tracking pixels or click tracking (turn click tracking off in the provider, since rewritten links leak the token to the provider's redirector).
 
 The email address used MUST be the one stored on the user, not the one typed (they differ only in case).
@@ -127,7 +126,7 @@ The email address used MUST be the one stored on the user, not the one typed (th
 **Acceptance criteria**
 
 - [ ] Given a reset request on the production deployment, then the link in the email points to the production origin, even if the request had a different `Host` header.
-- [ ] The email has text and HTML parts, the 30-minute note, and the "ignore this" note.
+- [ ] The email has text and HTML parts, the 60-minute note, and the "ignore this" note.
 - [ ] The link in the received email is the raw app URL, not a provider tracking redirect.
 
 ### PWR-6 — Set a new password
@@ -265,7 +264,6 @@ Added to `.env.example` and the README:
 ```
 # Transactional email (password reset). Leave SMTP_HOST empty to log emails to the console.
 # Resend (free: 3,000/month, 100/day): host smtp.resend.com, port 465, user "resend", pass = API key.
-# Brevo (free: 300/day): host smtp-relay.brevo.com, port 587, user/pass from Brevo > SMTP & API.
 SMTP_HOST=""
 SMTP_PORT="465"
 SMTP_USER=""
@@ -282,8 +280,7 @@ None. The email is sent in `after()` within the same function invocation. No Inn
 
 ### External providers
 
-- **Resend (default).** Needs a verified domain (add the DNS records Resend shows, SPF + DKIM; DMARC recommended). Without one, Resend only delivers to the account owner's own address, which is fine for a first test. Turn off click tracking on the domain. On quota exhaustion the SMTP send fails; log it, don't retry.
-- **Brevo (fallback).** Same pattern; sender address must be verified in Brevo.
+- **Resend.** Needs a verified domain (add the DNS records Resend shows, SPF + DKIM; DMARC recommended). Without one, Resend only delivers to the account owner's own address, which is fine for a first test. Turn off click tracking on the domain. On quota exhaustion the SMTP send fails; log it, don't retry.
 - **Failure handling.** A send failure is logged with the user ID (not the email address or link) and never surfaces to the user (PWR-3). No retries: the user can request again.
 - **Demo mode.** With no `SMTP_HOST`, the link is logged in development (PWR-1), so the whole flow is testable locally with no account.
 
@@ -302,10 +299,9 @@ None. The email is sent in `after()` within the same function invocation. No Inn
 ## 9. Open questions
 
 - **Sending domain.** Which domain will send mail (e.g. a `mail.` subdomain of the product domain)? Resend needs DNS access to verify it. Until then, testing is limited to the Resend account owner's address.
-- **Resend vs Brevo.** Resend is recommended for its simpler setup and cleaner free tier. Pick Brevo only if 100 emails/day is expected to be too low.
-- **Token lifetime.** 30 minutes is proposed. Some providers' inbox delays make 60 minutes friendlier; confirm.
 - **Registration rate limit gap (found while writing this).** `/api/v1/register` limits 10/IP/hour, but the `registerAction` server action used by the register page has no limit at all. Out of scope here, but the new server actions in this spec must call the limiter themselves rather than rely on the API route.
 
 ## 10. Changelog
 
 - 2026-12-13 — Draft created.
+- 2026-12-13 — Decided: Resend only (no Brevo fallback); reset links expire after 60 minutes.
