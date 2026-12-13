@@ -115,7 +115,7 @@ Expired and used tokens MAY be deleted lazily: whenever a token is created, dele
 
 The email MUST:
 
-- be sent from `EMAIL_FROM` (e.g. `Prospect Ninja <no-reply@mail.example.com>`), on a domain verified with the provider (SPF and DKIM);
+- be sent from the **domain in `AUTH_URL`** (the hostname of `resolveAuthUrl()`), verified in Resend (SPF and DKIM). The sender is `EMAIL_FROM` when set; otherwise it defaults to `Prospect Ninja <no-reply@{AUTH_URL hostname}>`. If `EMAIL_FROM` is set to a different domain, the app MUST log a warning at startup;
 - have subject **Reset your Prospect Ninja password**;
 - contain the link `{AUTH_URL}/reset-password?token={token}`, built from `resolveAuthUrl()` (never from the request `Host` header, so a forged header can't redirect the link to another site);
 - say the link expires in 60 minutes, works once, and can be ignored if the user didn't ask for it;
@@ -268,8 +268,8 @@ SMTP_HOST=""
 SMTP_PORT="465"
 SMTP_USER=""
 SMTP_PASS=""
-# Must be on a domain verified with the provider.
-EMAIL_FROM="Prospect Ninja <no-reply@mail.example.com>"
+# Optional. Defaults to "Prospect Ninja <no-reply@{AUTH_URL hostname}>". That domain must be verified in Resend.
+EMAIL_FROM=""
 ```
 
 `SMTP_PORT=465` means implicit TLS (`secure: true`); any other port uses STARTTLS (`requireTLS: true`).
@@ -280,7 +280,7 @@ None. The email is sent in `after()` within the same function invocation. No Inn
 
 ### External providers
 
-- **Resend.** Needs a verified domain (add the DNS records Resend shows, SPF + DKIM; DMARC recommended). Without one, Resend only delivers to the account owner's own address, which is fine for a first test. Turn off click tracking on the domain. On quota exhaustion the SMTP send fails; log it, don't retry.
+- **Resend.** Needs the `AUTH_URL` domain verified (add the DNS records Resend shows, SPF + DKIM; DMARC recommended). Without one, Resend only delivers to the account owner's own address, which is fine for a first test. Turn off click tracking on the domain. On quota exhaustion the SMTP send fails; log it, don't retry.
 - **Failure handling.** A send failure is logged with the user ID (not the email address or link) and never surfaces to the user (PWR-3). No retries: the user can request again.
 - **Demo mode.** With no `SMTP_HOST`, the link is logged in development (PWR-1), so the whole flow is testable locally with no account.
 
@@ -298,10 +298,11 @@ None. The email is sent in `after()` within the same function invocation. No Inn
 
 ## 9. Open questions
 
-- **Sending domain.** Which domain will send mail (e.g. a `mail.` subdomain of the product domain)? Resend needs DNS access to verify it. Until then, testing is limited to the Resend account owner's address.
+- **Sending domain on `*.vercel.app`.** Decided: mail is sent from the domain in `AUTH_URL`. If production `AUTH_URL` is a `*.vercel.app` address (as in `.env.example`), Resend can't verify it, because only Vercel controls that DNS. Production then needs a custom domain on the Vercel project, with `AUTH_URL` pointing to it, before reset emails reach anyone other than the Resend account owner.
 - **Registration rate limit gap (found while writing this).** `/api/v1/register` limits 10/IP/hour, but the `registerAction` server action used by the register page has no limit at all. Out of scope here, but the new server actions in this spec must call the limiter themselves rather than rely on the API route.
 
 ## 10. Changelog
 
 - 2026-12-13 — Draft created.
+- 2026-12-13 — Decided: sending domain is the domain in `AUTH_URL`.
 - 2026-12-13 — Decided: Resend only (no Brevo fallback); reset links expire after 60 minutes.
