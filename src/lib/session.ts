@@ -44,10 +44,17 @@ export const getSessionContext = cache(async (): Promise<SessionContext> => {
 
   let realUser: SessionUser | null;
   try {
-    realUser = await prisma.user.findUnique({
+    const row = await prisma.user.findUnique({
       where: { id },
-      select: { id: true, email: true, name: true },
+      select: { id: true, email: true, name: true, sessionVersion: true },
     });
+    // A password reset bumps sessionVersion; older JWTs are treated like a
+    // deleted user (spec 005, PWR-7). Pre-PWR-7 tokens count as version 0.
+    const tokenVersion = session?.user?.sessionVersion ?? 0;
+    realUser =
+      row && row.sessionVersion === tokenVersion
+        ? { id: row.id, email: row.email, name: row.name }
+        : null;
   } catch (error) {
     if (isPrismaUnavailable(error)) {
       const fallback = {
@@ -60,7 +67,7 @@ export const getSessionContext = cache(async (): Promise<SessionContext> => {
     throw error;
   }
   if (!realUser) {
-    // JWT still present but the account was removed.
+    // JWT still present but the account was removed or its sessions revoked.
     return { hasSession: true, realUser: null, user: null, impersonating: null };
   }
 
@@ -83,7 +90,7 @@ export async function requireUser() {
     redirect("/login");
   }
   if (!ctx.user) {
-    // JWT still present but account was removed — clear the session.
+    // JWT still present but account was removed or sessions revoked — clear the session.
     redirect("/api/auth/logout");
   }
   return ctx.user;

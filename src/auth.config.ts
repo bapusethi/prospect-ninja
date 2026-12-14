@@ -21,7 +21,19 @@ const protectedPagePrefixes = [
 ];
 
 /** Public under /api/v1 — everything else under /api/v1 requires a session. */
-const publicApiExact = new Set(["/api/v1/register"]);
+const publicApiExact = new Set([
+  "/api/v1/register",
+  "/api/v1/password-reset/request",
+  "/api/v1/password-reset/confirm",
+]);
+
+/** Signed-out-only pages: signed-in users are sent to /dashboard. */
+const signedOutPages = new Set([
+  "/login",
+  "/register",
+  "/forgot-password",
+  "/reset-password",
+]);
 
 function isProtectedPage(pathname: string): boolean {
   return protectedPagePrefixes.some(
@@ -73,10 +85,7 @@ export const authConfig = {
         return Response.redirect(loginUrl);
       }
 
-      if (
-        isLoggedIn &&
-        (pathname === "/login" || pathname === "/register")
-      ) {
+      if (isLoggedIn && signedOutPages.has(pathname)) {
         return Response.redirect(new URL("/dashboard", nextUrl.origin));
       }
 
@@ -100,6 +109,8 @@ export const authConfig = {
     jwt({ token, user }) {
       if (user) {
         token.id = user.id;
+        // Spec 005, PWR-7: a password reset bumps the stored version.
+        token.sv = user.sessionVersion ?? 0;
       }
       return token;
     },
@@ -108,6 +119,8 @@ export const authConfig = {
         session.user.id = typeof token.id === "string" ? token.id : "";
         session.user.email = session.user.email ?? "";
         session.user.name = session.user.name ?? "";
+        // Tokens issued before PWR-7 have no sv: treat as version 0.
+        session.user.sessionVersion = typeof token.sv === "number" ? token.sv : 0;
       }
       return session;
     },

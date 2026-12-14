@@ -11,9 +11,11 @@ import styles from "./AuthForm.module.css";
 export function LoginForm({
   configError,
   callbackUrl,
+  notice,
 }: {
   configError?: string;
   callbackUrl?: string;
+  notice?: string;
 }) {
   const [state, action, pending] = useActionState(
     async (_prev: { error?: string } | undefined, formData: FormData) =>
@@ -31,6 +33,11 @@ export function LoginForm({
         <p className={styles.sub}>
           Prospect Ninja — human-approved LinkedIn outreach workspace.
         </p>
+        {notice && !error ? (
+          <p className={styles.notice} role="status">
+            {notice}
+          </p>
+        ) : null}
         {error ? <p className={styles.error}>{error}</p> : null}
         <form action={action}>
           {callbackUrl ? (
@@ -48,6 +55,9 @@ export function LoginForm({
               autoComplete="current-password"
             />
           </Field>
+          <Link href="/forgot-password" className={styles.forgot}>
+            Forgot password?
+          </Link>
           <Button type="submit" block disabled={pending}>
             {pending ? "Signing in…" : "Sign in"}
           </Button>

@@ -19,3 +19,8 @@ export function consumeRateLimit(
   existing.count += 1;
   return true;
 }
+
+/** Drops a bucket in this instance (e.g. `login:{email}` after a password reset). */
+export function clearRateLimit(key: string): void {
+  buckets.delete(key);
+}

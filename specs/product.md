@@ -81,8 +81,9 @@ These hold everywhere. Changing one requires its own approved spec.
 - **AUTH-1** Users register with name, email and password. Emails are unique. Passwords are stored as bcrypt hashes.
 - **AUTH-2** Registration is rate limited to 10 per IP per hour; login to 8 attempts per email per 15 minutes.
 - **AUTH-3** All app pages (`/dashboard`, `/targeting`, `/prospects`, `/drafts`, `/inbox`, `/leads`, `/outreach`, `/approval`, `/send`, `/analytics`, `/history`, `/settings`, `/connect-linkedin`) and `/api/v1/*` require a session. Unauthenticated page requests redirect to `/login`; API requests get 401.
-- **AUTH-4** Logout clears the session. A stale session (user deleted) is cleared and redirected to login.
+- **AUTH-4** Logout clears the session. A stale session (user deleted, or `sessionVersion` changed by a password reset) is cleared and redirected to login; API requests get 401.
 - **AUTH-5** An admin (`ADMIN_EMAILS`) can impersonate any non-admin user from the **Impersonate** button on `/admin/user/{id}`. While impersonating, every app page and `/api/v1` route acts as that user, with no restrictions and no logging; a purple banner with **Stop impersonating** shows on every page. It ends on Stop or logout, or if the admin loses admin rights or the user is deleted. Stored only in a signed httpOnly browser-session cookie (spec 002).
+- **AUTH-6** A signed-out user can reset their password from **Forgot password?** on `/login`: a single-use link, valid 60 minutes, is emailed over SMTP (Resend). Tokens are stored only as SHA-256 hashes. The response is the same whether or not the email has an account. Requests are limited to 10 per IP per hour and 3 per account per hour (database count). A reset sets the new password (8–72 chars), revokes the user's other reset links and signs out every session by bumping `User.sessionVersion`; the user then signs in again (spec 005).
 
 ### 4.2 Campaigns — `CAMP`
 
@@ -202,7 +203,7 @@ draft ──edit──▶ pending_review ──approve──▶ approved ──s
 | Analytics | `GET /analytics` |
 | Limits | `GET /limits/approvals` (today's approvals: limit, used, remaining, resetsAt) |
 | Admin | `POST/DELETE /api/admin/impersonation` (start / stop impersonating; admins only, else 404) |
-| Public | `POST /register`, `POST /api/webhooks/unipile`, `GET/POST /api/jobs/discover` (cron secret), `/api/inngest` (Inngest signing key) |
+| Public | `POST /register`, `POST /password-reset/request` (always 202), `POST /password-reset/confirm`, `POST /api/webhooks/unipile`, `GET/POST /api/jobs/discover` (cron secret), `/api/inngest` (Inngest signing key) |
 
 Errors are JSON `{ error: string }` with an HTTP status.
 
@@ -210,7 +211,7 @@ Errors are JSON `{ error: string }` with an HTTP status.
 
 ## 6. Data model
 
-See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `Lead`, `LeadOutreach`, `LeadOutreachEvent`, `ApprovalUsage` (approvals per user per UTC day), `SystemPromptVersion` and `ActiveSystemPrompt` (versioned AI prompts, spec 004). All user-owned rows cascade on user delete; webhook events do not.
+See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `Lead`, `LeadOutreach`, `LeadOutreachEvent`, `ApprovalUsage` (approvals per user per UTC day), `SystemPromptVersion` and `ActiveSystemPrompt` (versioned AI prompts, spec 004), `PasswordResetToken` (hashed reset links, spec 005). `User.sessionVersion` invalidates older sessions after a password reset. All user-owned rows cascade on user delete; webhook events do not.
 
 ---
 
@@ -221,13 +222,13 @@ See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `Disc
 - **NFR-3 Resilience.** Background jobs retry 3×; failure to enqueue never loses saved data (DISC-8); failed sends are retryable.
 - **NFR-4 Provider politeness.** Bulk sends throttled 1.5 s; OpenAI bulk generation throttled 350 ms.
 - **NFR-5 Configuration.** Runs with only `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET` (all integrations fall back to demo). See README for the full env table.
-- **NFR-6 Known limitation.** Rate limits are in-memory per instance, so they are not shared across serverless instances.
+- **NFR-6 Known limitation.** Rate limits are in-memory per instance, so they are not shared across serverless instances. Exception: the per-account password reset limit counts database rows (spec 005, PWR-8).
 
 ---
 
 ## 8. Verification
 
-Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:approval-limit`, `test:impersonation`, `test:system-prompts`, `test:rocketreach`, `test:unipile-discovery`. New specs should name the script or manual check that proves each acceptance criterion.
+Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:approval-limit`, `test:impersonation`, `test:system-prompts`, `test:password-reset`, `test:rocketreach`, `test:unipile-discovery`. New specs should name the script or manual check that proves each acceptance criterion.
 
 ---
 

@@ -1,6 +1,6 @@
 # 005 — Password reset by email
 
-- **Status:** Draft
+- **Status:** Implemented
 - **Owner:**
 - **Created:** 2026-12-13
 - **Related:** product.md §3 (INV-8), §4.1 (AUTH-1, AUTH-2, AUTH-4), §7 (NFR-1); spec 002 (impersonation); `src/auth.ts`, `src/auth.config.ts`, `src/lib/session.ts`, `src/lib/rateLimit.ts`
@@ -286,15 +286,15 @@ None. The email is sent in `after()` within the same function invocation. No Inn
 
 ## 8. Tasks
 
-- [ ] Migration `0014_password_reset` (`PasswordResetToken`, `User.sessionVersion`)
-- [ ] `src/lib/email.ts` with Nodemailer and console fallback
-- [ ] `src/modules/auth/passwordReset.ts` (tokens, rate limits, email template)
-- [ ] `sessionVersion` in `authorize`, JWT/session callbacks, `getSessionContext`
-- [ ] Server actions and `/api/v1/password-reset/*` routes; public in `auth.config.ts`
-- [ ] `/forgot-password` and `/reset-password` pages; login link and success notice; middleware matcher
-- [ ] `scripts/test-password-reset.ts` covering PWR-2 to PWR-8 against the local DB with the console transport
+- [x] Migration `0014_password_reset` (`PasswordResetToken`, `User.sessionVersion`)
+- [x] `src/lib/email.ts` with Nodemailer and console fallback
+- [x] `src/modules/auth/passwordReset.ts` (tokens, rate limits, email template)
+- [x] `sessionVersion` in `authorize`, JWT/session callbacks, `getSessionContext`
+- [x] Server actions and `/api/v1/password-reset/*` routes; public in `auth.config.ts`
+- [x] `/forgot-password` and `/reset-password` pages; login link and success notice; middleware matcher
+- [x] `scripts/test-password-reset.ts` covering PWR-2 to PWR-8 against the local DB with the console transport
 - [ ] Manual check on a Vercel preview with real Resend credentials
-- [ ] Update `.env.example`, README, and `product.md` (AUTH-6…, data model, API surface)
+- [x] Update `.env.example`, README, and `product.md` (AUTH-6…, data model, API surface)
 
 ## 9. Open questions
 
@@ -306,3 +306,4 @@ None. The email is sent in `after()` within the same function invocation. No Inn
 - 2026-12-13 — Draft created.
 - 2026-12-13 — Decided: sending domain is the domain in `AUTH_URL`.
 - 2026-12-13 — Decided: Resend only (no Brevo fallback); reset links expire after 60 minutes.
+- 2026-12-14 — Implemented. `npm run test:password-reset` covers PWR-1 to PWR-8 at the module level (runs under `tsx --conditions=react-server` because `src/lib/email.ts` imports `server-only`). Manual check on a Vercel preview with real Resend credentials is still open.

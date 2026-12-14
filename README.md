@@ -54,6 +54,10 @@ Open http://localhost:3000, register, create an ICP campaign, then **Discover no
 | `AI_PROVIDER` | No | `auto` (default) or `openai`: OpenAI via the AI SDK; `anthropic`: Anthropic (needs `ANTHROPIC_API_KEY`); `legacy`: the original OpenAI SDK provider; `demo`: local templates |
 | `CRON_SECRET` | Yes for Vercel Cron | Bearer token for `/api/jobs/discover` |
 | `ADMIN_EMAILS` | For `/admin` | Comma-separated emails of signed-in users allowed into `/admin` and `/api/admin`. Empty means nobody |
+| `SMTP_HOST` | For password reset email | `smtp.resend.com`. Empty: reset emails are logged to the server console instead (in production, an error is logged and nothing is sent) |
+| `SMTP_PORT` | No | `465` (implicit TLS, default); any other port uses STARTTLS |
+| `SMTP_USER` / `SMTP_PASS` | With `SMTP_HOST` | Resend: user `resend`, password = API key |
+| `EMAIL_FROM` | No | Defaults to `Prospect Ninja <no-reply@{AUTH_URL hostname}>`. The domain must be verified in Resend |
 | `HEYREACH_API_KEY` | No | Official send later; demo provider is used when empty |
 | `HEYREACH_API_BASE_URL` | No | Only when HeyReach is wired |
 
@@ -86,6 +90,14 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 - **Save as new version** creates version N+1. **Save & make active** also makes it the version every new draft uses. **Activate** switches to any earlier version (rollback). Versions are never edited.
 - Each `generated` audit event records the `promptVersion` that wrote the draft.
 - Tests: `npm run test:system-prompts`. See [`specs/004-system-prompt-versions.md`](specs/004-system-prompt-versions.md).
+
+## Password reset
+
+- **Forgot password?** on `/login` opens `/forgot-password`. The user gets a link to `/reset-password?token=…` that works once and expires after 60 minutes. Setting a new password signs out every session for that user, and they sign in again.
+- The response never says whether an email has an account. Limits: 10 requests per IP per hour, 3 links per account per hour (counted in the database).
+- Email goes over SMTP through [Resend](https://resend.com) (free tier: 3,000/month, 100/day). Verify the `AUTH_URL` domain in Resend (SPF + DKIM) and **turn off click tracking** for it, otherwise the provider rewrites the reset link. A `*.vercel.app` domain can't be verified, so production needs a custom domain. Until a domain is verified, Resend only delivers to the account owner's own address.
+- Locally, leave `SMTP_HOST` empty and the reset link is printed in the `npm run dev` output.
+- Tests: `npm run test:password-reset`. See [`specs/005-password-reset.md`](specs/005-password-reset.md).
 
 ## Deploy (Vercel)
 
