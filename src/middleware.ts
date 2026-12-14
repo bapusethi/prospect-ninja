@@ -37,6 +37,8 @@ export const config = {
     "/connect-linkedin/:path*",
     "/login",
     "/register",
+    "/forgot-password",
+    "/reset-password",
     "/api/v1/:path*",
   ],
 };

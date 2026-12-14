@@ -1,9 +1,10 @@
 import { LoginForm } from "@/components/LoginForm";
+import { RESET_SUCCESS_MESSAGE } from "@/modules/auth/passwordReset";
 
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; callbackUrl?: string }>;
+  searchParams: Promise<{ error?: string; callbackUrl?: string; reset?: string }>;
 }) {
   const params = await searchParams;
   const configError =
@@ -16,5 +17,12 @@ export default async function LoginPage({
     !params.callbackUrl.startsWith("//")
       ? params.callbackUrl
       : undefined;
-  return <LoginForm configError={configError} callbackUrl={callbackUrl} />;
+  const notice = params.reset === "1" ? RESET_SUCCESS_MESSAGE : undefined;
+  return (
+    <LoginForm
+      configError={configError}
+      callbackUrl={callbackUrl}
+      notice={notice}
+    />
+  );
 }

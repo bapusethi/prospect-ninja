@@ -6,6 +6,7 @@ declare module "next-auth" {
       id: string;
       email: string;
       name: string;
+      sessionVersion: number;
     } & DefaultSession["user"];
   }
 
@@ -13,11 +14,14 @@ declare module "next-auth" {
     id: string;
     email: string;
     name: string;
+    sessionVersion?: number;
   }
 }
 
 declare module "next-auth/jwt" {
   interface JWT {
     id?: string;
+    /** User.sessionVersion at sign-in (spec 005, PWR-7). */
+    sv?: number;
   }
 }

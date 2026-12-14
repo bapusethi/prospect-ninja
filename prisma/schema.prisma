@@ -13,12 +13,14 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  passwordHash String
-  name         String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id             String   @id @default(cuid())
+  email          String   @unique
+  passwordHash   String
+  name           String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  /// Bumped on password reset; JWTs carrying an older value are rejected (spec 005, PWR-7).
+  sessionVersion Int      @default(0)
 
   campaigns            Campaign[]
   connections          IntegrationConnection[]
@@ -32,6 +34,7 @@ model User {
   prospectEvaluations  ProspectEvaluation[]
   aiScoringBatches     AiScoringBatch[]
   systemPromptVersions SystemPromptVersion[]
+  passwordResetTokens  PasswordResetToken[]
 }
 
 model Campaign {
@@ -403,4 +406,18 @@ model ActiveSystemPrompt {
   version       SystemPromptVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
   activatedById String?
   activatedAt   DateTime            @default(now())
+}
+
+/// Spec 005: password reset links. Only the SHA-256 hash of the token is stored.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  ip        String?
+
+  @@index([userId, createdAt])
 }

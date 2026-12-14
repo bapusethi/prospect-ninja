@@ -46,3 +46,21 @@
   color: var(--brand);
   font-weight: 600;
 }
+
+.notice {
+  color: var(--success);
+  background: var(--success-soft);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+
+.forgot {
+  display: block;
+  margin: -4px 0 14px;
+  font-size: 13px;
+  color: var(--brand);
+  font-weight: 600;
+  text-align: right;
+}

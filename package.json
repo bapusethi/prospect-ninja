@@ -28,6 +28,7 @@
     "test:lead-outreach": "node scripts/run-with-env.js npx tsx scripts/test-lead-outreach.ts",
     "test:approval-limit": "node scripts/run-with-env.js npx tsx scripts/test-approval-limit.ts",
     "test:impersonation": "node scripts/run-with-env.js npx tsx scripts/test-impersonation.ts",
+    "test:password-reset": "node scripts/run-with-env.js npx tsx --conditions=react-server scripts/test-password-reset.ts",
     "test:system-prompts": "node scripts/run-with-env.js npx tsx scripts/test-system-prompts.ts",
     "try:unipile-posts": "node scripts/run-with-env.js npx tsx scripts/try-unipile-posts.ts"
   },
@@ -41,9 +42,11 @@
     "inngest": "^4.27.0",
     "next": "15.5.29",
     "next-auth": "^5.0.0-beta.32",
+    "nodemailer": "^8.0.11",
     "openai": "^7.55.0",
     "react": "19.1.0",
     "react-dom": "19.1.0",
+    "server-only": "^0.0.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -52,6 +55,7 @@
     "@tailwindcss/postcss": "^4.3.5",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "embedded-postgres": "^18.6.0-beta.19",
