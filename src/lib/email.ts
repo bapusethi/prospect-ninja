@@ -83,13 +83,23 @@ export async function sendEmail(message: EmailMessage): Promise<void> {
     auth: user && pass ? { user, pass } : undefined,
   });
   try {
-    await transport.sendMail({
+    const info = await transport.sendMail({
       from: emailFrom(),
       to: message.to,
       subject: message.subject,
       text: message.text,
       html: message.html,
     });
+    // The server's reply, never the recipient address (spec 005 §7).
+    console.log(
+      `[email] SMTP accepted ${info.accepted.length}, rejected ${info.rejected.length}; messageId ${info.messageId}; response: ${info.response}`,
+    );
+  } catch (error) {
+    const smtp = error as { code?: string; command?: string; responseCode?: number; response?: string };
+    console.error(
+      `[email] SMTP error: code ${smtp.code ?? "?"}, command ${smtp.command ?? "?"}, responseCode ${smtp.responseCode ?? "?"}; response: ${smtp.response ?? (error instanceof Error ? error.message : String(error))}`,
+    );
+    throw error;
   } finally {
     transport.close();
   }
