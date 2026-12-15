@@ -2,16 +2,17 @@ import type { Prisma } from "@prisma/client";
 import { isAdminEmail } from "@/lib/adminEmails";
 import { prisma } from "@/lib/db";
 import { utcDateOnly } from "@/lib/dates";
-import { DAY_MS, GRACE_WARNING_DAYS, REMINDER_DAYS, freePeriodDays } from "./config";
+import { DAY_MS, GRACE_WARNING_DAYS, REMINDER_DAYS } from "./config";
 import { sendBillingEmail } from "./emails";
 import {
-  billingUserSelect,
   contextFromEnv,
   effectiveFreePeriodEnd,
+  freePeriodOpenWhere,
+  freePeriodOverWhere,
   getBillingState,
   graceEndsAt,
-  loadEnforcedFrom,
   unpaidUserWhere,
+  withBilling,
 } from "./state";
 
 /**
@@ -26,13 +27,7 @@ function launchEmailsPerDay(): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 80;
 }
 
-const sweepSelect = {
-  ...billingUserSelect,
-  id: true,
-  name: true,
-  stripeSubscriptionId: true,
-  createdAt: true,
-} as const;
+const sweepSelect = { id: true, email: true, name: true, createdAt: true, billing: true } as const;
 
 export type SweepResult = {
   enforced: boolean;
@@ -50,12 +45,24 @@ export async function runBillingSweep(
 ): Promise<SweepResult> {
   const scope = options.userWhere ?? {};
   const result: SweepResult = { enforced: false, reminders: 0, holds: 0, graceEnding: 0, launch: 0, failed: 0 };
-  const enforcedFrom = await loadEnforcedFrom();
-  const ctx = contextFromEnv(enforcedFrom);
+  const ctx = contextFromEnv(now);
   if (!ctx.enforced) {
     return result;
   }
   result.enforced = true;
+
+  async function find(
+    where: Prisma.UserWhereInput,
+    extra: { orderBy?: Prisma.UserOrderByWithRelationInput; take?: number } = {},
+  ) {
+    const rows = await prisma.user.findMany({
+      where: { AND: [scope, where] },
+      select: sweepSelect,
+      orderBy: extra.orderBy,
+      take: extra.take,
+    });
+    return rows.map((row) => withBilling(row));
+  }
 
   async function send(run: () => Promise<boolean>, counter: keyof Omit<SweepResult, "enforced" | "failed">) {
     try {
@@ -70,15 +77,14 @@ export async function runBillingSweep(
   // 1. Reminder: free, ≤ 2 days left, no card. Keyed by the end date, so an
   // extension gets a fresh reminder.
   const soon = new Date(now.getTime() + REMINDER_DAYS * DAY_MS);
-  const reminderCandidates = await prisma.user.findMany({
-    where: { AND: [scope, unpaidUserWhere(now, ctx.graceDays), { freePeriodEndsAt: { gt: now, lte: soon } }] },
-    select: sweepSelect,
+  const reminderCandidates = await find({
+    AND: [unpaidUserWhere(now, ctx.graceDays), freePeriodOpenWhere(now, ctx), freePeriodOverWhere(soon, ctx)],
   });
   for (const user of reminderCandidates) {
-    if (getBillingState(user, now, ctx) !== "free" || !user.freePeriodEndsAt) {
+    const end = effectiveFreePeriodEnd(user, ctx);
+    if (getBillingState(user, now, ctx) !== "free" || !end) {
       continue;
     }
-    const end = user.freePeriodEndsAt;
     await send(
       () =>
         sendBillingEmail({
@@ -93,16 +99,7 @@ export async function runBillingSweep(
 
   // 2. Hold started. One email per hold: keyed by the free period end and the
   // subscription, so a new end date or a new subscription that ends sends again.
-  const holdCandidates = await prisma.user.findMany({
-    where: {
-      AND: [
-        scope,
-        unpaidUserWhere(now, ctx.graceDays),
-        { OR: [{ freePeriodEndsAt: { lte: now } }, ...(enforcedFrom ? [{ freePeriodEndsAt: null }] : [])] },
-      ],
-    },
-    select: sweepSelect,
-  });
+  const holdCandidates = await find({ AND: [unpaidUserWhere(now, ctx.graceDays), freePeriodOverWhere(now, ctx)] });
   for (const user of holdCandidates) {
     if (getBillingState(user, now, ctx) !== "on_hold") {
       continue;
@@ -122,24 +119,20 @@ export async function runBillingSweep(
 
   // 3. Grace ending: past_due, 7 days before the 30-day grace ends.
   const warnFrom = new Date(now.getTime() - (ctx.graceDays - GRACE_WARNING_DAYS) * DAY_MS);
-  const graceCandidates = await prisma.user.findMany({
-    where: {
-      AND: [
-        scope,
-        {
-          subscriptionStatus: "past_due",
-          pastDueSince: { lte: warnFrom, gt: new Date(now.getTime() - ctx.graceDays * DAY_MS) },
-        },
-      ],
+  const graceCandidates = await find({
+    billing: {
+      is: {
+        subscriptionStatus: "past_due",
+        pastDueSince: { lte: warnFrom, gt: new Date(now.getTime() - ctx.graceDays * DAY_MS) },
+      },
     },
-    select: sweepSelect,
   });
   for (const user of graceCandidates) {
     const graceEnd = graceEndsAt(user, ctx.graceDays);
-    if (!graceEnd || !user.pastDueSince || isAdminEmail(user.email)) {
+    const since = user.pastDueSince;
+    if (!graceEnd || !since || isAdminEmail(user.email)) {
       continue;
     }
-    const since = user.pastDueSince;
     await send(
       () =>
         sendBillingEmail({
@@ -152,34 +145,30 @@ export async function runBillingSweep(
     );
   }
 
-  // 4. Launch email (PAY-2, PAY-11): users who existed at launch and are still
-  // in their free period, spread across days to stay under the email quota.
-  if (enforcedFrom) {
+  // 4. Launch email (PAY-2): users who existed at launch (BILLING_ENFORCED_FROM)
+  // and are still in their free period, once each, spread across days to stay
+  // under the email quota.
+  if (ctx.enforcedFrom) {
     const sentToday = await prisma.billingEvent.count({
       where: { type: "launch_email_sent", createdAt: { gte: utcDateOnly(now) } },
     });
     const budget = launchEmailsPerDay() - sentToday;
     if (budget > 0) {
-      const launchCandidates = await prisma.user.findMany({
-        where: {
+      const launchCandidates = await find(
+        {
           AND: [
-            scope,
-            {
-              createdAt: { lte: enforcedFrom },
-              freePeriodEndsAt: { gt: now },
-              billingEvents: { none: { type: "launch_email_sent" } },
-            },
+            { createdAt: { lt: ctx.enforcedFrom } },
+            { billingEvents: { none: { type: "launch_email_sent" } } },
+            freePeriodOpenWhere(now, ctx),
           ],
         },
-        select: sweepSelect,
-        orderBy: { createdAt: "asc" },
-        take: budget,
-      });
+        { orderBy: { createdAt: "asc" }, take: budget },
+      );
       for (const user of launchCandidates) {
-        if (getBillingState(user, now, ctx) !== "free" || !user.freePeriodEndsAt) {
+        const end = effectiveFreePeriodEnd(user, ctx);
+        if (getBillingState(user, now, ctx) !== "free" || !end) {
           continue;
         }
-        const end = user.freePeriodEndsAt;
         await send(
           () =>
             sendBillingEmail({
@@ -195,41 +184,4 @@ export async function runBillingSweep(
   }
 
   return result;
-}
-
-export type LaunchResult =
-  | { launched: true; enforcedFrom: Date; users: number; freePeriodEndsAt: Date }
-  | { launched: false; reason: "already_launched"; enforcedFrom: Date }
-  | { launched: false; reason: "not_enforced" };
-
-/**
- * PAY-2 / PAY-11: run once when enforcement is first turned on. Every existing
- * user's free period ends 7 days after launch. Claiming BillingSettings.enforcedFrom
- * and the backfill are one transaction, so a second run changes nothing.
- * Launch emails go out from the sweep.
- */
-export async function launchBilling(
-  now = new Date(),
-  options: { enforced: boolean; userWhere?: Prisma.UserWhereInput },
-): Promise<LaunchResult> {
-  if (!options.enforced) {
-    return { launched: false, reason: "not_enforced" };
-  }
-  const endsAt = new Date(now.getTime() + freePeriodDays() * DAY_MS);
-  return prisma.$transaction(async (tx) => {
-    await tx.billingSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
-    const claimed = await tx.billingSettings.updateMany({
-      where: { id: 1, enforcedFrom: null },
-      data: { enforcedFrom: now },
-    });
-    if (claimed.count === 0) {
-      const row = await tx.billingSettings.findUniqueOrThrow({ where: { id: 1 } });
-      return { launched: false, reason: "already_launched", enforcedFrom: row.enforcedFrom! } as const;
-    }
-    const updated = await tx.user.updateMany({
-      where: { AND: [options.userWhere ?? {}, { createdAt: { lte: now } }] },
-      data: { freePeriodEndsAt: endsAt },
-    });
-    return { launched: true, enforcedFrom: now, users: updated.count, freePeriodEndsAt: endsAt } as const;
-  });
 }

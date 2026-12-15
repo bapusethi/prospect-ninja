@@ -3,7 +3,7 @@ import { getLinkedInConnection } from "@/modules/integrations/service";
 import { disconnectUnipile, UNIPILE_PROVIDER } from "@/modules/integrations/unipileAuth";
 import { DAY_MS, MAX_FREE_PERIOD_DAYS } from "./config";
 import { sendBillingEmail } from "./emails";
-import { getBillingInfo } from "./state";
+import { contextFromEnv, effectiveFreePeriodEnd, getBillingInfo, loadUserBilling, upsertUserBilling } from "./state";
 import { BillingApiError } from "./stripe";
 
 /** Spec 006 — admin billing actions (PAY-7, PAY-8). Callers check isAdminEmail on the real user. */
@@ -26,15 +26,20 @@ function parseNote(note: unknown): string | null {
   return trimmed || null;
 }
 
-async function loadTarget(userId: string) {
+/** The user, and their current free period end (own date, or launch + 7 days). */
+async function loadTarget(userId: string, now: Date) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, email: true, name: true, freePeriodEndsAt: true },
+    select: { id: true, email: true, name: true, billing: { select: { freePeriodEndsAt: true } } },
   });
   if (!user) {
     throw new BillingApiError("User not found.", 404);
   }
-  return user;
+  const currentEnd = effectiveFreePeriodEnd(
+    { freePeriodEndsAt: user.billing?.freePeriodEndsAt ?? null },
+    contextFromEnv(now),
+  );
+  return { id: user.id, email: user.email, name: user.name, currentEnd };
 }
 
 /** Linked = an account still exists at Unipile, so it is still billed. */
@@ -53,10 +58,7 @@ export async function unipileLinkStatus(userId: string) {
 
 /** GET /api/admin/billing/:userId — everything the Billing panel shows (PAY-8). */
 export async function getAdminBillingPanel(userId: string, now = new Date()) {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { id: true, email: true, pastDueSince: true, stripeCustomerId: true },
-  });
+  const user = await loadUserBilling(userId);
   if (!user) {
     throw new BillingApiError("User not found.", 404);
   }
@@ -84,7 +86,7 @@ export async function getAdminBillingPanel(userId: string, now = new Date()) {
     billing?.state === "on_hold" && end ? Math.floor((now.getTime() - end.getTime()) / DAY_MS) : null;
   const stripeMode = process.env.STRIPE_SECRET_KEY?.startsWith("sk_test_") ? "test/" : "";
   return {
-    userId: user.id,
+    userId,
     email: user.email,
     billing,
     daysOnHold,
@@ -109,8 +111,8 @@ export async function changeFreePeriod(
   now = new Date(),
 ) {
   const note = parseNote(input.note);
-  const user = await loadTarget(userId);
-  const current = user.freePeriodEndsAt;
+  const user = await loadTarget(userId, now);
+  const current = user.currentEnd;
   const base = current && current > now ? current : now;
 
   let next: Date;
@@ -136,7 +138,7 @@ export async function changeFreePeriod(
   }
 
   await prisma.$transaction([
-    prisma.user.update({ where: { id: userId }, data: { freePeriodEndsAt: next } }),
+    upsertUserBilling(prisma, userId, { freePeriodEndsAt: next }),
     prisma.billingEvent.create({
       data: {
         userId,
@@ -168,7 +170,7 @@ export async function changeFreePeriod(
  */
 export async function deactivateUser(adminId: string, userId: string, input: { note?: unknown }, now = new Date()) {
   const note = parseNote(input.note);
-  const user = await loadTarget(userId);
+  const user = await loadTarget(userId, now);
   const info = await getBillingInfo(userId, now);
   if (info?.state === "paid") {
     throw new BillingApiError("Cancel their subscription in Stripe first.", 409, "subscription_active");
@@ -182,10 +184,10 @@ export async function deactivateUser(adminId: string, userId: string, input: { n
   }
 
   // Keep an end that is already in the past, so the hold (and its email) is unchanged.
-  const current = user.freePeriodEndsAt;
+  const current = user.currentEnd;
   const next = current && current <= now ? current : now;
   await prisma.$transaction([
-    prisma.user.update({ where: { id: userId }, data: { freePeriodEndsAt: next } }),
+    upsertUserBilling(prisma, userId, { freePeriodEndsAt: next }),
     prisma.billingEvent.create({
       data: {
         userId,

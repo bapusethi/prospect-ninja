@@ -15,11 +15,6 @@ export const prospectDraftRequested = eventType("prospect/draft.requested", {
   schema: staticSchema<{ prospectId: string }>(),
 });
 
-/** Runs the billing sweep now (spec 006, PAY-10), e.g. right after billing:launch. */
-export const billingSweepRequested = eventType("billing/sweep.requested", {
-  schema: staticSchema<Record<string, never>>(),
-});
-
 /** One event per prospect; the id dedupes repeat requests for the same prospect. */
 export function draftRequestEvents(prospectIds: string[]) {
   return prospectIds.map((prospectId) =>

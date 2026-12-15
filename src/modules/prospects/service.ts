@@ -883,7 +883,7 @@ export async function getEvaluationSummary(userId: string, campaignId: string) {
 
 export async function discoverAllActiveCampaigns() {
   // Users on hold are skipped as if their campaigns were paused (spec 006, PAY-6).
-  const billing = await activeBillingUserWhere();
+  const billing = activeBillingUserWhere();
   const campaigns = await prisma.campaign.findMany({
     where: { isActive: true, ...(billing ? { user: billing } : {}) },
     select: { id: true, userId: true, name: true },

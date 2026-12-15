@@ -3,7 +3,11 @@ import { Prisma } from "@prisma/client";
 import { UNIPILE_PROVIDER } from "@/modules/integrations/unipileAuth";
 import {
   activeBillingUserWhere,
+  contextFromEnv,
+  effectiveFreePeriodEnd,
+  freePeriodOpenWhere,
   getBillingState,
+  onHoldUserWhere,
   paidUserWhere,
   unpaidUserWhere,
 } from "@/modules/billing/state";
@@ -16,6 +20,25 @@ function toDate(value: unknown): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+type BillingCell = {
+  freePeriodEndsAt?: unknown;
+  subscriptionStatus?: string | null;
+  pastDueSince?: unknown;
+} | null;
+
+/** The billing columns a User row needs (from its UserBilling row). */
+const billingDependsOn = ["billing.freePeriodEndsAt", "billing.subscriptionStatus", "billing.pastDueSince"] as const;
+
+function rowBilling(row: { email?: unknown; billing?: unknown } | undefined) {
+  const billing = (row?.billing ?? null) as BillingCell;
+  return {
+    email: String(row?.email ?? ""),
+    freePeriodEndsAt: toDate(billing?.freePeriodEndsAt),
+    subscriptionStatus: billing?.subscriptionStatus ?? null,
+    pastDueSince: toDate(billing?.pastDueSince),
+  };
+}
+
 /** Linked = an account still exists at Unipile, so it is still billed (PAY-7). */
 const linkedInLinked = {
   connections: { some: { provider: UNIPILE_PROVIDER, externalAccountId: { not: null } } },
@@ -24,16 +47,13 @@ const linkedInLinked = {
 /** Spec 006, PAY-8: filter the user list by billing state; computed per request. */
 async function billingFilters() {
   const now = new Date();
-  const onHold: Prisma.UserWhereInput = {
-    AND: [unpaidUserWhere(now), { freePeriodEndsAt: { lte: now } }],
-  };
-  const active = (await activeBillingUserWhere(now)) ?? {};
+  const onHold = onHoldUserWhere(now);
   return [
-    { name: "Free", group: "billing", value: { AND: [unpaidUserWhere(now), { freePeriodEndsAt: { gt: now } }] } },
+    { name: "Free", group: "billing", value: { AND: [unpaidUserWhere(now), freePeriodOpenWhere(now)] } },
     { name: "Paid", group: "billing", value: paidUserWhere(now) },
     { name: "On hold", group: "billing", value: onHold },
     { name: "On hold + LinkedIn linked", group: "billing", value: { AND: [onHold, linkedInLinked] } },
-    { name: "Not on hold", group: "billing", value: active },
+    { name: "Not on hold", group: "billing", value: activeBillingUserWhere(now) ?? {} },
     { name: "LinkedIn linked", group: "linkedin", value: linkedInLinked },
   ];
 }
@@ -54,21 +74,18 @@ const overrides: ModelOptions<ModelName> = {
         {
           key: "billingState",
           label: "Billing state",
-          dependsOn: ["email", "freePeriodEndsAt", "subscriptionStatus", "pastDueSince"],
-          formatter: ({ row }) =>
-            row
-              ? getBillingState(
-                  {
-                    email: String(row.email ?? ""),
-                    freePeriodEndsAt: toDate(row.freePeriodEndsAt),
-                    subscriptionStatus: (row.subscriptionStatus as string | null) ?? null,
-                    pastDueSince: toDate(row.pastDueSince),
-                  },
-                  new Date(),
-                )
-              : "",
+          dependsOn: ["email", ...billingDependsOn],
+          formatter: ({ row }) => (row ? getBillingState(rowBilling(row), new Date()) : ""),
         },
-        "freePeriodEndsAt",
+        {
+          key: "freePeriodEnds",
+          label: "Free period ends",
+          dependsOn: [...billingDependsOn],
+          formatter: ({ row }) => {
+            const end = effectiveFreePeriodEnd(rowBilling(row), contextFromEnv());
+            return end ? end.toISOString().replace("T", " ").slice(0, 16) + " UTC" : "—";
+          },
+        },
         {
           key: "linkedInLinked",
           label: "LinkedIn linked",
@@ -81,26 +98,29 @@ const overrides: ModelOptions<ModelName> = {
       ],
       filters: [billingFilters],
     },
-    edit: {
-      fields: {
-        freePeriodEndsAt: { disabled: true, helperText: "Change it from the Billing panel, so it is logged." },
-        stripeCustomerId: { disabled: true },
-        stripeSubscriptionId: { disabled: true },
-        subscriptionStatus: { disabled: true },
-        cancelAtPeriodEnd: { disabled: true },
-        currentPeriodEnd: { disabled: true },
-        pastDueSince: { disabled: true },
-      },
-    },
   },
   BillingEvent: {
     title: "Billing events",
     permissions: [],
     list: { display: ["userId", "type", "actorUserId", "oldEndsAt", "newEndsAt", "note", "createdAt"] },
   },
-  BillingSettings: {
-    title: "Billing settings",
+  // Read-only: change billing from the Billing panel on /admin/user/{id}
+  // (logged as BillingEvents) or through Stripe.
+  UserBilling: {
+    title: "User billing",
     permissions: [],
+    list: {
+      display: [
+        "user",
+        "freePeriodEndsAt",
+        "subscriptionStatus",
+        "cancelAtPeriodEnd",
+        "currentPeriodEnd",
+        "pastDueSince",
+        "stripeCustomerId",
+        "updatedAt",
+      ],
+    },
   },
   // Spec 004, PRM-1: prompt versions are immutable, and activation goes
   // through /admin/prompts. Both tables are read-only here.

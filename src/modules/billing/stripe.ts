@@ -4,7 +4,16 @@ import { resolveAuthUrl } from "@/lib/auth-env";
 import { prisma } from "@/lib/db";
 import { DAY_MS, paymentGraceDays, stripeConfig } from "./config";
 import { sendBillingEmail } from "./emails";
-import { getBillingInfo, graceEndsAt } from "./state";
+import {
+  contextFromEnv,
+  effectiveFreePeriodEnd,
+  getBillingInfo,
+  graceEndsAt,
+  loadUserBilling,
+  upsertUserBilling,
+  withBilling,
+  type BillingRow,
+} from "./state";
 
 /**
  * Spec 006 — Stripe Checkout, Customer Portal and webhooks (PAY-3, PAY-4, PAY-9).
@@ -88,13 +97,7 @@ function unix(date: Date): number {
  * early never shortens it; anyone else is charged at once.
  */
 export async function createCheckoutSession(userId: string, now = new Date()): Promise<{ url: string }> {
-  const [info, user] = await Promise.all([
-    getBillingInfo(userId, now),
-    prisma.user.findUnique({
-      where: { id: userId },
-      select: { email: true, stripeCustomerId: true },
-    }),
-  ]);
+  const [info, user] = await Promise.all([getBillingInfo(userId, now), loadUserBilling(userId)]);
   if (!info || !user) {
     throw new BillingApiError("User not found.", 404);
   }
@@ -133,10 +136,7 @@ export async function createCheckoutSession(userId: string, now = new Date()): P
 
 /** PAY-4: the Customer Portal (update card, invoices, cancel at period end). */
 export async function createPortalSession(userId: string): Promise<{ url: string }> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { stripeCustomerId: true },
-  });
+  const user = await loadUserBilling(userId);
   if (!user?.stripeCustomerId) {
     throw new BillingApiError("You don't have a billing account yet. Add a card first.", 409, "no_customer");
   }
@@ -225,18 +225,14 @@ type StripeCheckoutSession = {
   subscription?: string | null;
 };
 
-const userSelect = {
-  id: true,
-  email: true,
-  name: true,
-  freePeriodEndsAt: true,
-  stripeCustomerId: true,
-  stripeSubscriptionId: true,
-  subscriptionStatus: true,
-  pastDueSince: true,
-} as const;
+const userSelect = { id: true, email: true, name: true, billing: true } as const;
 
-type WebhookUser = Prisma.UserGetPayload<{ select: typeof userSelect }>;
+type WebhookUser = { id: string; email: string; name: string } & BillingRow;
+
+async function userById(userId: string): Promise<WebhookUser | null> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: userSelect });
+  return user ? withBilling(user) : null;
+}
 
 function fromUnix(seconds: number | undefined | null): Date | null {
   return typeof seconds === "number" ? new Date(seconds * 1000) : null;
@@ -256,7 +252,8 @@ async function userByCustomer(customerId: unknown): Promise<WebhookUser | null> 
   if (typeof customerId !== "string" || !customerId) {
     return null;
   }
-  return prisma.user.findUnique({ where: { stripeCustomerId: customerId }, select: userSelect });
+  const row = await prisma.userBilling.findUnique({ where: { stripeCustomerId: customerId }, select: { userId: true } });
+  return row ? userById(row.userId) : null;
 }
 
 /** The subscription columns to store for a Stripe subscription (PAY-9). */
@@ -264,8 +261,8 @@ function subscriptionUpdate(
   user: Pick<WebhookUser, "pastDueSince">,
   subscription: StripeSubscription,
   eventTime: Date,
-): Prisma.UserUpdateInput {
-  const data: Prisma.UserUpdateInput = {
+): Partial<BillingRow> {
+  const data: Partial<BillingRow> = {
     stripeSubscriptionId: subscription.id,
     subscriptionStatus: subscription.status,
     cancelAtPeriodEnd: Boolean(subscription.cancel_at_period_end),
@@ -285,7 +282,7 @@ const ENDED_STATUSES = ["canceled", "incomplete_expired"];
 
 type Plan = {
   user: WebhookUser;
-  update?: Prisma.UserUpdateInput;
+  update?: Partial<BillingRow>;
   /** Runs after the event is committed (emails, follow-up Stripe calls). */
   after?: () => Promise<void>;
 };
@@ -298,11 +295,11 @@ async function planCheckoutCompleted(session: StripeCheckoutSession, now: Date):
   if (!userId) {
     return null;
   }
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: userSelect });
+  const user = await userById(userId);
   if (!user) {
     return null;
   }
-  const update: Prisma.UserUpdateInput = {};
+  const update: Partial<BillingRow> = {};
   if (typeof session.customer === "string") {
     update.stripeCustomerId = session.customer;
   }
@@ -326,11 +323,12 @@ async function planCheckoutCompleted(session: StripeCheckoutSession, now: Date):
  * lengthens the free period).
  */
 async function alignTrialEnd(user: WebhookUser, subscription: StripeSubscription, now: Date) {
-  if (subscription.status !== "trialing" || !user.freePeriodEndsAt) {
+  const end = effectiveFreePeriodEnd(user, contextFromEnv(now));
+  if (subscription.status !== "trialing" || !end) {
     return;
   }
   const trialEnd = periodEnd(subscription);
-  const wanted = user.freePeriodEndsAt > now ? user.freePeriodEndsAt : null;
+  const wanted = end > now ? end : null;
   if (trialEnd && wanted && Math.abs(trialEnd.getTime() - wanted.getTime()) < 60 * 1000) {
     return;
   }
@@ -458,7 +456,7 @@ export async function handleStripeEvent(event: StripeEvent, now = new Date()): P
         },
       });
       if (plan.update && Object.keys(plan.update).length > 0) {
-        await tx.user.update({ where: { id: plan.user.id }, data: plan.update });
+        await upsertUserBilling(tx, plan.user.id, plan.update);
       }
     });
   } catch (error) {

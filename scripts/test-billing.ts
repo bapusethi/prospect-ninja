@@ -22,7 +22,9 @@ import {
   getBillingInfo,
   getBillingState,
   getUserBillingState,
+  EMPTY_BILLING,
   type BillingContext,
+  type BillingRow,
 } from "../src/modules/billing/state";
 import {
   BillingApiError,
@@ -34,7 +36,7 @@ import {
   verifyStripeSignature,
   type StripeEvent,
 } from "../src/modules/billing/stripe";
-import { launchBilling, runBillingSweep } from "../src/modules/billing/sweep";
+import { runBillingSweep } from "../src/modules/billing/sweep";
 import { createCampaign } from "../src/modules/campaigns/service";
 import type { CampaignInput } from "../src/modules/campaigns/schema";
 import { unipileClient } from "../src/modules/integrations/unipileClient";
@@ -109,18 +111,30 @@ const suffix = Date.now().toString();
 const createdUserIds: string[] = [];
 let eventSeq = 0;
 
-async function createUser(label: string, data: Record<string, unknown> = {}) {
+/** A test user; billing fields go into their UserBilling row (none if empty). */
+async function createUser(label: string, billing: Partial<BillingRow> = {}, userData: { createdAt?: Date } = {}) {
   const user = await prisma.user.create({
     data: {
       email: `bill-${label}-${suffix}@example.com`,
       name: `Bill ${label}`,
       passwordHash: "test-hash",
-      ...data,
+      ...userData,
+      ...(Object.keys(billing).length > 0 ? { billing: { create: billing } } : {}),
     },
     select: { id: true, email: true, name: true },
   });
   createdUserIds.push(user.id);
   return user;
+}
+
+/** The user's UserBilling fields (empty when they have no row). */
+async function bill(userId: string): Promise<BillingRow> {
+  const row = await prisma.userBilling.findUnique({ where: { userId } });
+  return row ?? EMPTY_BILLING;
+}
+
+function setBilling(userId: string, data: Partial<BillingRow>) {
+  return prisma.userBilling.upsert({ where: { userId }, create: { userId, ...data }, update: data });
 }
 
 function stripeEvent(type: string, object: Record<string, unknown>, created = new Date()): StripeEvent {
@@ -173,8 +187,8 @@ async function main() {
     ADMIN_EMAILS: process.env.ADMIN_EMAILS,
     FREE_PERIOD_DAYS: process.env.FREE_PERIOD_DAYS,
     PAYMENT_GRACE_DAYS: process.env.PAYMENT_GRACE_DAYS,
+    BILLING_ENFORCED_FROM: process.env.BILLING_ENFORCED_FROM,
   };
-  const savedSettings = await prisma.billingSettings.findUnique({ where: { id: 1 } });
   const enforce = (on: boolean) => {
     process.env.BILLING_ENFORCED = on ? "true" : "false";
   };
@@ -184,13 +198,20 @@ async function main() {
   delete process.env.FREE_PERIOD_DAYS;
   delete process.env.PAYMENT_GRACE_DAYS;
   const scope = { id: { in: createdUserIds } };
+  // Billing launched a minute ago (BILLING_ENFORCED_FROM).
+  const T = new Date(Date.now() - 60_000);
+  const launchAt = (date: Date | null) => {
+    if (date) {
+      process.env.BILLING_ENFORCED_FROM = date.toISOString();
+    } else {
+      delete process.env.BILLING_ENFORCED_FROM;
+    }
+  };
 
   try {
     const admin = await createUser("admin");
     process.env.ADMIN_EMAILS = admin.email;
     enforce(true);
-    // Before any launch: enforcedFrom must be null for the null-column checks.
-    await prisma.billingSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: { enforcedFrom: null } });
 
     console.log("State table (spec 006 §5)");
     const now = new Date("2026-12-20T10:00:00Z");
@@ -215,47 +236,49 @@ async function main() {
     );
 
     console.log("PAY-1: free period for new users");
+    launchAt(T);
     const registered = await registerUser({ name: "Bill New", email: `bill-new-${suffix}@example.com`, password: "password123" });
     createdUserIds.push(registered.id);
-    const newRow = await prisma.user.findUniqueOrThrow({ where: { id: registered.id } });
-    const expectedEnd = newRow.createdAt.getTime() + days(7);
-    check(Math.abs(newRow.freePeriodEndsAt!.getTime() - expectedEnd) < 5000, "registration sets freePeriodEndsAt = sign-up + 7 days");
+    const newUser = await prisma.user.findUniqueOrThrow({ where: { id: registered.id } });
+    const newEnd = (await bill(registered.id)).freePeriodEndsAt!;
+    check(Math.abs(newEnd.getTime() - (newUser.createdAt.getTime() + days(7))) < 5000, "registration after launch: UserBilling row ends at sign-up + 7 days");
     check((await getUserBillingState(registered.id)) === "free", "a new user is free");
-    check((await getUserBillingState(registered.id, newRow.freePeriodEndsAt!)) === "on_hold", "at the end without a card → on_hold");
+    check((await getUserBillingState(registered.id, newEnd)) === "on_hold", "at the end without a card → on_hold");
 
     console.log("PAY-11: enforcement switch");
     enforce(false);
-    check((await getUserBillingState(registered.id, at(newRow.freePeriodEndsAt!, days(30)))) === "exempt", "BILLING_ENFORCED off → exempt, never blocked");
-    process.env.BILLING_ENFORCED = "true";
+    check((await getUserBillingState(registered.id, at(newEnd, days(30)))) === "exempt", "BILLING_ENFORCED off → exempt, never blocked");
+    enforce(true);
     delete process.env.STRIPE_PRICE_ID;
-    check((await getUserBillingState(registered.id, at(newRow.freePeriodEndsAt!, days(30)))) === "exempt", "Stripe not fully configured → exempt (demo mode)");
+    check((await getUserBillingState(registered.id, at(newEnd, days(30)))) === "exempt", "Stripe not fully configured → exempt (demo mode)");
     process.env.STRIPE_PRICE_ID = "price_test_99aud";
-    check((await launchBilling(new Date(), { enforced: false, userWhere: scope })).launched === false, "billing:launch refuses while not enforced");
+    launchAt(null);
+    check((await getUserBillingState(registered.id, at(newEnd, days(30)))) === "exempt", "BILLING_ENFORCED_FROM unset → exempt");
+    launchAt(at(new Date(), days(1)));
+    check((await getUserBillingState(registered.id)) === "exempt", "BILLING_ENFORCED_FROM in the future → exempt until then");
+    const early = await registerUser({ name: "Bill Early", email: `bill-early-${suffix}@example.com`, password: "password123" });
+    createdUserIds.push(early.id);
+    check((await prisma.userBilling.count({ where: { userId: early.id } })) === 0, "registration before launch: no UserBilling row");
+    launchAt(T);
+    const earlyInfo = await getBillingInfo(early.id);
+    check(earlyInfo?.freePeriodEndsAt === at(T, days(7)).toISOString(), "…so they get launch + 7 days, like existing users");
 
     console.log("PAY-2: existing users at launch");
-    const old = await createUser("old", { createdAt: new Date("2025-03-01T00:00:00Z") });
-    const recent = await createUser("recent", { createdAt: at(new Date(), -days(2)), freePeriodEndsAt: at(new Date(), days(5)) });
-    const T = new Date();
-    const launched = await launchBilling(T, { enforced: true, userWhere: scope });
-    check(launched.launched, "first billing:launch runs");
-    const oldRow = await prisma.user.findUniqueOrThrow({ where: { id: old.id } });
-    const recentRow = await prisma.user.findUniqueOrThrow({ where: { id: recent.id } });
-    check(oldRow.freePeriodEndsAt?.getTime() === T.getTime() + days(7), "user from 2025 → T + 7 days");
-    check(recentRow.freePeriodEndsAt?.getTime() === T.getTime() + days(7), "user from T − 2 days → T + 7 days too");
-    const again = await launchBilling(at(T, days(1)), { enforced: true, userWhere: scope });
-    check(!again.launched && again.reason === "already_launched", "second billing:launch changes nothing");
-    check(
-      (await prisma.user.findUniqueOrThrow({ where: { id: old.id } })).freePeriodEndsAt?.getTime() === T.getTime() + days(7),
-      "second run leaves free periods alone",
-    );
-    const launchSweep = await quietly(() => runBillingSweep(at(T, 60_000), { userWhere: scope }));
+    const old = await createUser("old", {}, { createdAt: new Date("2025-03-01T00:00:00Z") });
+    const recent = await createUser("recent", {}, { createdAt: at(T, -days(2)) });
+    check((await getBillingInfo(old.id))?.freePeriodEndsAt === at(T, days(7)).toISOString(), "user from 2025 → launch + 7 days");
+    check((await getBillingInfo(recent.id))?.freePeriodEndsAt === at(T, days(7)).toISOString(), "user from launch − 2 days → launch + 7 days too");
+    check((await getUserBillingState(old.id)) === "free" && (await getUserBillingState(old.id, at(T, days(7)))) === "on_hold", "…free until then, on hold after");
+    check((await prisma.userBilling.count({ where: { userId: { in: [old.id, recent.id] } } })) === 0, "no backfill: no rows written");
+    const launchSweep = await quietly(() => runBillingSweep(at(T, 2 * 60_000), { userWhere: scope }));
     const launchEmails = await prisma.billingEvent.count({ where: { userId: { in: [old.id, recent.id] }, type: "launch_email_sent" } });
-    check(launchEmails === 2 && launchSweep.launch >= 2, "every existing user gets the launch email");
-    await quietly(() => runBillingSweep(at(T, 2 * 60_000), { userWhere: scope }));
+    check(launchEmails === 2 && launchSweep.launch >= 2, "every user who existed at launch gets the launch email");
+    await quietly(() => runBillingSweep(at(T, 3 * 60_000), { userWhere: scope }));
     check(
       (await prisma.billingEvent.count({ where: { userId: { in: [old.id, recent.id] }, type: "launch_email_sent" } })) === 2,
       "…exactly once",
     );
+    check((await prisma.billingEvent.count({ where: { userId: registered.id, type: "launch_email_sent" } })) === 0, "users who signed up after launch get none");
     const adminLaunch = await prisma.billingEvent.count({ where: { userId: admin.id, type: "launch_email_sent" } });
     check(adminLaunch === 0, "admins (exempt) get no launch email");
 
@@ -267,7 +290,7 @@ async function main() {
     check(checkout.url.startsWith("https://checkout.stripe.test/"), "returns the Stripe Checkout URL");
     check(call.params.get("mode") === "subscription" && call.params.get("line_items[0][price]") === "price_test_99aud", "subscription mode, the AUD $99/month price");
     check(call.params.get("client_reference_id") === free3.id, "client_reference_id is the user");
-    const free3End = (await prisma.user.findUniqueOrThrow({ where: { id: free3.id } })).freePeriodEndsAt!;
+    const free3End = (await bill(free3.id)).freePeriodEndsAt!;
     check(
       call.params.get("subscription_data[trial_end]") === String(Math.floor(free3End.getTime() / 1000)),
       "free user: trial ends at freePeriodEndsAt (first charge on day 7)",
@@ -282,7 +305,7 @@ async function main() {
     await createCheckoutSession(soon3.id);
     const soonTrial = Number(stripeCalls[0].params.get("subscription_data[trial_end]")) * 1000;
     check(soonTrial - Date.now() >= 48 * 3600 * 1000, "under 48h left: Checkout gets its 48h minimum (aligned on completion)");
-    const before = await prisma.user.findUniqueOrThrow({ where: { id: held3.id } });
+    const before = await bill(held3.id);
     check(before.stripeCustomerId === null && before.subscriptionStatus === null, "abandoned Checkout changes nothing");
 
     console.log("PAY-9: webhooks");
@@ -335,7 +358,7 @@ async function main() {
       }),
     );
     const align = stripeCalls.find((c) => c.method === "POST" && c.path === `/subscriptions/sub_soon3_${suffix}`);
-    const soonEnd = (await prisma.user.findUniqueOrThrow({ where: { id: soon3.id } })).freePeriodEndsAt!;
+    const soonEnd = (await bill(soon3.id)).freePeriodEndsAt!;
     check(align?.params.get("trial_end") === String(Math.floor(soonEnd.getTime() / 1000)), "short trial moved back to freePeriodEndsAt");
     check((await getUserBillingState(soon3.id)) === "paid", "free user with a card on file (trialing) → paid");
 
@@ -359,7 +382,7 @@ async function main() {
     await handleStripeEvent(
       stripeEvent("customer.subscription.updated", { id: `sub_pay_${suffix}`, customer: `cus_pay_${suffix}`, status: "past_due" }, day0),
     );
-    const pastDue = await prisma.user.findUniqueOrThrow({ where: { id: pay.id } });
+    const pastDue = await bill(pay.id);
     check(pastDue.subscriptionStatus === "past_due" && pastDue.pastDueSince !== null, "past_due stored with pastDueSince");
     check(
       (await prisma.billingEvent.count({ where: { userId: pay.id, type: "payment_failed_sent" } })) === 1,
@@ -385,7 +408,7 @@ async function main() {
     await handleStripeEvent(
       stripeEvent("customer.subscription.updated", { id: `sub_pay_${suffix}`, customer: `cus_pay_${suffix}`, status: "active" }, at(day0, days(12))),
     );
-    const recovered = await prisma.user.findUniqueOrThrow({ where: { id: pay.id } });
+    const recovered = await bill(pay.id);
     check(recovered.pastDueSince === null && recovered.subscriptionStatus === "active", "paid on day 12 → pastDueSince cleared");
     check(billingBanner(await getBillingInfo(pay.id)) === null, "…and the banner disappears");
 
@@ -426,7 +449,7 @@ async function main() {
       stripeSubscriptionId: `sub_trial_${suffix}`,
       subscriptionStatus: "trialing",
     });
-    const trialEnd = (await prisma.user.findUniqueOrThrow({ where: { id: trial.id } })).freePeriodEndsAt!;
+    const trialEnd = (await bill(trial.id)).freePeriodEndsAt!;
     await handleStripeEvent(stripeEvent("customer.subscription.updated", { id: `sub_trial_${suffix}`, customer: `cus_trial_${suffix}`, status: "trialing", cancel_at_period_end: true }));
     check((await getUserBillingState(trial.id)) === "paid", "trialing + cancelled: paid until the free period ends");
     await handleStripeEvent(stripeEvent("customer.subscription.deleted", { id: `sub_trial_${suffix}`, customer: `cus_trial_${suffix}` }));
@@ -449,7 +472,7 @@ async function main() {
     const held = await createUser("held", { freePeriodEndsAt: at(new Date(), days(3)) });
     const campaignA = await createCampaign(held.id, campaignInput("A (active)"));
     const campaignB = await createCampaign(held.id, campaignInput("B (paused)", false));
-    await prisma.user.update({ where: { id: held.id }, data: { freePeriodEndsAt: at(new Date(), -60_000) } });
+    await setBilling(held.id, { freePeriodEndsAt: at(new Date(), -60_000) });
     const gate = await apiBillingGate({ id: held.id });
     check(gate?.status === 402, "gated /api/v1 route → 402");
     const gateBody = (await gate!.json()) as { error: string; code: string };
@@ -595,12 +618,12 @@ async function main() {
 
     const fail7 = await createUser("fail7", { freePeriodEndsAt: at(new Date(), days(5)) });
     await linkUser(fail7.id, `acc_fail7_${suffix}`);
-    const fail7Before = (await prisma.user.findUniqueOrThrow({ where: { id: fail7.id } })).freePeriodEndsAt;
+    const fail7Before = (await bill(fail7.id)).freePeriodEndsAt;
     unipileFails = 500;
     await quietly(() => expectBillingError(() => deactivateUser(admin.id, fail7.id, {}), 502, "Unipile 500 → 502", "unipile_error"));
-    const fail7After = await prisma.user.findUniqueOrThrow({ where: { id: fail7.id }, include: { connections: true } });
+    const fail7After = await prisma.user.findUniqueOrThrow({ where: { id: fail7.id }, include: { connections: true, billing: true } });
     check(
-      fail7After.freePeriodEndsAt?.getTime() === fail7Before?.getTime() &&
+      fail7After.billing?.freePeriodEndsAt?.getTime() === fail7Before?.getTime() &&
         fail7After.connections.find((c) => c.provider === UNIPILE_PROVIDER)?.externalAccountId === `acc_fail7_${suffix}`,
       "…neither the connection nor the free period changed",
     );
@@ -614,7 +637,7 @@ async function main() {
     unipileClient.deleteAccount = realClient.deleteAccount;
     env.unipileApiKey = undefined;
     // Comes back by paying: free to link again (LINK-1) — the link route is gated only by billing.
-    await prisma.user.update({ where: { id: held7.id }, data: { subscriptionStatus: "active" } });
+    await setBilling(held7.id, { subscriptionStatus: "active" });
     check((await apiBillingGate({ id: held7.id })) === null, "deactivated user who pays can use the link route again");
     check((await prisma.prospect.count({ where: { userId: held.id } })) === 1, "data is kept on hold");
 
@@ -640,7 +663,7 @@ async function main() {
     await expectBillingError(() => changeFreePeriod(admin.id, two.id, { days: 10 }, t8), 400, "days other than 7/14/30");
     await expectBillingError(() => changeFreePeriod(admin.id, two.id, { days: 7, note: "x".repeat(501) }, t8), 400, "note over 500 chars");
     check(
-      (await prisma.user.findUniqueOrThrow({ where: { id: two.id } })).freePeriodEndsAt?.toISOString() === r8b.freePeriodEndsAt,
+      (await bill(two.id)).freePeriodEndsAt?.toISOString() === r8b.freePeriodEndsAt,
       "refused changes change nothing",
     );
     const adminRoutes = walk(path.join(root, "src/app/api/admin/billing"), (f) => f.endsWith("route.ts"));
@@ -652,7 +675,7 @@ async function main() {
     console.log("PAY-10: billing sweep");
     const sweepUser = await createUser("sweep", { freePeriodEndsAt: at(new Date(), days(7)) });
     const sweepScope = { userWhere: { id: sweepUser.id } };
-    const end10 = (await prisma.user.findUniqueOrThrow({ where: { id: sweepUser.id } })).freePeriodEndsAt!;
+    const end10 = (await bill(sweepUser.id)).freePeriodEndsAt!;
     await quietly(async () => {
       for (let hour = 0; hour <= 8 * 24; hour += 1) {
         await runBillingSweep(at(new Date(), hour * 3600_000), sweepScope);
@@ -690,11 +713,6 @@ async function main() {
         process.env[key] = value;
       }
     }
-    await prisma.billingSettings.upsert({
-      where: { id: 1 },
-      create: { id: 1, enforcedFrom: savedSettings?.enforcedFrom ?? null },
-      update: { enforcedFrom: savedSettings?.enforcedFrom ?? null },
-    });
     await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
     await prisma.$disconnect();
   }

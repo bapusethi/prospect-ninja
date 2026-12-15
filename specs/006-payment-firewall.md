@@ -69,7 +69,7 @@ Note that a user with a card on file during the free period has status `trialing
 
 ### PAY-1 — Free period for new users
 
-On registration, `freePeriodEndsAt` MUST be set to registration time + **7 days** (`FREE_PERIOD_DAYS`, default 7).
+On registration after launch, `freePeriodEndsAt` MUST be set to registration time + **7 days** (`FREE_PERIOD_DAYS`, default 7). Users who register before launch are existing users at launch (PAY-2).
 
 **Acceptance criteria**
 
@@ -80,7 +80,7 @@ On registration, `freePeriodEndsAt` MUST be set to registration time + **7 days*
 
 Users who exist when this feature launches MUST get a free period ending **7 days after launch**, regardless of when they signed up. This includes users who signed up less than 7 days before launch.
 
-Launch is the moment enforcement is turned on (PAY-11), not the moment the migration runs, so a migration deployed early does not eat into anyone's 7 days.
+Launch is the time in `BILLING_ENFORCED_FROM` (PAY-11), not the moment the migration runs, so a migration deployed early does not eat into anyone's 7 days.
 
 **Acceptance criteria**
 
@@ -265,12 +265,13 @@ Each send MUST be recorded as a `BillingEvent` so the job never repeats it. Emai
 
 Billing is enforced only when `BILLING_ENFORCED=true` and Stripe is configured (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`). Otherwise every user is `exempt`, no banner or hold screen shows, and the app runs as today (NFR-5 still holds).
 
-Turning enforcement on the first time MUST run the PAY-2 backfill exactly once (launch time stored in `BillingSettings.enforcedFrom`) via `npm run billing:launch`, which also queues the launch email.
+The launch time is `BILLING_ENFORCED_FROM` (ISO 8601). Enforcement starts at that time, not before. A user without their own `freePeriodEndsAt` (everyone who existed at launch) has a free period ending at `BILLING_ENFORCED_FROM + 7 days`, so no backfill is needed. The launch email goes out with the first billing sweep after launch, once per user. `BILLING_ENFORCED_FROM` MUST NOT change after launch: it would move those users' end dates.
 
 **Acceptance criteria**
 
 - [x] Given `BILLING_ENFORCED` unset, then no user is ever blocked and `/billing` says billing is not enabled.
-- [x] Given `billing:launch` run twice, then the second run changes nothing and sends no email.
+- [x] Given `BILLING_ENFORCED_FROM` unset or in the future, then every user is `exempt`.
+- [x] Given the sweep runs many times after launch, then each existing user gets the launch email once.
 
 ## 6. Invariants touched
 
@@ -287,10 +288,21 @@ Turning enforcement on the first time MUST run the PAY-2 backfill exactly once (
 
 Migration: `0015_payment_firewall` (numbered like the earlier migrations).
 
+Billing fields live in their own table, not on `User`.
+
 ```prisma
 model User {
   // …existing fields
-  /// End of the free period (spec 006, PAY-1/PAY-2/PAY-8). Null only before billing launch.
+  billing       UserBilling?
+  billingEvents BillingEvent[]
+}
+
+/// One row per user, created when first needed (registration after launch,
+/// an admin change, a Stripe webhook). No row = no own end date, no subscription.
+model UserBilling {
+  userId               String    @id
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// End of the free period (PAY-1, PAY-8). Null: BILLING_ENFORCED_FROM + 7 days.
   freePeriodEndsAt     DateTime?
   stripeCustomerId     String?   @unique
   stripeSubscriptionId String?   @unique
@@ -300,7 +312,11 @@ model User {
   currentPeriodEnd     DateTime?
   /// First failed charge not yet recovered; the 30-day grace runs from here (PAY-9).
   pastDueSince         DateTime?
-  billingEvents        BillingEvent[]
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([freePeriodEndsAt])
+  @@index([subscriptionStatus])
 }
 
 model BillingEvent {
@@ -322,15 +338,9 @@ model BillingEvent {
 
   @@index([userId, type, createdAt])
 }
-
-model BillingSettings {
-  id           Int       @id @default(1)
-  /// Set once by billing:launch (PAY-2, PAY-11).
-  enforcedFrom DateTime?
-}
 ```
 
-A null `freePeriodEndsAt` with enforcement on is treated as `enforcedFrom + 7 days` (defensive; launch fills every row).
+A missing row or a null `freePeriodEndsAt` means the free period ends at `BILLING_ENFORCED_FROM + 7 days` (PAY-2); before launch, there is no end.
 
 ### API
 
@@ -373,7 +383,8 @@ All blocked `/api/v1` routes return 402 `billing_required` (PAY-6).
 
 | Variable | Required | Default |
 | --- | --- | --- |
-| `BILLING_ENFORCED` | No | `false` |
+| `BILLING_ENFORCED` | No | `false` (kill switch) |
+| `BILLING_ENFORCED_FROM` | With enforcement | — (launch time, ISO 8601; never change after launch) |
 | `STRIPE_SECRET_KEY` | With enforcement | — |
 | `STRIPE_WEBHOOK_SECRET` | With enforcement | — |
 | `STRIPE_PRICE_ID` | With enforcement | — (the AUD $99/month price) |
@@ -387,8 +398,8 @@ All blocked `/api/v1` routes return 402 `billing_required` (PAY-6).
 - [x] Billing gate in `getApiUser` / app layout with allow-list; 402 mapping in `lib/http.ts`; discovery and draft jobs
 - [x] Checkout, Portal, webhook route
 - [ ] Stripe dashboard setup (manual, see README "Billing"): Product + AUD $99/month Price, webhook endpoint, Portal *cancel at period end*, retries ≥ 30 days then cancel
-- [x] Registration sets `freePeriodEndsAt`
-- [x] `billing:launch` script (PAY-2, PAY-11)
+- [x] Registration sets `freePeriodEndsAt` (after launch)
+- [x] Launch from `BILLING_ENFORCED_FROM`: launch + 7 days for users without their own end, launch email from the sweep (PAY-2, PAY-11)
 - [x] `billing/sweep` Inngest function + email templates
 - [x] `/billing` page, banner, hold screen
 - [x] Admin Billing panel: change free period, Deactivate user; user list columns and filters
@@ -416,8 +427,8 @@ Where the code differs from, or adds to, §7:
 - **Webhook ordering.** `checkout.session.completed` reads the subscription from Stripe, so the state is right even when `customer.subscription.created` arrives first (before the customer is linked). Subscription events for an older subscription are ignored unless it has ended.
 - **`pastDueSince`** is also set (if empty) by `invoice.payment_failed`, the first failed charge. The payment-failed email goes once per failed-payment episode, not on every Stripe retry.
 - **Email dedupe.** Email sends are claimed as a `BillingEvent` with a unique `externalId` key (`reminder:{user}:{end}`, `hold:{user}:{end}:{subscription}`, `grace_ending:{user}:{pastDueSince}`, `launch:{user}`, `payment_failed:{user}:{pastDueSince}`) before sending and released if the send fails. The extension email is not deduped (the `free_period_changed` event records it).
-- **Launch emails** go out from `billing/sweep` (`billing:launch` triggers it through the `billing/sweep.requested` event), capped by `BILLING_LAUNCH_EMAILS_PER_DAY` (default 80) for Resend's 100/day.
-- **Before launch** (enforced, `enforcedFrom` null), a user with no `freePeriodEndsAt` is `free` with no end.
+- **Launch emails** go out from `billing/sweep` to users created before `BILLING_ENFORCED_FROM`, capped by `BILLING_LAUNCH_EMAILS_PER_DAY` (default 80) for Resend's 100/day.
+- **Effective end.** Extensions (+N days) and Deactivate work from the effective end, so a user on launch + 7 days who gets +7 ends at launch + 14. Any admin change writes the user's own date into `UserBilling`.
 - **Deactivate** keeps a `freePeriodEndsAt` that is already in the past (instead of moving it to now), so the hold and its email don't restart.
 - **Stripe client** is `fetch` against the REST API (no new npm dependency).
 
@@ -426,3 +437,4 @@ Where the code differs from, or adds to, §7:
 - 2026-12-14 — Draft created.
 - 2026-12-14 — Open questions resolved: AUD $99/month; charge at end of free period; manual Unipile unlink via Deactivate user; 30-day grace for failed payments and self-service cancel; Set date up to a year or in the past; whole app (incl. CRM) closed on hold; no impersonation bypass. Status → Approved.
 - 2026-12-15 — Implemented (see §10). Acceptance criteria verified by `npm run test:billing`, plus a manual HTTP check of the hold screen, 402s and a signed webhook. Status → Implemented.
+- 2026-12-15 — Launch time moved from a `BillingSettings` table to the `BILLING_ENFORCED_FROM` env var (no backfill, no `billing:launch` script); billing fields moved from `User` to a new `UserBilling` table.

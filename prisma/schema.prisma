@@ -22,17 +22,6 @@ model User {
   /// Bumped on password reset; JWTs carrying an older value are rejected (spec 005, PWR-7).
   sessionVersion Int      @default(0)
 
-  /// End of the free period (spec 006, PAY-1/PAY-2/PAY-8). Null only before billing launch.
-  freePeriodEndsAt     DateTime?
-  stripeCustomerId     String?   @unique
-  stripeSubscriptionId String?   @unique
-  /// trialing | active | past_due | unpaid | canceled | incomplete | incomplete_expired
-  subscriptionStatus   String?
-  cancelAtPeriodEnd    Boolean   @default(false)
-  currentPeriodEnd     DateTime?
-  /// First failed charge not yet recovered; the 30-day grace runs from here (PAY-9).
-  pastDueSince         DateTime?
-
   campaigns            Campaign[]
   connections          IntegrationConnection[]
   prospects            Prospect[]
@@ -46,6 +35,7 @@ model User {
   aiScoringBatches     AiScoringBatch[]
   systemPromptVersions SystemPromptVersion[]
   passwordResetTokens  PasswordResetToken[]
+  billing              UserBilling?
   billingEvents        BillingEvent[]
 }
 
@@ -456,9 +446,25 @@ model BillingEvent {
   @@index([userId, type, createdAt])
 }
 
-/// Spec 006: one row (id 1).
-model BillingSettings {
-  id           Int       @id @default(1)
-  /// Set once by billing:launch (PAY-2, PAY-11).
-  enforcedFrom DateTime?
+/// Spec 006: a user's free period and Stripe subscription. At most one row per
+/// user, created when first needed. No row (or a null freePeriodEndsAt) means
+/// the free period ends at BILLING_ENFORCED_FROM + 7 days (PAY-2).
+model UserBilling {
+  userId               String    @id
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// End of the free period (PAY-1, PAY-8). Null: launch + 7 days.
+  freePeriodEndsAt     DateTime?
+  stripeCustomerId     String?   @unique
+  stripeSubscriptionId String?   @unique
+  /// trialing | active | past_due | unpaid | canceled | incomplete | incomplete_expired
+  subscriptionStatus   String?
+  cancelAtPeriodEnd    Boolean   @default(false)
+  currentPeriodEnd     DateTime?
+  /// First failed charge not yet recovered; the 30-day grace runs from here (PAY-9).
+  pastDueSince         DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([freePeriodEndsAt])
+  @@index([subscriptionStatus])
 }

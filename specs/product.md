@@ -190,10 +190,10 @@ draft ──edit──▶ pending_review ──approve──▶ approved ──s
 
 ### 4.13 Billing (payment firewall) — `PAY`
 
-Spec 006. Enforced only with `BILLING_ENFORCED=true` and Stripe configured; otherwise every user is `exempt` (PAY-11).
+Spec 006. Enforced only with `BILLING_ENFORCED=true`, Stripe configured and the launch time `BILLING_ENFORCED_FROM` reached; otherwise every user is `exempt` (PAY-11).
 
-- **PAY-1** New users get a free period of 7 days from registration (`User.freePeriodEndsAt`).
-- **PAY-2** Users who existed at launch (`npm run billing:launch`, once) get 7 days from launch, and one launch email.
+- **PAY-1** Users who register after launch get a free period of 7 days from registration (`UserBilling.freePeriodEndsAt`).
+- **PAY-2** Users who existed at launch have no own end date: their free period ends at `BILLING_ENFORCED_FROM` + 7 days. Each gets one launch email.
 - **PAY-3** `/billing` opens Stripe Checkout (subscription, AUD $99/month). A `free` user's subscription trials until `freePeriodEndsAt`; anyone else is charged at once.
 - **PAY-4** Paying users manage their card, invoices and cancellation (at period end) in the Stripe Customer Portal.
 - **PAY-5** Billing state is computed per request: `exempt` (not enforced, or admin), `paid` (`trialing`/`active`, or `past_due` for under 30 days from `pastDueSince`), `free`, `on_hold`. A banner shows the free days left (warning colour from 2 days) or a failed payment; on hold, every page except `/billing` and `/settings` is a hold screen.
@@ -228,7 +228,7 @@ Errors are JSON `{ error: string }` with an HTTP status.
 
 ## 6. Data model
 
-See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `Lead`, `LeadOutreach`, `LeadOutreachEvent`, `ApprovalUsage` (approvals per user per UTC day), `SystemPromptVersion` and `ActiveSystemPrompt` (versioned AI prompts, spec 004), `PasswordResetToken` (hashed reset links, spec 005), `BillingEvent` (admin billing changes, emails sent, processed Stripe events) and `BillingSettings` (launch time), spec 006. `User` holds the free period end and Stripe subscription fields. `User.sessionVersion` invalidates older sessions after a password reset. All user-owned rows cascade on user delete; webhook events do not.
+See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `Lead`, `LeadOutreach`, `LeadOutreachEvent`, `ApprovalUsage` (approvals per user per UTC day), `SystemPromptVersion` and `ActiveSystemPrompt` (versioned AI prompts, spec 004), `PasswordResetToken` (hashed reset links, spec 005), `UserBilling` (free period end and Stripe subscription, one row per user) and `BillingEvent` (admin billing changes, emails sent, processed Stripe events), spec 006. `User.sessionVersion` invalidates older sessions after a password reset. All user-owned rows cascade on user delete; webhook events do not.
 
 ---
 

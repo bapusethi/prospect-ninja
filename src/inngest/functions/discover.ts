@@ -21,7 +21,7 @@ export const scheduleCampaignDiscovery = inngest.createFunction(
   async ({ step }) => {
     // Users on hold are skipped as if their campaigns were paused (PAY-6).
     const campaigns = await step.run("load-active-campaigns", async () => {
-      const billing = await activeBillingUserWhere();
+      const billing = activeBillingUserWhere();
       return prisma.campaign.findMany({
         where: { isActive: true, ...(billing ? { user: billing } : {}) },
         select: { id: true },
