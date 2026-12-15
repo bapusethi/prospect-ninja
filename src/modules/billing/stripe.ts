@@ -5,8 +5,6 @@ import { prisma } from "@/lib/db";
 import { DAY_MS, paymentGraceDays, stripeConfig } from "./config";
 import { sendBillingEmail } from "./emails";
 import {
-  contextFromEnv,
-  effectiveFreePeriodEnd,
   getBillingInfo,
   graceEndsAt,
   loadUserBilling,
@@ -102,7 +100,7 @@ export async function createCheckoutSession(userId: string, now = new Date()): P
     throw new BillingApiError("User not found.", 404);
   }
   if (info.state === "exempt") {
-    throw new BillingApiError("Billing is not enabled.", 409, "billing_not_enabled");
+    throw new BillingApiError("Billing is not enabled for your account.", 409, "billing_not_enabled");
   }
   if (info.state === "paid") {
     throw new BillingApiError("You already have a subscription.", 409, "already_subscribed");
@@ -323,7 +321,7 @@ async function planCheckoutCompleted(session: StripeCheckoutSession, now: Date):
  * lengthens the free period).
  */
 async function alignTrialEnd(user: WebhookUser, subscription: StripeSubscription, now: Date) {
-  const end = effectiveFreePeriodEnd(user, contextFromEnv(now));
+  const end = user.freePeriodEndsAt;
   if (subscription.status !== "trialing" || !end) {
     return;
   }

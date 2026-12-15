@@ -21,7 +21,7 @@ We have no way to collect payment, no way to stop that spend for users who never
 - After the free period the user pays **AUD $99 per month**, charged to a card they add any time before the period ends.
 - When the free period ends without a card, the account is **on hold**: campaigns are paused, nothing that costs money runs, and the leads CRM is closed.
 - A paying user whose card can't be charged for **30 days** is put on hold the same way. A paying user can cancel at any time.
-- **Existing users** get a fresh 7 days starting at launch, whatever their sign-up date.
+- **Existing users** are not billed until an admin gives them an end date, singly or in bulk, so the switch-over is under our control.
 - An **admin** can extend a user's free period (up to a year), end it (set it to a past date), or **deactivate** the user, which also unlinks their Unipile account.
 - Adding a card lifts the hold **immediately**, with no data lost.
 
@@ -40,7 +40,7 @@ We have no way to collect payment, no way to stop that spend for users who never
 - *As a user in my free period*, I want to add my card whenever I like and not be charged until the free period ends.
 - *As a user whose free period ended*, I want to sign in and get going again the moment I add a card.
 - *As a paying user*, I want to cancel my subscription myself, and keep access until the end of the month I paid for.
-- *As an existing user* at launch, I want fair warning and the same 7 days as a new user, not an instant lock-out.
+- *As an existing user* at launch, I want fair warning and a free period before I have to pay, not an instant lock-out.
 - *As an admin*, I want to give a prospect extra free days, end someone's free period early, or deactivate a user and unlink their LinkedIn so we stop paying Unipile for them.
 
 ## 5. Requirements
@@ -60,8 +60,9 @@ Prefix: `PAY` (payment firewall).
 
 | State | Condition |
 | --- | --- |
-| `exempt` | Billing is not enforced (PAY-11), or the user is an admin (`ADMIN_EMAILS`) |
+| `exempt` | Stripe is not configured (PAY-11), or the user is an admin (`ADMIN_EMAILS`) |
 | `paid` | Paid, as defined above |
+| `exempt` | Not paid and no `freePeriodEndsAt` (not billed, PAY-2) |
 | `free` | Not paid and `now < freePeriodEndsAt` |
 | `on_hold` | Not paid and `now ≥ freePeriodEndsAt` |
 
@@ -69,24 +70,24 @@ Note that a user with a card on file during the free period has status `trialing
 
 ### PAY-1 — Free period for new users
 
-On registration after launch, `freePeriodEndsAt` MUST be set to registration time + **7 days** (`FREE_PERIOD_DAYS`, default 7). Users who register before launch are existing users at launch (PAY-2).
+With `BILLING_ENFORCED=true`, registration MUST set `freePeriodEndsAt` to registration time + **7 days** (`FREE_PERIOD_DAYS`, default 7). With it off, new users get no end date and are treated like existing users (PAY-2). This is all `BILLING_ENFORCED` does.
 
 **Acceptance criteria**
 
 - [x] Given a user who registers at 2026-12-20 10:00 UTC, then `freePeriodEndsAt` is 2026-12-27 10:00 UTC and their state is `free`.
 - [x] Given that user at 2026-12-27 10:00 UTC with no card, then their state is `on_hold`.
 
-### PAY-2 — Free period for existing users
+### PAY-2 — Existing users and users without an end date
 
-Users who exist when this feature launches MUST get a free period ending **7 days after launch**, regardless of when they signed up. This includes users who signed up less than 7 days before launch.
+A user without a `freePeriodEndsAt` MUST NOT be billed: no banner, no billing emails, never held. That covers everyone who existed before this feature, and anyone who signed up while `BILLING_ENFORCED` was off.
 
-Launch is the time in `BILLING_ENFORCED_FROM` (PAY-11), not the moment the migration runs, so a migration deployed early does not eat into anyone's 7 days.
+An admin starts billing for them by giving them an end date: on the user's Billing panel, or for many users at once with the **Set free period end…** bulk action on the `/admin` user list (PAY-8). A user's first end date MUST send them an email: *"Prospect Ninja now costs AUD $99/month. You have a free period until <date>…"* (only when the date is in the future).
 
 **Acceptance criteria**
 
-- [x] Given a user created in 2025, when enforcement is turned on at time T, then their `freePeriodEndsAt` is T + 7 days.
-- [x] Given a user created at T − 2 days, then their `freePeriodEndsAt` is also T + 7 days.
-- [x] Every existing user receives the launch email (PAY-10) once.
+- [x] Given a user created in 2025 with no end date, then their state is `exempt`.
+- [x] Given an admin sets an end date of T for that user and one created 2 days ago, in one bulk action, then both have `freePeriodEndsAt` = T, are `free` until T and `on_hold` after it.
+- [x] Each of them gets the "moving to a paid plan" email once, and a `free_period_changed` event with the admin and note.
 
 ### PAY-3 — Adding a card and paying
 
@@ -196,7 +197,7 @@ Rules:
 The Billing panel on `/admin/user/{id}` (admins only, IMP-1's `isAdminEmail` check on the real user) MUST show:
 
 - billing state, `freePeriodEndsAt`, days left or days on hold, subscription status, `pastDueSince` and grace end, a link to the Stripe customer, Unipile connection status;
-- **+7 days**, **+14 days**, **+30 days** and **Set date…** buttons;
+- **+7 days**, **+14 days**, **+30 days** and **Set date…** buttons (these also give a first end date to a user who has none);
 - an optional **Note** (≤ 500 chars) saved with the change;
 - the last 20 billing events.
 
@@ -206,11 +207,12 @@ Rules:
 - **Set date** accepts any date up to **365 days** from now, including dates in the past. A past date ends the free period: the user is `on_hold` at once (if not paid). This does not unlink Unipile; use **Deactivate user** (PAY-7) for that.
 - Changes take effect on the user's next request.
 - Every change MUST write a `BillingEvent` (`free_period_changed`) with the admin's ID, old and new end, and note.
-- When the period is extended, the user SHOULD get an email: *"You have N more days of Prospect Ninja free."* No email when it is shortened.
+- When the period is extended, the user SHOULD get an email: *"You have N more days of Prospect Ninja free."* No email when it is shortened. A first end date sends the PAY-2 email instead.
+- **Bulk:** the `/admin` user list MUST have a **Set free period end…** action for the selected users (up to 500): one date and an optional note, applied to each user exactly as a single **Set date** (same checks, event and email). Users that no longer exist are reported, not fatal.
 - Changing the date of a `paid` user is allowed (it only matters if they later stop paying) and the panel says so.
 - Non-admins calling the admin billing API get 404, as for `/api/admin` today.
 
-The `/admin` user list MUST show **Billing state**, **Free period ends** and **LinkedIn linked** columns, filterable by state.
+The `/admin` user list MUST show **Billing state**, **Free period ends** and **LinkedIn linked** columns, filterable by state, including a **No end date (not billed)** filter.
 
 **Acceptance criteria**
 
@@ -251,7 +253,7 @@ An Inngest cron (`billing/sweep`, hourly) MUST send, at most once each:
 2. **Hold started** to users who became `on_hold`.
 3. **Grace ending** to `past_due` users 7 days before their 30-day grace ends.
 
-Plus, sent from the webhook or admin action itself: **payment failed** (PAY-9), **period extended** (PAY-8), and the one-off **launch** email (PAY-11).
+Plus, sent from the webhook or admin action itself: **payment failed** (PAY-9), **period extended** (PAY-8) and **first end date** (PAY-2).
 
 Each send MUST be recorded as a `BillingEvent` so the job never repeats it. Emails use the SMTP setup from spec 005. The hold itself MUST NOT depend on this job: state is computed from dates on every request, so a late or failed job never gives free usage.
 
@@ -261,17 +263,17 @@ Each send MUST be recorded as a `BillingEvent` so the job never repeats it. Emai
 - [x] Given the job is down for a day, then the user is still `on_hold` on time.
 - [x] Given an admin extends a user who already got a reminder, then they get a new reminder before the new end.
 
-### PAY-11 — Enforcement switch and demo mode
+### PAY-11 — What turns billing on and off
 
-Billing is enforced only when `BILLING_ENFORCED=true` and Stripe is configured (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`). Otherwise every user is `exempt`, no banner or hold screen shows, and the app runs as today (NFR-5 still holds).
+Whether a user is billed depends only on whether they have an end date (PAY-1, PAY-2). `BILLING_ENFORCED` only decides whether new sign-ups get one.
 
-The launch time is `BILLING_ENFORCED_FROM` (ISO 8601). Enforcement starts at that time, not before. A user without their own `freePeriodEndsAt` (everyone who existed at launch) has a free period ending at `BILLING_ENFORCED_FROM + 7 days`, so no backfill is needed. The launch email goes out with the first billing sweep after launch, once per user. `BILLING_ENFORCED_FROM` MUST NOT change after launch: it would move those users' end dates.
+Billing MUST be inactive when Stripe is not configured (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`): every user is `exempt`, no banner or hold screen shows, the sweep sends nothing, and the app runs as today (NFR-5 still holds). This is the global off switch, and it means nobody can be held without a way to pay.
 
 **Acceptance criteria**
 
-- [x] Given `BILLING_ENFORCED` unset, then no user is ever blocked and `/billing` says billing is not enabled.
-- [x] Given `BILLING_ENFORCED_FROM` unset or in the future, then every user is `exempt`.
-- [x] Given the sweep runs many times after launch, then each existing user gets the launch email once.
+- [x] Given `BILLING_ENFORCED` off, then new users get no end date and are never billed.
+- [x] Given `BILLING_ENFORCED` off, then users who already have an end date are still billed.
+- [x] Given Stripe not configured, then every user is `exempt` and `/billing` says billing is not enabled.
 
 ## 6. Invariants touched
 
@@ -297,12 +299,12 @@ model User {
   billingEvents BillingEvent[]
 }
 
-/// One row per user, created when first needed (registration after launch,
-/// an admin change, a Stripe webhook). No row = no own end date, no subscription.
+/// One row per user, created when first needed (registration with
+/// BILLING_ENFORCED on, an admin change, a Stripe webhook). No row = not billed.
 model UserBilling {
   userId               String    @id
   user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  /// End of the free period (PAY-1, PAY-8). Null: BILLING_ENFORCED_FROM + 7 days.
+  /// End of the free period (PAY-1, PAY-8). Null: not billed (PAY-2).
   freePeriodEndsAt     DateTime?
   stripeCustomerId     String?   @unique
   stripeSubscriptionId String?   @unique
@@ -324,7 +326,7 @@ model BillingEvent {
   userId      String
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// free_period_changed | user_deactivated | reminder_sent | hold_email_sent |
-  /// grace_ending_sent | payment_failed_sent | launch_email_sent | stripe_event
+  /// grace_ending_sent | payment_failed_sent | stripe_event
   type        String
   /// Admin who made the change (free_period_changed, user_deactivated).
   actorUserId String?
@@ -340,7 +342,7 @@ model BillingEvent {
 }
 ```
 
-A missing row or a null `freePeriodEndsAt` means the free period ends at `BILLING_ENFORCED_FROM + 7 days` (PAY-2); before launch, there is no end.
+A missing row or a null `freePeriodEndsAt` means the user is not billed (PAY-2).
 
 ### API
 
@@ -376,18 +378,17 @@ All blocked `/api/v1` routes return 402 `billing_required` (PAY-6).
 
 - **Stripe** (new): one Product, one recurring Price of **AUD 99.00 / month** (`STRIPE_PRICE_ID`). Checkout in subscription mode with `client_reference_id` and, for `free` users, `subscription_data.trial_end = freePeriodEndsAt`. Customer Portal configured with *cancel at period end* and card updates. Retry settings: retry for ≥ 30 days, then cancel the subscription. Test mode in development with `stripe listen`. Cloud dev sessions need `api.stripe.com` on the network allowlist.
 - **Unipile**: reuse `disconnectUnipile`; the only new caller is the admin Deactivate action.
-- **SMTP/Resend**: new templates (launch, reminder, hold, payment failed, grace ending, extended). Resend's free tier allows 100/day, so the launch email to all existing users SHOULD be spread across days if needed.
+- **SMTP/Resend**: new templates (first end date, reminder, hold, payment failed, grace ending, extended). Resend's free tier allows 100/day: the bulk action emails each user at once, so start billing existing users in batches of at most ~90 a day.
 - **Demo mode**: no Stripe keys → enforcement off (PAY-11).
 
 ### Env
 
 | Variable | Required | Default |
 | --- | --- | --- |
-| `BILLING_ENFORCED` | No | `false` (kill switch) |
-| `BILLING_ENFORCED_FROM` | With enforcement | — (launch time, ISO 8601; never change after launch) |
-| `STRIPE_SECRET_KEY` | With enforcement | — |
-| `STRIPE_WEBHOOK_SECRET` | With enforcement | — |
-| `STRIPE_PRICE_ID` | With enforcement | — (the AUD $99/month price) |
+| `BILLING_ENFORCED` | No | `false` (new sign-ups get an end date when `true`) |
+| `STRIPE_SECRET_KEY` | For billing | — (without all three, everyone is exempt) |
+| `STRIPE_WEBHOOK_SECRET` | For billing | — |
+| `STRIPE_PRICE_ID` | For billing | — (the AUD $99/month price) |
 | `FREE_PERIOD_DAYS` | No | `7` |
 | `PAYMENT_GRACE_DAYS` | No | `30` |
 
@@ -398,8 +399,8 @@ All blocked `/api/v1` routes return 402 `billing_required` (PAY-6).
 - [x] Billing gate in `getApiUser` / app layout with allow-list; 402 mapping in `lib/http.ts`; discovery and draft jobs
 - [x] Checkout, Portal, webhook route
 - [ ] Stripe dashboard setup (manual, see README "Billing"): Product + AUD $99/month Price, webhook endpoint, Portal *cancel at period end*, retries ≥ 30 days then cancel
-- [x] Registration sets `freePeriodEndsAt` (after launch)
-- [x] Launch from `BILLING_ENFORCED_FROM`: launch + 7 days for users without their own end, launch email from the sweep (PAY-2, PAY-11)
+- [x] Registration sets `freePeriodEndsAt` when `BILLING_ENFORCED=true`
+- [x] Users without an end date are exempt; bulk **Set free period end…** action and "first end date" email (PAY-2, PAY-8)
 - [x] `billing/sweep` Inngest function + email templates
 - [x] `/billing` page, banner, hold screen
 - [x] Admin Billing panel: change free period, Deactivate user; user list columns and filters
@@ -426,9 +427,8 @@ Where the code differs from, or adds to, §7:
 - **Checkout trial minimum.** Stripe Checkout refuses a `trial_end` under 48 hours away. With less time left, the session asks for 48 h + 1 h and the `checkout.session.completed` handler moves the subscription's `trial_end` back to `freePeriodEndsAt`.
 - **Webhook ordering.** `checkout.session.completed` reads the subscription from Stripe, so the state is right even when `customer.subscription.created` arrives first (before the customer is linked). Subscription events for an older subscription are ignored unless it has ended.
 - **`pastDueSince`** is also set (if empty) by `invoice.payment_failed`, the first failed charge. The payment-failed email goes once per failed-payment episode, not on every Stripe retry.
-- **Email dedupe.** Email sends are claimed as a `BillingEvent` with a unique `externalId` key (`reminder:{user}:{end}`, `hold:{user}:{end}:{subscription}`, `grace_ending:{user}:{pastDueSince}`, `launch:{user}`, `payment_failed:{user}:{pastDueSince}`) before sending and released if the send fails. The extension email is not deduped (the `free_period_changed` event records it).
-- **Launch emails** go out from `billing/sweep` to users created before `BILLING_ENFORCED_FROM`, capped by `BILLING_LAUNCH_EMAILS_PER_DAY` (default 80) for Resend's 100/day.
-- **Effective end.** Extensions (+N days) and Deactivate work from the effective end, so a user on launch + 7 days who gets +7 ends at launch + 14. Any admin change writes the user's own date into `UserBilling`.
+- **Email dedupe.** Email sends are claimed as a `BillingEvent` with a unique `externalId` key (`reminder:{user}:{end}`, `hold:{user}:{end}:{subscription}`, `grace_ending:{user}:{pastDueSince}`, `payment_failed:{user}:{pastDueSince}`) before sending and released if the send fails. The first-end-date and extension emails are not deduped (the `free_period_changed` event records them).
+- **Bulk action** is a next-admin dialog action (`BulkFreePeriodDialog`) posting to `POST /api/admin/billing/bulk-free-period` (`{ userIds, until | days, note? }`, admins only). next-admin selects one list page at a time.
 - **Deactivate** keeps a `freePeriodEndsAt` that is already in the past (instead of moving it to now), so the hold and its email don't restart.
 - **Stripe client** is `fetch` against the REST API (no new npm dependency).
 
@@ -438,3 +438,4 @@ Where the code differs from, or adds to, §7:
 - 2026-12-14 — Open questions resolved: AUD $99/month; charge at end of free period; manual Unipile unlink via Deactivate user; 30-day grace for failed payments and self-service cancel; Set date up to a year or in the past; whole app (incl. CRM) closed on hold; no impersonation bypass. Status → Approved.
 - 2026-12-15 — Implemented (see §10). Acceptance criteria verified by `npm run test:billing`, plus a manual HTTP check of the hold screen, 402s and a signed webhook. Status → Implemented.
 - 2026-12-15 — Launch time moved from a `BillingSettings` table to the `BILLING_ENFORCED_FROM` env var (no backfill, no `billing:launch` script); billing fields moved from `User` to a new `UserBilling` table.
+- 2026-12-15 — No launch date: a user is billed only if they have an end date. `BILLING_ENFORCED` only decides whether new sign-ups get one; existing users get one from an admin (new bulk action), with a "moving to a paid plan" email. `BILLING_ENFORCED_FROM` removed; missing Stripe keys are the global off switch.

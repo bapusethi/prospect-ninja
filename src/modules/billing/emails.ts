@@ -11,7 +11,7 @@ import { PRICE_LABEL } from "./config";
  */
 
 export type BillingEmailTemplate =
-  | { kind: "launch"; freePeriodEndsAt: Date }
+  | { kind: "started"; freePeriodEndsAt: Date }
   | { kind: "reminder"; freePeriodEndsAt: Date }
   | { kind: "hold"; subscriptionEnded: boolean }
   | { kind: "payment_failed"; graceEndsAt: Date }
@@ -19,7 +19,6 @@ export type BillingEmailTemplate =
   | { kind: "extended"; days: number; freePeriodEndsAt: Date };
 
 export type BillingEmailType =
-  | "launch_email_sent"
   | "reminder_sent"
   | "hold_email_sent"
   | "grace_ending_sent"
@@ -41,7 +40,7 @@ export function renderBillingEmail(
   let subject: string;
   let lines: string[];
   switch (template.kind) {
-    case "launch":
+    case "started":
       subject = "Prospect Ninja is moving to a paid plan";
       lines = [
         `Prospect Ninja now costs ${PRICE_LABEL}.`,

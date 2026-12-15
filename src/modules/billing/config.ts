@@ -49,32 +49,19 @@ export function isStripeConfigured(): boolean {
 }
 
 /**
- * BILLING_ENFORCED_FROM: the launch time (ISO 8601, e.g. 2027-01-05T00:00:00Z).
- * Users without their own free period end get launch + FREE_PERIOD_DAYS (PAY-2).
- * Never change it after launch: it moves those users' end dates.
+ * PAY-11: billing works only with Stripe fully configured. Without it every
+ * user is exempt (demo mode, NFR-5), so nobody can be held with no way to pay.
+ * Removing the Stripe keys is the global off switch.
  */
-export function billingEnforcedFrom(): Date | null {
-  const value = optional("BILLING_ENFORCED_FROM");
-  if (!value) {
-    return null;
-  }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-/** True once BILLING_ENFORCED_FROM is set and has passed: billing has launched. */
-export function hasBillingLaunched(now = new Date()): boolean {
-  const from = billingEnforcedFrom();
-  return Boolean(from && now >= from);
+export function isBillingActive(): boolean {
+  return isStripeConfigured();
 }
 
 /**
- * PAY-11: enforced only with BILLING_ENFORCED=true, Stripe fully configured,
- * and the launch time (BILLING_ENFORCED_FROM) reached. BILLING_ENFORCED is the
- * kill switch; turning it off and on again keeps everyone's dates.
+ * PAY-1: BILLING_ENFORCED=true gives each new sign-up a free period end
+ * (sign-up + FREE_PERIOD_DAYS). That is all it does: whether a user is billed
+ * depends only on whether they have an end date.
  */
-export function isBillingEnforced(now = new Date()): boolean {
-  return (
-    optional("BILLING_ENFORCED")?.toLowerCase() === "true" && isStripeConfigured() && hasBillingLaunched(now)
-  );
+export function newUsersGetFreePeriod(): boolean {
+  return optional("BILLING_ENFORCED")?.toLowerCase() === "true";
 }

@@ -190,16 +190,16 @@ draft ──edit──▶ pending_review ──approve──▶ approved ──s
 
 ### 4.13 Billing (payment firewall) — `PAY`
 
-Spec 006. Enforced only with `BILLING_ENFORCED=true`, Stripe configured and the launch time `BILLING_ENFORCED_FROM` reached; otherwise every user is `exempt` (PAY-11).
+Spec 006. A user is billed only if they have a free period end date (`UserBilling.freePeriodEndsAt`); without Stripe configured, every user is `exempt` (PAY-11).
 
-- **PAY-1** Users who register after launch get a free period of 7 days from registration (`UserBilling.freePeriodEndsAt`).
-- **PAY-2** Users who existed at launch have no own end date: their free period ends at `BILLING_ENFORCED_FROM` + 7 days. Each gets one launch email.
+- **PAY-1** With `BILLING_ENFORCED=true`, new sign-ups get an end date 7 days after registration. Otherwise they get none.
+- **PAY-2** Users without an end date (existing users, or sign-ups while `BILLING_ENFORCED` was off) are exempt until an admin sets one, singly or with the **Set free period end…** bulk action. They are then emailed their date.
 - **PAY-3** `/billing` opens Stripe Checkout (subscription, AUD $99/month). A `free` user's subscription trials until `freePeriodEndsAt`; anyone else is charged at once.
 - **PAY-4** Paying users manage their card, invoices and cancellation (at period end) in the Stripe Customer Portal.
-- **PAY-5** Billing state is computed per request: `exempt` (not enforced, or admin), `paid` (`trialing`/`active`, or `past_due` for under 30 days from `pastDueSince`), `free`, `on_hold`. A banner shows the free days left (warning colour from 2 days) or a failed payment; on hold, every page except `/billing` and `/settings` is a hold screen.
+- **PAY-5** Billing state is computed per request: `exempt` (no Stripe, admin, or no end date), `paid` (`trialing`/`active`, or `past_due` for under 30 days from `pastDueSince`), `free`, `on_hold`. A banner shows the free days left (warning colour from 2 days) or a failed payment; on hold, every page except `/billing` and `/settings` is a hold screen.
 - **PAY-6** On hold, every other `/api/v1` route returns 402 `billing_required` and writes nothing; scheduled discovery skips the user's campaigns and queued draft jobs exit without AI calls. `Campaign.isActive` is never changed. One check (`assertBillingActive`) in `getApiUser`, the `(gated)` app layout and the jobs; admins impersonating a held user get the same.
 - **PAY-7** Admins can **Deactivate user** (not while paid): on hold at once and the Unipile account unlinked; all-or-nothing if Unipile fails (502).
-- **PAY-8** Admins can add 7/14/30 days (from the later of the current end and now) or set the end to any date up to 365 days ahead, with a note; every change is a `BillingEvent`. The admin user list shows billing state, free period end and LinkedIn linked, with filters.
+- **PAY-8** Admins can add 7/14/30 days (from the later of the current end and now) or set the end to any date up to 365 days ahead, with a note, for one user or many (bulk action on the user list); every change is a `BillingEvent`. The admin user list shows billing state, free period end and LinkedIn linked, with filters.
 - **PAY-9** `POST /api/webhooks/stripe` (signature-verified, idempotent by event ID) is the source of truth for subscription status, `pastDueSince` and the period end. Users are matched by `client_reference_id` or the stored Stripe customer, never by email.
 - **PAY-10** The hourly `billing/sweep` Inngest job sends the reminder (≤ 2 days left), hold-started and grace-ending emails, each at most once, recorded as `BillingEvent`s.
 
@@ -219,7 +219,7 @@ Spec 006. Enforced only with `BILLING_ENFORCED=true`, Stripe configured and the 
 | Analytics | `GET /analytics` |
 | Limits | `GET /limits/approvals` (today's approvals: limit, used, remaining, resetsAt) |
 | Billing | `GET /billing` (state, free period, subscription, price), `POST /billing/checkout` (`{ url }`; 409 `already_subscribed`), `POST /billing/portal` (`{ url }`; 409 `no_customer`). These, Settings' integration routes and `GET/DELETE /integrations/unipile` work on hold; every other route returns 402 `billing_required` (PAY-6) |
-| Admin | `POST/DELETE /api/admin/impersonation` (start / stop impersonating; admins only, else 404); `GET /api/admin/billing/:userId`, `POST /api/admin/billing/:userId/free-period`, `POST /api/admin/billing/:userId/deactivate` (spec 006) |
+| Admin | `POST/DELETE /api/admin/impersonation` (start / stop impersonating; admins only, else 404); `GET /api/admin/billing/:userId`, `POST /api/admin/billing/:userId/free-period`, `POST /api/admin/billing/:userId/deactivate`, `POST /api/admin/billing/bulk-free-period` (spec 006) |
 | Public | `POST /register`, `POST /password-reset/request` (always 202), `POST /password-reset/confirm`, `POST /api/webhooks/unipile`, `POST /api/webhooks/stripe` (Stripe signature), `GET/POST /api/jobs/discover` (cron secret), `/api/inngest` (Inngest signing key) |
 
 Errors are JSON `{ error: string }` with an HTTP status.

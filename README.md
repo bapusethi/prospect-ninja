@@ -58,14 +58,12 @@ Open http://localhost:3000, register, create an ICP campaign, then **Discover no
 | `SMTP_PORT` | No | `465` (implicit TLS, default); any other port uses STARTTLS |
 | `SMTP_USER` / `SMTP_PASS` | With `SMTP_HOST` | Resend: user `resend`, password = API key |
 | `EMAIL_FROM` | No | Defaults to `Prospect Ninja <no-reply@{AUTH_URL hostname}>`. The domain must be verified in Resend |
-| `BILLING_ENFORCED` | No | `true` turns on the payment firewall (spec 006). Off by default, and off whenever a `STRIPE_*` value below is missing: everyone is exempt and the app runs as before |
-| `BILLING_ENFORCED_FROM` | With billing | Launch time, ISO 8601 (`2027-01-05T00:00:00Z`). Billing starts then; everyone who signed up before it gets 7 days from it. **Never change it after launch** |
-| `STRIPE_SECRET_KEY` | With billing | Stripe secret key (`sk_test_…` in development). Server-only |
+| `BILLING_ENFORCED` | No | `true`: new sign-ups get a 7-day free period end date, so they are billed (spec 006). That is all it does; users who already have an end date are billed either way |
+| `STRIPE_SECRET_KEY` | With billing | Stripe secret key (`sk_test_…` in development). Server-only. Without all three `STRIPE_*` values, every user is exempt (the global off switch) |
 | `STRIPE_WEBHOOK_SECRET` | With billing | Signing secret of the `/api/webhooks/stripe` endpoint (`whsec_…`) |
 | `STRIPE_PRICE_ID` | With billing | The AUD $99/month recurring price (`price_…`) |
-| `FREE_PERIOD_DAYS` | No | Free period for new users and from launch. Default `7` |
+| `FREE_PERIOD_DAYS` | No | Free period for new sign-ups. Default `7` |
 | `PAYMENT_GRACE_DAYS` | No | Days a failed payment is tolerated before the hold. Default `30` |
-| `BILLING_LAUNCH_EMAILS_PER_DAY` | No | Launch emails sent per UTC day (Resend free tier: 100/day). Default `80` |
 | `HEYREACH_API_KEY` | No | Official send later; demo provider is used when empty |
 | `HEYREACH_API_BASE_URL` | No | Only when HeyReach is wired |
 
@@ -109,13 +107,14 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 
 ## Billing (payment firewall)
 
-- Every user gets a **7-day free period** from sign-up, then pays **AUD $99/month** by card through Stripe Checkout. Cards never touch our servers. A **Free period: N days left** banner shows on every page, in amber from 2 days left.
+- **A user is billed only if they have a free period end date.** New sign-ups get one (sign-up + 7 days) when `BILLING_ENFORCED=true`; anyone else gets one when an admin sets it. Users without an end date are exempt: no banner, no emails, never held.
+- A billed user pays **AUD $99/month** by card through Stripe Checkout, any time before their end date (first charge on that date). Cards never touch our servers. A **Free period: N days left** banner shows on every page, in amber from 2 days left.
 - When the free period ends without a card, the account is **on hold**: every page except `/billing` and `/settings` shows a hold screen, `/api/v1` answers `402 billing_required`, and scheduled discovery and draft jobs skip the user. Campaigns keep their active/paused setting and no data is lost. Adding a card lifts the hold as soon as Stripe's webhook arrives.
 - A paying user whose card fails keeps access for 30 days (with a warning banner), then is on hold. Users cancel themselves in the Stripe Customer Portal; access lasts to the end of the paid month.
-- Admins are exempt. In `/admin/user/{id}` the **Billing** panel extends the free period (+7/+14/+30 days, or any date up to a year; a past date ends it) and has **Deactivate user**, which puts the user on hold and unlinks their LinkedIn at Unipile. The user list has **Billing state**, **Free period ends** and **LinkedIn linked** columns, and filters such as *On hold + LinkedIn linked*.
-- Emails (reminder 2 days before the end, hold started, payment failed, grace ending, extension, launch) go out over the SMTP setup above, from the hourly `billing/sweep` Inngest job and the webhooks.
+- Admins are exempt. In `/admin/user/{id}` the **Billing** panel sets or extends the end date (+7/+14/+30 days, or any date up to a year; a past date ends it) and has **Deactivate user**, which puts the user on hold and unlinks their LinkedIn at Unipile. On the `/admin/user` list, tick users and use **Set free period end…** to give them all the same date. The list has **Billing state**, **Free period ends** and **LinkedIn linked** columns, and filters such as *No end date (not billed)* and *On hold + LinkedIn linked*.
+- Emails go out over the SMTP setup above: "moving to a paid plan" when a user gets their first end date, "N more days" on an extension, the reminder 2 days before the end, hold started, payment failed and grace ending.
 - **Stripe setup:** create one Product with a recurring Price of AUD 99.00/month (`STRIPE_PRICE_ID`). Add a webhook endpoint `https://YOUR-DOMAIN/api/webhooks/stripe` for `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid` and `invoice.payment_failed` (`STRIPE_WEBHOOK_SECRET`). In the Customer Portal settings, allow card updates and invoices, and set cancellations to **at the end of the billing period**. In Billing → Revenue recovery, retry failed payments for **at least 30 days**, then **cancel the subscription**. Locally: `stripe listen --forward-to localhost:3000/api/webhooks/stripe`.
-- **Launch:** set the env vars above with `BILLING_ENFORCED=true` and `BILLING_ENFORCED_FROM` to the launch time, and deploy. From that time, every existing user has 7 days left and gets a launch email (from the hourly sweep). New users after it get 7 days from sign-up. `BILLING_ENFORCED=false` turns billing off again without losing anyone's dates.
+- **Launch:** set the Stripe env vars and `BILLING_ENFORCED=true`, and deploy: new sign-ups are billed from then on. For existing users, filter the user list to *No end date (not billed)*, select them, and use **Set free period end…** (e.g. a week from today). Each gets an email right away, so with Resend's free tier (100/day) do at most ~90 users a day. To stop billing everyone at once, remove the `STRIPE_*` values.
 - Tests: `npm run test:billing` (Stripe and Unipile mocked). See [`specs/006-payment-firewall.md`](specs/006-payment-firewall.md).
 
 ## Deploy (Vercel)

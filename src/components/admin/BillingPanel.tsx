@@ -122,7 +122,7 @@ export function BillingPanel({ userId }: { userId: string }) {
               <div className={styles.grid}>
                 <span className={styles.label}>Free period ends</span>
                 <span>
-                  {fmt(billing?.freePeriodEndsAt ?? null)}
+                  {billing?.freePeriodEndsAt ? fmt(billing.freePeriodEndsAt) : "No end date: not billed"}
                   {billing?.state === "free" && billing.daysLeft !== null ? ` (${billing.daysLeft} days left)` : ""}
                   {panel.daysOnHold !== null ? ` (on hold ${panel.daysOnHold} days)` : ""}
                 </span>

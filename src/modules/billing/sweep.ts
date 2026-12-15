@@ -1,12 +1,10 @@
 import type { Prisma } from "@prisma/client";
 import { isAdminEmail } from "@/lib/adminEmails";
 import { prisma } from "@/lib/db";
-import { utcDateOnly } from "@/lib/dates";
 import { DAY_MS, GRACE_WARNING_DAYS, REMINDER_DAYS } from "./config";
 import { sendBillingEmail } from "./emails";
 import {
   contextFromEnv,
-  effectiveFreePeriodEnd,
   freePeriodOpenWhere,
   freePeriodOverWhere,
   getBillingState,
@@ -21,20 +19,14 @@ import {
  * free use.
  */
 
-/** Resend's free tier allows 100 emails a day; launch emails stay under this per UTC day. */
-function launchEmailsPerDay(): number {
-  const parsed = Number(process.env.BILLING_LAUNCH_EMAILS_PER_DAY);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 80;
-}
-
 const sweepSelect = { id: true, email: true, name: true, createdAt: true, billing: true } as const;
 
 export type SweepResult = {
-  enforced: boolean;
+  /** False when billing is not active (no Stripe): nothing was sent. */
+  active: boolean;
   reminders: number;
   holds: number;
   graceEnding: number;
-  launch: number;
   failed: number;
 };
 
@@ -44,12 +36,12 @@ export async function runBillingSweep(
   options: { userWhere?: Prisma.UserWhereInput } = {},
 ): Promise<SweepResult> {
   const scope = options.userWhere ?? {};
-  const result: SweepResult = { enforced: false, reminders: 0, holds: 0, graceEnding: 0, launch: 0, failed: 0 };
-  const ctx = contextFromEnv(now);
-  if (!ctx.enforced) {
+  const result: SweepResult = { active: false, reminders: 0, holds: 0, graceEnding: 0, failed: 0 };
+  const ctx = contextFromEnv();
+  if (!ctx.active) {
     return result;
   }
-  result.enforced = true;
+  result.active = true;
 
   async function find(
     where: Prisma.UserWhereInput,
@@ -64,7 +56,7 @@ export async function runBillingSweep(
     return rows.map((row) => withBilling(row));
   }
 
-  async function send(run: () => Promise<boolean>, counter: keyof Omit<SweepResult, "enforced" | "failed">) {
+  async function send(run: () => Promise<boolean>, counter: keyof Omit<SweepResult, "active" | "failed">) {
     try {
       if (await run()) {
         result[counter] += 1;
@@ -78,10 +70,10 @@ export async function runBillingSweep(
   // extension gets a fresh reminder.
   const soon = new Date(now.getTime() + REMINDER_DAYS * DAY_MS);
   const reminderCandidates = await find({
-    AND: [unpaidUserWhere(now, ctx.graceDays), freePeriodOpenWhere(now, ctx), freePeriodOverWhere(soon, ctx)],
+    AND: [unpaidUserWhere(now, ctx.graceDays), freePeriodOpenWhere(now), freePeriodOverWhere(soon)],
   });
   for (const user of reminderCandidates) {
-    const end = effectiveFreePeriodEnd(user, ctx);
+    const end = user.freePeriodEndsAt;
     if (getBillingState(user, now, ctx) !== "free" || !end) {
       continue;
     }
@@ -99,12 +91,12 @@ export async function runBillingSweep(
 
   // 2. Hold started. One email per hold: keyed by the free period end and the
   // subscription, so a new end date or a new subscription that ends sends again.
-  const holdCandidates = await find({ AND: [unpaidUserWhere(now, ctx.graceDays), freePeriodOverWhere(now, ctx)] });
+  const holdCandidates = await find({ AND: [unpaidUserWhere(now, ctx.graceDays), freePeriodOverWhere(now)] });
   for (const user of holdCandidates) {
     if (getBillingState(user, now, ctx) !== "on_hold") {
       continue;
     }
-    const end = effectiveFreePeriodEnd(user, ctx);
+    const end = user.freePeriodEndsAt;
     await send(
       () =>
         sendBillingEmail({
@@ -143,44 +135,6 @@ export async function runBillingSweep(
         }),
       "graceEnding",
     );
-  }
-
-  // 4. Launch email (PAY-2): users who existed at launch (BILLING_ENFORCED_FROM)
-  // and are still in their free period, once each, spread across days to stay
-  // under the email quota.
-  if (ctx.enforcedFrom) {
-    const sentToday = await prisma.billingEvent.count({
-      where: { type: "launch_email_sent", createdAt: { gte: utcDateOnly(now) } },
-    });
-    const budget = launchEmailsPerDay() - sentToday;
-    if (budget > 0) {
-      const launchCandidates = await find(
-        {
-          AND: [
-            { createdAt: { lt: ctx.enforcedFrom } },
-            { billingEvents: { none: { type: "launch_email_sent" } } },
-            freePeriodOpenWhere(now, ctx),
-          ],
-        },
-        { orderBy: { createdAt: "asc" }, take: budget },
-      );
-      for (const user of launchCandidates) {
-        const end = effectiveFreePeriodEnd(user, ctx);
-        if (getBillingState(user, now, ctx) !== "free" || !end) {
-          continue;
-        }
-        await send(
-          () =>
-            sendBillingEmail({
-              user,
-              type: "launch_email_sent",
-              key: `launch:${user.id}`,
-              template: { kind: "launch", freePeriodEndsAt: end },
-            }),
-          "launch",
-        );
-      }
-    }
   }
 
   return result;

@@ -1,11 +1,11 @@
 import type { ModelName, ModelOptions, NextAdminOptions } from "@premieroctet/next-admin";
 import { Prisma } from "@prisma/client";
+import { BulkFreePeriodDialog } from "@/components/admin/BulkFreePeriodDialog";
 import { UNIPILE_PROVIDER } from "@/modules/integrations/unipileAuth";
 import {
   activeBillingUserWhere,
-  contextFromEnv,
-  effectiveFreePeriodEnd,
   freePeriodOpenWhere,
+  noFreePeriodEndWhere,
   getBillingState,
   onHoldUserWhere,
   paidUserWhere,
@@ -54,6 +54,7 @@ async function billingFilters() {
     { name: "On hold", group: "billing", value: onHold },
     { name: "On hold + LinkedIn linked", group: "billing", value: { AND: [onHold, linkedInLinked] } },
     { name: "Not on hold", group: "billing", value: activeBillingUserWhere(now) ?? {} },
+    { name: "No end date (not billed)", group: "billing", value: noFreePeriodEndWhere },
     { name: "LinkedIn linked", group: "linkedin", value: linkedInLinked },
   ];
 }
@@ -82,8 +83,8 @@ const overrides: ModelOptions<ModelName> = {
           label: "Free period ends",
           dependsOn: [...billingDependsOn],
           formatter: ({ row }) => {
-            const end = effectiveFreePeriodEnd(rowBilling(row), contextFromEnv());
-            return end ? end.toISOString().replace("T", " ").slice(0, 16) + " UTC" : "—";
+            const end = rowBilling(row).freePeriodEndsAt;
+            return end ? end.toISOString().replace("T", " ").slice(0, 16) + " UTC" : "No end date";
           },
         },
         {
@@ -98,6 +99,17 @@ const overrides: ModelOptions<ModelName> = {
       ],
       filters: [billingFilters],
     },
+    // Spec 006, PAY-8: the same end date for many users, e.g. to start
+    // billing for existing users (PAY-2).
+    actions: [
+      {
+        type: "dialog",
+        id: "set-free-period-end",
+        title: "Set free period end…",
+        icon: "CalendarDaysIcon",
+        component: <BulkFreePeriodDialog />,
+      },
+    ],
   },
   BillingEvent: {
     title: "Billing events",

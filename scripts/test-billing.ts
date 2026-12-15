@@ -12,7 +12,12 @@ import { fromUnknownError } from "../src/lib/http";
 import { runCampaignDiscovery } from "../src/inngest/functions/discover";
 import { runProspectDraft } from "../src/inngest/functions/generateDrafts";
 import { registerUser } from "../src/modules/auth/register";
-import { changeFreePeriod, deactivateUser, DEACTIVATED_MESSAGE } from "../src/modules/billing/admin";
+import {
+  changeFreePeriod,
+  changeFreePeriodBulk,
+  deactivateUser,
+  DEACTIVATED_MESSAGE,
+} from "../src/modules/billing/admin";
 import { billingBanner } from "../src/modules/billing/banner";
 import { DAY_MS } from "../src/modules/billing/config";
 import { apiBillingGate } from "../src/modules/billing/gate";
@@ -60,6 +65,28 @@ async function expectBillingError(run: () => Promise<unknown>, status: number, l
     return;
   }
   throw new Error(`FAILED: ${label} (no error thrown)`);
+}
+
+/** Runs fn and returns the emails the console transport printed (SMTP off). */
+async function captureEmails(fn: () => Promise<unknown>): Promise<Array<{ to: string; subject: string }>> {
+  const emails: Array<{ to: string; subject: string }> = [];
+  const { log, error } = console;
+  console.log = (...args: unknown[]) => {
+    const text = args.map(String).join(" ");
+    const to = /To: (.+)/.exec(text)?.[1]?.trim();
+    const subject = /Subject: (.+)/.exec(text)?.[1]?.trim();
+    if (to && subject) {
+      emails.push({ to, subject });
+    }
+  };
+  console.error = () => undefined;
+  try {
+    await fn();
+  } finally {
+    console.log = log;
+    console.error = error;
+  }
+  return emails;
 }
 
 /** Runs fn with console.log captured (the console email transport prints there). */
@@ -187,26 +214,24 @@ async function main() {
     ADMIN_EMAILS: process.env.ADMIN_EMAILS,
     FREE_PERIOD_DAYS: process.env.FREE_PERIOD_DAYS,
     PAYMENT_GRACE_DAYS: process.env.PAYMENT_GRACE_DAYS,
-    BILLING_ENFORCED_FROM: process.env.BILLING_ENFORCED_FROM,
   };
+  /** BILLING_ENFORCED: only whether new sign-ups get an end date. */
   const enforce = (on: boolean) => {
     process.env.BILLING_ENFORCED = on ? "true" : "false";
   };
-  process.env.STRIPE_SECRET_KEY = "sk_test_mock";
-  process.env.STRIPE_WEBHOOK_SECRET = "whsec_test_mock";
-  process.env.STRIPE_PRICE_ID = "price_test_99aud";
-  delete process.env.FREE_PERIOD_DAYS;
-  delete process.env.PAYMENT_GRACE_DAYS;
-  const scope = { id: { in: createdUserIds } };
-  // Billing launched a minute ago (BILLING_ENFORCED_FROM).
-  const T = new Date(Date.now() - 60_000);
-  const launchAt = (date: Date | null) => {
-    if (date) {
-      process.env.BILLING_ENFORCED_FROM = date.toISOString();
+  /** Stripe configured = billing active; without it everyone is exempt. */
+  const stripe = (on: boolean) => {
+    if (on) {
+      process.env.STRIPE_SECRET_KEY = "sk_test_mock";
+      process.env.STRIPE_WEBHOOK_SECRET = "whsec_test_mock";
+      process.env.STRIPE_PRICE_ID = "price_test_99aud";
     } else {
-      delete process.env.BILLING_ENFORCED_FROM;
+      delete process.env.STRIPE_PRICE_ID;
     }
   };
+  stripe(true);
+  delete process.env.FREE_PERIOD_DAYS;
+  delete process.env.PAYMENT_GRACE_DAYS;
 
   try {
     const admin = await createUser("admin");
@@ -215,9 +240,9 @@ async function main() {
 
     console.log("State table (spec 006 §5)");
     const now = new Date("2026-12-20T10:00:00Z");
-    const ctx: BillingContext = { enforced: true, enforcedFrom: null, freePeriodDays: 7, graceDays: 30 };
+    const ctx: BillingContext = { active: true, graceDays: 30 };
     const base = { email: "u@example.com", freePeriodEndsAt: at(now, days(3)), subscriptionStatus: null, pastDueSince: null };
-    check(getBillingState(base, now, { ...ctx, enforced: false }) === "exempt", "not enforced → exempt");
+    check(getBillingState(base, now, { ...ctx, active: false }) === "exempt", "Stripe not configured → exempt");
     check(getBillingState({ ...base, email: admin.email.toUpperCase() }, now, ctx) === "exempt", "admin → exempt");
     check(getBillingState({ ...base, subscriptionStatus: "trialing" }, now, ctx) === "paid", "trialing → paid");
     check(getBillingState({ ...base, subscriptionStatus: "active", freePeriodEndsAt: at(now, -days(90)) }, now, ctx) === "paid", "active → paid, whatever the free period");
@@ -229,58 +254,70 @@ async function main() {
     check(getBillingState(base, now, ctx) === "free", "no subscription, before end → free");
     check(getBillingState({ ...base, freePeriodEndsAt: now }, now, ctx) === "on_hold", "at the end → on_hold");
     check(getBillingState({ ...base, subscriptionStatus: "unpaid", freePeriodEndsAt: at(now, -1) }, now, ctx) === "on_hold", "unpaid after the free period → on_hold");
-    check(getBillingState({ ...base, freePeriodEndsAt: null }, now, ctx) === "free", "null end before launch → free");
-    check(
-      getBillingState({ ...base, freePeriodEndsAt: null }, now, { ...ctx, enforcedFrom: at(now, -days(8)) }) === "on_hold",
-      "null end after launch counts as launch + 7 days",
-    );
+    check(getBillingState({ ...base, freePeriodEndsAt: null }, now, ctx) === "exempt", "no end date → exempt (not billed)");
+    check(getBillingState({ ...base, freePeriodEndsAt: null, subscriptionStatus: "active" }, now, ctx) === "paid", "no end date but subscribed → paid");
 
     console.log("PAY-1: free period for new users");
-    launchAt(T);
     const registered = await registerUser({ name: "Bill New", email: `bill-new-${suffix}@example.com`, password: "password123" });
     createdUserIds.push(registered.id);
     const newUser = await prisma.user.findUniqueOrThrow({ where: { id: registered.id } });
     const newEnd = (await bill(registered.id)).freePeriodEndsAt!;
-    check(Math.abs(newEnd.getTime() - (newUser.createdAt.getTime() + days(7))) < 5000, "registration after launch: UserBilling row ends at sign-up + 7 days");
+    check(Math.abs(newEnd.getTime() - (newUser.createdAt.getTime() + days(7))) < 5000, "BILLING_ENFORCED=true: sign-up gets an end date of sign-up + 7 days");
     check((await getUserBillingState(registered.id)) === "free", "a new user is free");
     check((await getUserBillingState(registered.id, newEnd)) === "on_hold", "at the end without a card → on_hold");
-
-    console.log("PAY-11: enforcement switch");
     enforce(false);
-    check((await getUserBillingState(registered.id, at(newEnd, days(30)))) === "exempt", "BILLING_ENFORCED off → exempt, never blocked");
-    enforce(true);
-    delete process.env.STRIPE_PRICE_ID;
-    check((await getUserBillingState(registered.id, at(newEnd, days(30)))) === "exempt", "Stripe not fully configured → exempt (demo mode)");
-    process.env.STRIPE_PRICE_ID = "price_test_99aud";
-    launchAt(null);
-    check((await getUserBillingState(registered.id, at(newEnd, days(30)))) === "exempt", "BILLING_ENFORCED_FROM unset → exempt");
-    launchAt(at(new Date(), days(1)));
-    check((await getUserBillingState(registered.id)) === "exempt", "BILLING_ENFORCED_FROM in the future → exempt until then");
-    const early = await registerUser({ name: "Bill Early", email: `bill-early-${suffix}@example.com`, password: "password123" });
-    createdUserIds.push(early.id);
-    check((await prisma.userBilling.count({ where: { userId: early.id } })) === 0, "registration before launch: no UserBilling row");
-    launchAt(T);
-    const earlyInfo = await getBillingInfo(early.id);
-    check(earlyInfo?.freePeriodEndsAt === at(T, days(7)).toISOString(), "…so they get launch + 7 days, like existing users");
+    const unbilled = await registerUser({ name: "Bill Off", email: `bill-off-${suffix}@example.com`, password: "password123" });
+    createdUserIds.push(unbilled.id);
+    check((await prisma.userBilling.count({ where: { userId: unbilled.id } })) === 0, "BILLING_ENFORCED=false: sign-up gets no end date");
+    check((await getUserBillingState(unbilled.id, at(new Date(), days(400)))) === "exempt", "…and is never billed");
 
-    console.log("PAY-2: existing users at launch");
-    const old = await createUser("old", {}, { createdAt: new Date("2025-03-01T00:00:00Z") });
-    const recent = await createUser("recent", {}, { createdAt: at(T, -days(2)) });
-    check((await getBillingInfo(old.id))?.freePeriodEndsAt === at(T, days(7)).toISOString(), "user from 2025 → launch + 7 days");
-    check((await getBillingInfo(recent.id))?.freePeriodEndsAt === at(T, days(7)).toISOString(), "user from launch − 2 days → launch + 7 days too");
-    check((await getUserBillingState(old.id)) === "free" && (await getUserBillingState(old.id, at(T, days(7)))) === "on_hold", "…free until then, on hold after");
-    check((await prisma.userBilling.count({ where: { userId: { in: [old.id, recent.id] } } })) === 0, "no backfill: no rows written");
-    const launchSweep = await quietly(() => runBillingSweep(at(T, 2 * 60_000), { userWhere: scope }));
-    const launchEmails = await prisma.billingEvent.count({ where: { userId: { in: [old.id, recent.id] }, type: "launch_email_sent" } });
-    check(launchEmails === 2 && launchSweep.launch >= 2, "every user who existed at launch gets the launch email");
-    await quietly(() => runBillingSweep(at(T, 3 * 60_000), { userWhere: scope }));
+    console.log("PAY-11: what turns billing on and off");
     check(
-      (await prisma.billingEvent.count({ where: { userId: { in: [old.id, recent.id] }, type: "launch_email_sent" } })) === 2,
-      "…exactly once",
+      (await getUserBillingState(registered.id, at(newEnd, days(1)))) === "on_hold",
+      "BILLING_ENFORCED=false does not exempt users who already have an end date",
     );
-    check((await prisma.billingEvent.count({ where: { userId: registered.id, type: "launch_email_sent" } })) === 0, "users who signed up after launch get none");
-    const adminLaunch = await prisma.billingEvent.count({ where: { userId: admin.id, type: "launch_email_sent" } });
-    check(adminLaunch === 0, "admins (exempt) get no launch email");
+    enforce(true);
+    stripe(false);
+    check((await getUserBillingState(registered.id, at(newEnd, days(30)))) === "exempt", "Stripe not fully configured → everyone exempt (demo mode)");
+    stripe(true);
+
+    console.log("PAY-2: existing users (bulk action)");
+    const old = await createUser("old", {}, { createdAt: new Date("2025-03-01T00:00:00Z") });
+    const recent = await createUser("recent", {}, { createdAt: at(new Date(), -days(2)) });
+    check((await getUserBillingState(old.id)) === "exempt" && (await getBillingInfo(old.id))?.freePeriodEndsAt === null, "existing users without an end date are not billed");
+    const bulkEnd = at(new Date(), days(7));
+    let bulk: Awaited<ReturnType<typeof changeFreePeriodBulk>> | null = null;
+    const startedEmails = await captureEmails(async () => {
+      bulk = await changeFreePeriodBulk(admin.id, {
+        userIds: [old.id, recent.id, "missing-user"],
+        until: bulkEnd.toISOString(),
+        note: "Billing launch",
+      });
+    });
+    check(bulk!.updated.length === 2 && bulk!.failed.length === 1 && bulk!.failed[0].userId === "missing-user", "bulk: 2 updated, an unknown user is reported, not fatal");
+    check(
+      (await getBillingInfo(old.id))?.freePeriodEndsAt === bulkEnd.toISOString() && (await getBillingInfo(recent.id))?.freePeriodEndsAt === bulkEnd.toISOString(),
+      "both get the same end date, whatever their sign-up date",
+    );
+    check((await getUserBillingState(old.id)) === "free" && (await getUserBillingState(old.id, bulkEnd)) === "on_hold", "…free until then, on hold after");
+    check(
+      (await prisma.billingEvent.count({ where: { userId: { in: [old.id, recent.id] }, type: "free_period_changed", actorUserId: admin.id, note: "Billing launch" } })) === 2,
+      "a free_period_changed event per user, with admin and note",
+    );
+    check(
+      startedEmails.filter((e) => e.subject === "Prospect Ninja is moving to a paid plan").map((e) => e.to).sort().join() === [old.email, recent.email].sort().join(),
+      "each gets the 'moving to a paid plan' email with their date, once",
+    );
+    await expectBillingError(() => changeFreePeriodBulk(admin.id, { userIds: [], until: bulkEnd.toISOString() }), 400, "bulk with no users");
+    await expectBillingError(
+      () => changeFreePeriodBulk(admin.id, { userIds: [old.id], until: at(new Date(), days(366)).toISOString() }),
+      400,
+      "bulk more than 365 days ahead",
+    );
+    const laterEmails = await captureEmails(() =>
+      changeFreePeriodBulk(admin.id, { userIds: [old.id], until: at(bulkEnd, days(3)).toISOString() }),
+    );
+    check(laterEmails.length === 1 && laterEmails[0].subject === "You have more free days of Prospect Ninja", "a later extension sends the 'more free days' email instead");
 
     console.log("PAY-3: Checkout");
     const free3 = await createUser("free3", { freePeriodEndsAt: at(new Date(), days(4)) });
@@ -668,7 +705,7 @@ async function main() {
     );
     const adminRoutes = walk(path.join(root, "src/app/api/admin/billing"), (f) => f.endsWith("route.ts"));
     check(
-      adminRoutes.length === 3 && adminRoutes.every((f) => readFileSync(f, "utf8").includes("await requireAdminApi()")),
+      adminRoutes.length === 4 && adminRoutes.every((f) => readFileSync(f, "utf8").includes("await requireAdminApi()")),
       "admin billing API is behind requireAdminApi (404 for non-admins)",
     );
 
@@ -700,9 +737,9 @@ async function main() {
       (await prisma.billingEvent.count({ where: { userId: grace.id, type: "grace_ending_sent" } })) === 1,
       "grace-ending email once, 7 days before the grace ends",
     );
-    enforce(false);
+    stripe(false);
     const off = await runBillingSweep(new Date(), sweepScope);
-    check(!off.enforced, "sweep does nothing when billing is not enforced");
+    check(!off.active, "sweep does nothing when billing is not active (no Stripe)");
 
     console.log("\nAll billing checks passed.");
   } finally {

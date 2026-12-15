@@ -3,7 +3,7 @@ import { getLinkedInConnection } from "@/modules/integrations/service";
 import { disconnectUnipile, UNIPILE_PROVIDER } from "@/modules/integrations/unipileAuth";
 import { DAY_MS, MAX_FREE_PERIOD_DAYS } from "./config";
 import { sendBillingEmail } from "./emails";
-import { contextFromEnv, effectiveFreePeriodEnd, getBillingInfo, loadUserBilling, upsertUserBilling } from "./state";
+import { getBillingInfo, loadUserBilling, upsertUserBilling } from "./state";
 import { BillingApiError } from "./stripe";
 
 /** Spec 006 — admin billing actions (PAY-7, PAY-8). Callers check isAdminEmail on the real user. */
@@ -11,6 +11,8 @@ import { BillingApiError } from "./stripe";
 export const DEACTIVATED_MESSAGE = "Disconnected by an administrator.";
 const NOTE_MAX = 500;
 const EXTEND_DAYS = [7, 14, 30] as const;
+/** Most users one bulk action may change (one list page is at most 100). */
+export const BULK_MAX_USERS = 500;
 
 function parseNote(note: unknown): string | null {
   if (note === undefined || note === null || note === "") {
@@ -26,8 +28,8 @@ function parseNote(note: unknown): string | null {
   return trimmed || null;
 }
 
-/** The user, and their current free period end (own date, or launch + 7 days). */
-async function loadTarget(userId: string, now: Date) {
+/** The user and their current free period end (null: not billed yet). */
+async function loadTarget(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { id: true, email: true, name: true, billing: { select: { freePeriodEndsAt: true } } },
@@ -35,11 +37,33 @@ async function loadTarget(userId: string, now: Date) {
   if (!user) {
     throw new BillingApiError("User not found.", 404);
   }
-  const currentEnd = effectiveFreePeriodEnd(
-    { freePeriodEndsAt: user.billing?.freePeriodEndsAt ?? null },
-    contextFromEnv(now),
-  );
-  return { id: user.id, email: user.email, name: user.name, currentEnd };
+  return { id: user.id, email: user.email, name: user.name, currentEnd: user.billing?.freePeriodEndsAt ?? null };
+}
+
+type FreePeriodChange = { days: number } | { until: Date };
+
+/** Checks `{ days }` or `{ until }` (PAY-8). Throws 400 on bad input. */
+function parseChange(input: { days?: unknown; until?: unknown }, now: Date): FreePeriodChange {
+  if (input.days !== undefined && input.until !== undefined) {
+    throw new BillingApiError("Send either days or until, not both.", 400);
+  }
+  if (input.days !== undefined) {
+    if (!EXTEND_DAYS.includes(input.days as (typeof EXTEND_DAYS)[number])) {
+      throw new BillingApiError("days must be 7, 14 or 30.", 400);
+    }
+    return { days: input.days as number };
+  }
+  if (input.until !== undefined) {
+    const parsed = typeof input.until === "string" ? new Date(input.until) : null;
+    if (!parsed || Number.isNaN(parsed.getTime())) {
+      throw new BillingApiError("until must be an ISO date.", 400);
+    }
+    if (parsed.getTime() > now.getTime() + MAX_FREE_PERIOD_DAYS * DAY_MS) {
+      throw new BillingApiError(`The free period can end at most ${MAX_FREE_PERIOD_DAYS} days from now.`, 400);
+    }
+    return { until: parsed };
+  }
+  throw new BillingApiError("Send days (7, 14 or 30) or until (ISO date).", 400);
 }
 
 /** Linked = an account still exists at Unipile, so it is still billed. */
@@ -101,8 +125,9 @@ export async function getAdminBillingPanel(userId: string, now = new Date()) {
 
 /**
  * PAY-8: +7/+14/+30 days from max(current end, now), or a date up to 365 days
- * ahead (a past date ends the free period). Writes a free_period_changed event,
- * and emails the user when the period got longer.
+ * ahead (a past date ends the free period). Giving a user their first end date
+ * starts billing for them (PAY-2). Writes a free_period_changed event. Emails
+ * the user: their first date, or "N more days" when the period got longer.
  */
 export async function changeFreePeriod(
   adminId: string,
@@ -111,37 +136,26 @@ export async function changeFreePeriod(
   now = new Date(),
 ) {
   const note = parseNote(input.note);
-  const user = await loadTarget(userId, now);
+  const change = parseChange(input, now);
+  return applyChange(adminId, await loadTarget(userId), change, note, now);
+}
+
+async function applyChange(
+  adminId: string,
+  user: Awaited<ReturnType<typeof loadTarget>>,
+  change: FreePeriodChange,
+  note: string | null,
+  now: Date,
+) {
   const current = user.currentEnd;
   const base = current && current > now ? current : now;
-
-  let next: Date;
-  if (input.days !== undefined && input.until !== undefined) {
-    throw new BillingApiError("Send either days or until, not both.", 400);
-  }
-  if (input.days !== undefined) {
-    if (!EXTEND_DAYS.includes(input.days as (typeof EXTEND_DAYS)[number])) {
-      throw new BillingApiError("days must be 7, 14 or 30.", 400);
-    }
-    next = new Date(base.getTime() + (input.days as number) * DAY_MS);
-  } else if (input.until !== undefined) {
-    const parsed = typeof input.until === "string" ? new Date(input.until) : null;
-    if (!parsed || Number.isNaN(parsed.getTime())) {
-      throw new BillingApiError("until must be an ISO date.", 400);
-    }
-    next = parsed;
-  } else {
-    throw new BillingApiError("Send days (7, 14 or 30) or until (ISO date).", 400);
-  }
-  if (next.getTime() > now.getTime() + MAX_FREE_PERIOD_DAYS * DAY_MS) {
-    throw new BillingApiError(`The free period can end at most ${MAX_FREE_PERIOD_DAYS} days from now.`, 400);
-  }
+  const next = "days" in change ? new Date(base.getTime() + change.days * DAY_MS) : change.until;
 
   await prisma.$transaction([
-    upsertUserBilling(prisma, userId, { freePeriodEndsAt: next }),
+    upsertUserBilling(prisma, user.id, { freePeriodEndsAt: next }),
     prisma.billingEvent.create({
       data: {
-        userId,
+        userId: user.id,
         type: "free_period_changed",
         actorUserId: adminId,
         oldEndsAt: current,
@@ -151,17 +165,55 @@ export async function changeFreePeriod(
     }),
   ]);
 
-  // "N more days": from what they had left (or from now, when on hold).
-  const extraDays = Math.round((next.getTime() - base.getTime()) / DAY_MS);
-  if (next > base && extraDays >= 1) {
-    sendBillingEmail({
-      user,
-      template: { kind: "extended", days: extraDays, freePeriodEndsAt: next },
-    }).catch(() => undefined);
+  if (!current) {
+    // First end date: billing starts for this user (replaces a launch email).
+    if (next > now) {
+      sendBillingEmail({ user, template: { kind: "started", freePeriodEndsAt: next } }).catch(() => undefined);
+    }
+  } else {
+    // "N more days": from what they had left (or from now, when on hold).
+    const extraDays = Math.round((next.getTime() - base.getTime()) / DAY_MS);
+    if (next > base && extraDays >= 1) {
+      sendBillingEmail({
+        user,
+        template: { kind: "extended", days: extraDays, freePeriodEndsAt: next },
+      }).catch(() => undefined);
+    }
   }
 
-  const info = await getBillingInfo(userId, now);
-  return { freePeriodEndsAt: next.toISOString(), state: info?.state ?? null };
+  const info = await getBillingInfo(user.id, now);
+  return { userId: user.id, freePeriodEndsAt: next.toISOString(), state: info?.state ?? null };
+}
+
+/**
+ * PAY-8 bulk action on the /admin user list: the same change for many users,
+ * each validated, logged and emailed exactly as a single change. Users that
+ * no longer exist are reported, not fatal.
+ */
+export async function changeFreePeriodBulk(
+  adminId: string,
+  input: { userIds?: unknown; days?: unknown; until?: unknown; note?: unknown },
+  now = new Date(),
+) {
+  const ids = Array.isArray(input.userIds) ? input.userIds.filter((id): id is string => typeof id === "string") : [];
+  if (ids.length === 0) {
+    throw new BillingApiError("Select at least one user.", 400);
+  }
+  if (ids.length > BULK_MAX_USERS) {
+    throw new BillingApiError(`At most ${BULK_MAX_USERS} users at a time.`, 400);
+  }
+  const note = parseNote(input.note);
+  const change = parseChange(input, now);
+  const updated: Array<{ userId: string; freePeriodEndsAt: string; state: string | null }> = [];
+  const failed: Array<{ userId: string; error: string }> = [];
+  for (const userId of new Set(ids)) {
+    try {
+      updated.push(await applyChange(adminId, await loadTarget(userId), change, note, now));
+    } catch (error) {
+      failed.push({ userId, error: error instanceof Error ? error.message : "Failed." });
+    }
+  }
+  return { updated, failed };
 }
 
 /**
@@ -170,7 +222,7 @@ export async function changeFreePeriod(
  */
 export async function deactivateUser(adminId: string, userId: string, input: { note?: unknown }, now = new Date()) {
   const note = parseNote(input.note);
-  const user = await loadTarget(userId, now);
+  const user = await loadTarget(userId);
   const info = await getBillingInfo(userId, now);
   if (info?.state === "paid") {
     throw new BillingApiError("Cancel their subscription in Stripe first.", 409, "subscription_active");

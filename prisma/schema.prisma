@@ -431,7 +431,7 @@ model BillingEvent {
   userId      String
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// free_period_changed | user_deactivated | reminder_sent | hold_email_sent |
-  /// grace_ending_sent | payment_failed_sent | launch_email_sent | stripe_event
+  /// grace_ending_sent | payment_failed_sent | stripe_event
   type        String
   /// Admin who made the change (free_period_changed, user_deactivated).
   actorUserId String?
@@ -448,11 +448,11 @@ model BillingEvent {
 
 /// Spec 006: a user's free period and Stripe subscription. At most one row per
 /// user, created when first needed. No row (or a null freePeriodEndsAt) means
-/// the free period ends at BILLING_ENFORCED_FROM + 7 days (PAY-2).
+/// the user is not billed until an admin sets an end date (PAY-2).
 model UserBilling {
   userId               String    @id
   user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  /// End of the free period (PAY-1, PAY-8). Null: launch + 7 days.
+  /// End of the free period (PAY-1, PAY-8). Null: not billed.
   freePeriodEndsAt     DateTime?
   stripeCustomerId     String?   @unique
   stripeSubscriptionId String?   @unique

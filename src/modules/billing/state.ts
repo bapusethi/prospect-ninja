@@ -1,16 +1,13 @@
 import type { Prisma, UserBilling } from "@prisma/client";
 import { isAdminEmail } from "@/lib/adminEmails";
 import { prisma } from "@/lib/db";
-import {
-  DAY_MS,
-  PRICE,
-  billingEnforcedFrom,
-  freePeriodDays,
-  isBillingEnforced,
-  paymentGraceDays,
-} from "./config";
+import { DAY_MS, PRICE, isBillingActive, paymentGraceDays } from "./config";
 
-/** Spec 006 — billing state, computed on every request and never stored. */
+/**
+ * Spec 006 — billing state, computed on every request and never stored.
+ * A user is billed only if they have a free period end date: users without
+ * one are exempt until an admin gives them a date (PAY-2).
+ */
 
 export type BillingState = "exempt" | "paid" | "free" | "on_hold";
 
@@ -23,10 +20,8 @@ export type BillingUser = {
 };
 
 export type BillingContext = {
-  enforced: boolean;
-  /** BILLING_ENFORCED_FROM: launch time (PAY-2), null before it is set. */
-  enforcedFrom: Date | null;
-  freePeriodDays: number;
+  /** Stripe is configured (PAY-11). Without it, everyone is exempt. */
+  active: boolean;
   graceDays: number;
 };
 
@@ -67,13 +62,8 @@ export function withBilling<T extends { billing: UserBilling | null }>(
 
 const PAID_STATUSES = ["trialing", "active"];
 
-export function contextFromEnv(now = new Date()): BillingContext {
-  return {
-    enforced: isBillingEnforced(now),
-    enforcedFrom: billingEnforcedFrom(),
-    freePeriodDays: freePeriodDays(),
-    graceDays: paymentGraceDays(),
-  };
+export function contextFromEnv(): BillingContext {
+  return { active: isBillingActive(), graceDays: paymentGraceDays() };
 }
 
 /** End of the 30-day grace that started with the first failed charge (PAY-9). */
@@ -106,40 +96,23 @@ export function isPaid(
   return false;
 }
 
-/**
- * When the free period ends: the user's own date, or launch + 7 days for users
- * without one (everyone who existed at launch, PAY-2). Null before launch.
- */
-export function effectiveFreePeriodEnd(
-  user: Pick<BillingUser, "freePeriodEndsAt">,
-  ctx: Pick<BillingContext, "enforcedFrom" | "freePeriodDays">,
-): Date | null {
-  if (user.freePeriodEndsAt) {
-    return user.freePeriodEndsAt;
-  }
-  if (ctx.enforcedFrom) {
-    return new Date(ctx.enforcedFrom.getTime() + ctx.freePeriodDays * DAY_MS);
-  }
-  return null;
-}
-
 /** The state table in spec 006 §5, in order. Pure. */
 export function getBillingState(
   user: BillingUser,
   now: Date,
-  ctx: BillingContext = contextFromEnv(now),
+  ctx: BillingContext = contextFromEnv(),
 ): BillingState {
-  if (!ctx.enforced || isAdminEmail(user.email)) {
+  if (!ctx.active || isAdminEmail(user.email)) {
     return "exempt";
   }
   if (isPaid(user, now, ctx.graceDays)) {
     return "paid";
   }
-  const end = effectiveFreePeriodEnd(user, ctx);
-  if (!end || now < end) {
-    return "free";
+  const end = user.freePeriodEndsAt;
+  if (!end) {
+    return "exempt";
   }
-  return "on_hold";
+  return now < end ? "free" : "on_hold";
 }
 
 /** Whole days left, rounded up ("1 day left" until the very end). Never negative. */
@@ -165,7 +138,7 @@ export type BillingInfo = {
 };
 
 export function billingInfoFrom(row: BillingRow & { email: string }, now: Date, ctx: BillingContext): BillingInfo {
-  const end = effectiveFreePeriodEnd(row, ctx);
+  const end = row.freePeriodEndsAt;
   const grace = graceEndsAt(row, ctx.graceDays);
   return {
     state: getBillingState(row, now, ctx),
@@ -190,12 +163,12 @@ export async function loadUserBilling(userId: string) {
 /** GET /api/v1/billing, the banner and the hold screen. Null if the user is gone. */
 export async function getBillingInfo(userId: string, now = new Date()): Promise<BillingInfo | null> {
   const row = await loadUserBilling(userId);
-  return row ? billingInfoFrom(row, now, contextFromEnv(now)) : null;
+  return row ? billingInfoFrom(row, now, contextFromEnv()) : null;
 }
 
 export async function getUserBillingState(userId: string, now = new Date()): Promise<BillingState> {
-  const ctx = contextFromEnv(now);
-  if (!ctx.enforced) {
+  const ctx = contextFromEnv();
+  if (!ctx.active) {
     return "exempt";
   }
   const row = await loadUserBilling(userId);
@@ -244,17 +217,15 @@ function adminEmailList(): string[] {
 
 // ---------------------------------------------------------------------------
 // Prisma filters on User, for the jobs and the admin list. A user without a
-// UserBilling row has no end date of their own and no subscription.
-
-const noBillingRow: Prisma.UserWhereInput = { billing: { is: null } };
+// UserBilling row has no end date and no subscription.
 
 function billingIs(where: Prisma.UserBillingWhereInput): Prisma.UserWhereInput {
   return { billing: { is: where } };
 }
 
-/** Users whose end comes from BILLING_ENFORCED_FROM: no row, or no date in it. */
-const usesLaunchEnd: Prisma.UserWhereInput = {
-  OR: [noBillingRow, billingIs({ freePeriodEndsAt: null })],
+/** No end date (no row, or no date in it): not billed (PAY-2). */
+export const noFreePeriodEndWhere: Prisma.UserWhereInput = {
+  OR: [{ billing: { is: null } }, billingIs({ freePeriodEndsAt: null })],
 };
 
 /** "Paid" (spec 006 §5). */
@@ -274,7 +245,7 @@ export function paidUserWhere(now: Date, graceDays = paymentGraceDays()): Prisma
 export function unpaidUserWhere(now: Date, graceDays = paymentGraceDays()): Prisma.UserWhereInput {
   return {
     OR: [
-      noBillingRow,
+      { billing: { is: null } },
       billingIs({
         OR: [
           { subscriptionStatus: null },
@@ -286,40 +257,28 @@ export function unpaidUserWhere(now: Date, graceDays = paymentGraceDays()): Pris
   };
 }
 
-/** The (effective) free period ends after `now`. */
-export function freePeriodOpenWhere(now: Date, ctx: BillingContext = contextFromEnv(now)): Prisma.UserWhereInput {
-  const launchEnd = effectiveFreePeriodEnd({ freePeriodEndsAt: null }, ctx);
-  return {
-    OR: [
-      billingIs({ freePeriodEndsAt: { gt: now } }),
-      ...(!launchEnd || launchEnd > now ? [usesLaunchEnd] : []),
-    ],
-  };
+/** The free period ends after `now`. */
+export function freePeriodOpenWhere(now: Date): Prisma.UserWhereInput {
+  return billingIs({ freePeriodEndsAt: { gt: now } });
 }
 
-/** The (effective) free period has ended by `now`. */
-export function freePeriodOverWhere(now: Date, ctx: BillingContext = contextFromEnv(now)): Prisma.UserWhereInput {
-  const launchEnd = effectiveFreePeriodEnd({ freePeriodEndsAt: null }, ctx);
-  return {
-    OR: [
-      billingIs({ freePeriodEndsAt: { lte: now } }),
-      ...(launchEnd && launchEnd <= now ? [usesLaunchEnd] : []),
-    ],
-  };
+/** The free period has ended by `now`. */
+export function freePeriodOverWhere(now: Date): Prisma.UserWhereInput {
+  return billingIs({ freePeriodEndsAt: { lte: now } });
 }
 
 /** On hold (ignoring the admin exemption). */
-export function onHoldUserWhere(now: Date, ctx: BillingContext = contextFromEnv(now)): Prisma.UserWhereInput {
-  return { AND: [unpaidUserWhere(now, ctx.graceDays), freePeriodOverWhere(now, ctx)] };
+export function onHoldUserWhere(now: Date, graceDays = paymentGraceDays()): Prisma.UserWhereInput {
+  return { AND: [unpaidUserWhere(now, graceDays), freePeriodOverWhere(now)] };
 }
 
 /**
  * Users who are not on hold (exempt, paid or free). Used by the discovery
- * fan-out (DISC-7, PAY-6). Null when billing is not enforced.
+ * fan-out (DISC-7, PAY-6). Null when billing is not active.
  */
 export function activeBillingUserWhere(now = new Date()): Prisma.UserWhereInput | null {
-  const ctx = contextFromEnv(now);
-  if (!ctx.enforced) {
+  const ctx = contextFromEnv();
+  if (!ctx.active) {
     return null;
   }
   const admins = adminEmailList();
@@ -327,7 +286,8 @@ export function activeBillingUserWhere(now = new Date()): Prisma.UserWhereInput 
     OR: [
       ...(admins.length > 0 ? [{ email: { in: admins, mode: "insensitive" as const } }] : []),
       paidUserWhere(now, ctx.graceDays),
-      freePeriodOpenWhere(now, ctx),
+      freePeriodOpenWhere(now),
+      noFreePeriodEndWhere,
     ],
   };
 }
