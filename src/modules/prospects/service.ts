@@ -90,6 +90,7 @@ export async function listProspects(
             { companyName: { contains: filters.q, mode: "insensitive" } },
             { jobTitle: { contains: filters.q, mode: "insensitive" } },
             { headline: { contains: filters.q, mode: "insensitive" } },
+            { industry: { contains: filters.q, mode: "insensitive" } },
           ],
         }
       : {}),
