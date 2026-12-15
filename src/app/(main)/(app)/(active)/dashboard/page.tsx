@@ -2,7 +2,6 @@ import Link from "next/link";
 import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { ActivityFeed } from "@/components/dashboard/ActivityFeed";
-import { AnalyticsCharts } from "@/components/dashboard/Charts";
 import { CampaignOverview } from "@/components/dashboard/CampaignOverview";
 import { KpiGrid } from "@/components/dashboard/KpiGrid";
 import { IconCalendar, IconPlus } from "@/components/icons";
@@ -13,7 +12,6 @@ import {
 } from "@/lib/db-errors";
 import { requireUser } from "@/lib/session";
 import {
-  getAnalyticsSeries,
   getCampaignPerformance,
   getDashboardStats,
   listRecentActivity,
@@ -28,7 +26,6 @@ export default async function DashboardPage() {
   const user = await requireUser();
 
   let stats: Awaited<ReturnType<typeof getDashboardStats>> | null = null;
-  let series: Awaited<ReturnType<typeof getAnalyticsSeries>> | null = null;
   let campaigns: Awaited<ReturnType<typeof getCampaignPerformance>> = [];
   let activity: Awaited<ReturnType<typeof listRecentActivity>> = [];
   let connections: Awaited<ReturnType<typeof listConnections>> = [];
@@ -37,15 +34,13 @@ export default async function DashboardPage() {
   let loadError: string | null = null;
 
   try {
-    [stats, series, campaigns, activity, connections, linkedin] =
-      await Promise.all([
+    [stats, campaigns, activity, connections, linkedin] = await Promise.all([
       getDashboardStats(user.id),
-      getAnalyticsSeries(user.id, 14),
       getCampaignPerformance(user.id),
       listRecentActivity(user.id, 12),
       listConnections(user.id),
-        getLinkedInConnection(user.id),
-      ]);
+      getLinkedInConnection(user.id),
+    ]);
   } catch (error) {
     if (isPrismaUnavailable(error)) {
       loadError = DATABASE_UNREACHABLE_MESSAGE;
@@ -85,12 +80,6 @@ export default async function DashboardPage() {
       />
 
       {loadError ? <Banner tone="error">{loadError}</Banner> : null}
-      {demo ? (
-        <Banner tone="warn">
-          LinkedIn connection is the labelled demo provider. Sample prospects
-          only — messages are never actually sent on LinkedIn.
-        </Banner>
-      ) : null}
 
       {!linkedin || linkedin.live ? null : linkedin.status === "needs_reconnect" ? (
         <Banner tone="warn">
@@ -105,16 +94,6 @@ export default async function DashboardPage() {
       ) : null}
 
       <KpiGrid stats={stats} />
-
-      <div className={styles.sectionHead}>
-        <h2>Analytics</h2>
-        <p>Trends from your real workspace data over the last 14 days</p>
-      </div>
-      {series ? (
-        <AnalyticsCharts series={series} />
-      ) : (
-        <Banner tone="warn">Analytics unavailable while the database is down.</Banner>
-      )}
 
       <CampaignOverview campaigns={campaigns} loadError={loadError} />
 

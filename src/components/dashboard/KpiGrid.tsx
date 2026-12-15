@@ -65,11 +65,11 @@ function KpiCard({
   return (
     <article className={`${styles.card} ${styles[tone]}`}>
       <div className={styles.top}>
+        <span className={styles.label}>{label}</span>
         <span className={styles.icon}>{icon}</span>
-        {trend}
       </div>
       <div className={styles.value}>{value}</div>
-      <div className={styles.label}>{label}</div>
+      {trend ? <div className={styles.foot}>{trend}</div> : null}
     </article>
   );
 }
@@ -83,18 +83,18 @@ export function KpiGrid({ stats }: { stats: DashboardStats | null }) {
       <KpiCard
         label="Total campaigns"
         value={n(stats?.campaignCount)}
-        icon={<IconMegaphone size={18} />}
+        icon={<IconMegaphone size={16} />}
         tone="brand"
       />
       <KpiCard
         label="Total prospects"
         value={n(stats?.prospectCount)}
-        icon={<IconUsers size={18} />}
+        icon={<IconUsers size={16} />}
       />
       <KpiCard
         label="Discovered today"
         value={n(stats?.discoveredToday)}
-        icon={<IconInbox size={18} />}
+        icon={<IconInbox size={16} />}
         trend={
           stats ? (
             <Trend
@@ -107,31 +107,31 @@ export function KpiGrid({ stats }: { stats: DashboardStats | null }) {
       <KpiCard
         label="AI messages generated"
         value={n(stats?.aiMessagesGenerated)}
-        icon={<IconSparkles size={18} />}
+        icon={<IconSparkles size={16} />}
         tone="brand"
       />
       <KpiCard
         label="Pending approval"
         value={n(stats?.pendingApproval)}
-        icon={<IconClipboardCheck size={18} />}
+        icon={<IconClipboardCheck size={16} />}
         tone="warn"
       />
       <KpiCard
         label="Approved messages"
         value={n(stats?.approved)}
-        icon={<IconCheck size={18} />}
+        icon={<IconCheck size={16} />}
         tone="success"
       />
       <KpiCard
         label="Messages sent"
         value={n(stats?.sent)}
-        icon={<IconSend size={18} />}
+        icon={<IconSend size={16} />}
         tone="success"
       />
       <KpiCard
         label="Failed attempts"
         value={n(stats?.failed)}
-        icon={<IconAlert size={18} />}
+        icon={<IconAlert size={16} />}
         tone="danger"
       />
     </div>

@@ -1,18 +1,21 @@
 .header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  margin-bottom: 22px;
+  align-items: flex-end;
+  gap: 20px;
+  margin-bottom: 30px;
 }
 
 .kicker {
+  margin-bottom: 10px;
+}
+
+.description {
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  margin-bottom: 6px;
+  margin-top: 9px;
+  max-width: 640px;
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .meta {
@@ -41,6 +44,7 @@
 @media (max-width: 720px) {
   .header {
     flex-direction: column;
+    align-items: flex-start;
   }
 
   .actions {

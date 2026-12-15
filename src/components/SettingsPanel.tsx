@@ -16,7 +16,7 @@ export function SettingsPanel({ connections }: { connections: Connection[] }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
 
-  async function select(provider: "demo" | "heyreach") {
+  async function select(provider: "demo") {
     setError(null);
     const response = await fetch("/api/v1/integrations", {
       method: "POST",
@@ -35,8 +35,9 @@ export function SettingsPanel({ connections }: { connections: Connection[] }) {
     <div>
       {error ? <Banner tone="error">{error}</Banner> : null}
       {connections
-        // The Unipile account is managed in its own card (ConnectLinkedInPanel).
-        .filter((connection) => connection.provider !== "unipile")
+        // The Unipile account is managed in its own card (ConnectLinkedInPanel);
+        // HeyReach isn't offered.
+        .filter((connection) => connection.provider !== "unipile" && connection.provider !== "heyreach")
         .map((connection) => (
         <div
           key={connection.provider}
@@ -62,9 +63,7 @@ export function SettingsPanel({ connections }: { connections: Connection[] }) {
           <Button
             type="button"
             variant="secondary"
-            onClick={() =>
-              select(connection.provider === "heyreach" ? "heyreach" : "demo")
-            }
+            onClick={() => select("demo")}
           >
             Use this
           </Button>

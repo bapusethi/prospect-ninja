@@ -1,28 +1,64 @@
 import Link from "next/link";
-import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { EmptyState } from "@/components/EmptyState";
-import { Field, TextInput } from "@/components/Field";
-import { IconUsers } from "@/components/icons";
+import { IconBuilding, IconLinkedIn, IconSearch, IconUsers } from "@/components/icons";
 import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/Badge";
-import { BulkGenerateButton } from "@/components/BulkGenerateButton";
-import { GenerateMessageButton } from "@/components/GenerateMessageButton";
 import { ProspectDeleteButton } from "@/components/ProspectDeleteButton";
 import { ProspectDiscoveryBar } from "@/components/ProspectDiscoveryBar";
-import tableStyles from "@/components/CampaignTable.module.css";
-import { formatDateShort } from "@/lib/dates";
 import { requireUser } from "@/lib/session";
 import { listCampaigns } from "@/modules/campaigns/service";
-import { draftGenerationLabel, isContactedStatus } from "@/modules/outreach/constants";
+import { GENERATION_STATUS, MESSAGE_STATUS, isContactedStatus } from "@/modules/outreach/constants";
 import { listProspects } from "@/modules/prospects/service";
+import styles from "./prospects.module.css";
 
-function reasons(value: unknown): string {
-  if (!Array.isArray(value)) {
-    return "—";
+type ListParams = { campaignId?: string; q?: string };
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const letters = parts.length > 1 ? [parts[0][0], parts[parts.length - 1][0]] : [parts[0]?.[0] ?? "?"];
+  return letters.join("").toUpperCase();
+}
+
+/** One pill per row: contacted, otherwise where the draft is. */
+function prospectStatus(message?: { status: string; generationStatus: string | null } | null): {
+  key: string;
+  label: string;
+} {
+  if (!message) {
+    return { key: "new", label: "New prospect" };
   }
-  return value.filter((item) => typeof item === "string").join(" ");
+  if (isContactedStatus(message.status)) {
+    return { key: "sent", label: "Contacted" };
+  }
+  if (message.status === MESSAGE_STATUS.approved) {
+    return { key: "approved", label: "Approved" };
+  }
+  if (message.status === MESSAGE_STATUS.failed) {
+    return { key: "failed", label: "Send failed" };
+  }
+  if (message.status === MESSAGE_STATUS.rejected) {
+    return { key: "rejected", label: "Rejected" };
+  }
+  if (message.generationStatus === GENERATION_STATUS.failed) {
+    return { key: "failed", label: "Draft failed" };
+  }
+  if (message.generationStatus === GENERATION_STATUS.pending) {
+    return { key: "pending_review", label: "Drafting…" };
+  }
+  return { key: "pending_review", label: "Draft ready" };
+}
+
+function pageHref(params: ListParams, page: number): string {
+  const query = new URLSearchParams();
+  for (const key of ["q", "campaignId"] as const) {
+    if (params[key]) {
+      query.set(key, params[key]);
+    }
+  }
+  query.set("page", String(page));
+  return `/prospects?${query.toString()}`;
 }
 
 export default async function ProspectsPage({
@@ -31,9 +67,6 @@ export default async function ProspectsPage({
   searchParams: Promise<{
     campaignId?: string;
     q?: string;
-    jobTitle?: string;
-    industry?: string;
-    location?: string;
     page?: string;
   }>;
 }) {
@@ -45,9 +78,6 @@ export default async function ProspectsPage({
     listProspects(user.id, {
       campaignId: params.campaignId,
       q: params.q,
-      jobTitle: params.jobTitle,
-      industry: params.industry,
-      location: params.location,
       page,
     }),
   ]);
@@ -57,12 +87,8 @@ export default async function ProspectsPage({
       <PageHeader
         kicker="Discovery"
         title="Prospects"
-        description="Up to 15 new prospects per campaign per day. Delete a prospect you don't want to free its slot and discover another today. Demo records are synthetic and labelled."
+        description="Up to 15 new prospects per campaign per day. Delete a prospect you don't want to free its slot and discover another today."
       />
-      <Banner tone="warn">
-        Discovery uses the demo provider unless an official API is configured.
-        Sample people are labelled DEMO DATA and are not real LinkedIn users.
-      </Banner>
       <Card>
         <ProspectDiscoveryBar
           campaigns={campaigns.map((campaign) => ({
@@ -73,73 +99,40 @@ export default async function ProspectsPage({
           selectedCampaignId={params.campaignId}
         />
       </Card>
-      <Card>
-        <form
-          method="get"
-          style={{
-            display: "grid",
-            gap: 12,
-            gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
-            marginBottom: 16,
-          }}
+      <form method="get" className={styles.toolbar}>
+        <label className={styles.search}>
+          <IconSearch size={16} />
+          <input
+            name="q"
+            defaultValue={params.q}
+            placeholder="Search name, company, title or industry…"
+            aria-label="Search prospects"
+          />
+        </label>
+        <select
+          name="campaignId"
+          defaultValue={params.campaignId ?? ""}
+          aria-label="Campaign"
+          className={styles.control}
         >
-          <Field label="Search">
-            <TextInput
-              name="q"
-              defaultValue={params.q}
-              placeholder="Name or company"
-            />
-          </Field>
-          <Field label="Job title">
-            <TextInput name="jobTitle" defaultValue={params.jobTitle} />
-          </Field>
-          <Field label="Industry">
-            <TextInput name="industry" defaultValue={params.industry} />
-          </Field>
-          <Field label="Location">
-            <TextInput name="location" defaultValue={params.location} />
-          </Field>
-          <Field label="Campaign">
-            <select
-              name="campaignId"
-              defaultValue={params.campaignId ?? ""}
-              className="input"
-              style={{
-                width: "100%",
-                border: "1px solid var(--border)",
-                borderRadius: 10,
-                padding: "10px 12px",
-              }}
-            >
-              <option value="">All campaigns</option>
-              {campaigns.map((campaign) => (
-                <option key={campaign.id} value={campaign.id}>
-                  {campaign.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <div style={{ display: "flex", alignItems: "end" }}>
-            <Button type="submit" variant="secondary">
-              Apply filters
-            </Button>
-          </div>
-        </form>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            gap: 12,
-            marginBottom: 12,
-            flexWrap: "wrap",
-          }}
-        >
-          <p style={{ color: "var(--muted)" }}>
-            Total prospects found: {listed.total}
-          </p>
-          <BulkGenerateButton campaignId={params.campaignId} />
-        </div>
-        {listed.prospects.length === 0 ? (
+          <option value="">All campaigns</option>
+          {campaigns.map((campaign) => (
+            <option key={campaign.id} value={campaign.id}>
+              {campaign.name}
+            </option>
+          ))}
+        </select>
+        <Button type="submit" variant="secondary">
+          Apply filters
+        </Button>
+      </form>
+      <div className={styles.summary}>
+        <p>
+          {listed.total} prospect{listed.total === 1 ? "" : "s"}
+        </p>
+      </div>
+      {listed.prospects.length === 0 ? (
+        <Card>
           <EmptyState
             icon={<IconUsers size={22} />}
             title="No prospects yet"
@@ -150,100 +143,90 @@ export default async function ProspectsPage({
               </Link>
             }
           />
-        ) : (
-          <div className={tableStyles.wrap}>
-            <table className={tableStyles.table}>
+        </Card>
+      ) : (
+        <div className={styles.tableCard}>
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
               <thead>
                 <tr>
-                  <th>Prospect</th>
-                  <th>Job title</th>
+                  <th>Name</th>
                   <th>Company</th>
                   <th>Industry</th>
-                  <th>Location</th>
-                  <th>Match</th>
-                  <th>Why</th>
-                  <th>Discovered</th>
-                  <th>Source</th>
-                  <th>Message</th>
-                  <th>Actions</th>
+                  <th>Contact</th>
+                  <th>Status</th>
+                  <th aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
-                {listed.prospects.map((prospect) => (
-                  <tr key={prospect.id}>
-                    <td>
-                      <strong>{prospect.fullName}</strong>
-                      {prospect.isDemo ? (
-                        <div className={tableStyles.muted}>DEMO DATA</div>
-                      ) : null}
-                    </td>
-                    <td>{prospect.jobTitle ?? prospect.headline ?? "—"}</td>
-                    <td>{prospect.companyName ?? "—"}</td>
-                    <td>{prospect.industry ?? "—"}</td>
-                    <td>{prospect.location ?? "—"}</td>
-                    <td>{prospect.matchScore}</td>
-                    <td className={tableStyles.muted}>
-                      {reasons(prospect.matchReasons) || "—"}
-                    </td>
-                    <td>{formatDateShort(prospect.discoveredAt)}</td>
-                    <td>{prospect.isDemo ? "demo" : prospect.provider}</td>
-                    <td>
-                      {(() => {
-                        const generation = draftGenerationLabel(
-                          prospect.messages[0],
-                        );
-                        return <Badge status={generation.key}>{generation.label}</Badge>;
-                      })()}
-                    </td>
-                    <td>
-                      <div className={tableStyles.actions}>
-                        <Link href={`/prospects/${prospect.id}`}>View</Link>
-                        <Link href={`/prospects/${prospect.id}/message`}>
-                          View draft
-                        </Link>
-                        <GenerateMessageButton
-                          prospectId={prospect.id}
-                          hasDraft={Boolean(prospect.messages[0])}
-                        />
-                        {isContactedStatus(prospect.messages[0]?.status) ? null : (
-                          <ProspectDeleteButton prospectId={prospect.id} />
+                {listed.prospects.map((prospect) => {
+                  const status = prospectStatus(prospect.messages[0]);
+                  return (
+                    <tr key={prospect.id}>
+                      <td>
+                        <div className={styles.person}>
+                          <span className={styles.avatar}>{initials(prospect.fullName)}</span>
+                          <span className={styles.personText}>
+                            <span className={styles.personName}>
+                              {prospect.fullName}
+                              {prospect.isDemo ? <span className={styles.demo}>Demo</span> : null}
+                            </span>
+                            <span className={styles.personTitle}>
+                              {prospect.jobTitle ?? prospect.headline ?? "—"}
+                            </span>
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        {prospect.companyName ? (
+                          <span className={styles.company}>
+                            <IconBuilding size={16} />
+                            {prospect.companyName}
+                          </span>
+                        ) : (
+                          <span className={styles.muted}>—</span>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className={styles.muted}>{prospect.industry ?? "—"}</td>
+                      <td>
+                        <a
+                          href={prospect.linkedinUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={styles.iconLink}
+                          title="Open LinkedIn profile"
+                          aria-label={`Open ${prospect.fullName}'s LinkedIn profile`}
+                        >
+                          <IconLinkedIn size={18} />
+                        </a>
+                      </td>
+                      <td>
+                        <Badge status={status.key}>{status.label}</Badge>
+                      </td>
+                      <td className={styles.actionCell}>
+                        {isContactedStatus(prospect.messages[0]?.status) ? null : (
+                          <ProspectDeleteButton prospectId={prospect.id} iconOnly />
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
-        )}
-        {listed.pageCount > 1 ? (
-          <p style={{ marginTop: 16, display: "flex", gap: 12 }}>
-            {page > 1 ? (
-              <Link
-                href={`/prospects?${new URLSearchParams({
-                  ...(params.campaignId ? { campaignId: params.campaignId } : {}),
-                  page: String(page - 1),
-                }).toString()}`}
-              >
-                Previous
-              </Link>
-            ) : null}
-            <span>
-              Page {listed.page} of {listed.pageCount}
-            </span>
-            {page < listed.pageCount ? (
-              <Link
-                href={`/prospects?${new URLSearchParams({
-                  ...(params.campaignId ? { campaignId: params.campaignId } : {}),
-                  page: String(page + 1),
-                }).toString()}`}
-              >
-                Next
-              </Link>
-            ) : null}
-          </p>
-        ) : null}
-      </Card>
+          {listed.pageCount > 1 ? (
+            <div className={styles.footer}>
+              <span>
+                Page {listed.page} of {listed.pageCount}
+              </span>
+              <span className={styles.pager}>
+                {page > 1 ? <Link href={pageHref(params, page - 1)}>Previous</Link> : null}
+                {page < listed.pageCount ? <Link href={pageHref(params, page + 1)}>Next</Link> : null}
+              </span>
+            </div>
+          ) : null}
+        </div>
+      )}
     </>
   );
 }
