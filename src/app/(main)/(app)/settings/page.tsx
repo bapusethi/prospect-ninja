@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Banner } from "@/components/Banner";
 import { Card } from "@/components/Card";
 import { PageHeader } from "@/components/PageHeader";
@@ -11,7 +12,8 @@ import {
 } from "@/modules/integrations/service";
 
 export default async function SettingsPage() {
-  const user = await requireUser();
+  // Open on hold, so the user can still disconnect LinkedIn (spec 006, PAY-6).
+  const user = await requireUser({ allowOnHold: true });
   const [connections, linkedin] = await Promise.all([
     listConnections(user.id),
     getLinkedInConnection(user.id),
@@ -35,6 +37,12 @@ export default async function SettingsPage() {
           : "DEMO DATA — connect your LinkedIn account below to search real people."}{" "}
         HeyReach is {env.heyreachApiKey ? "configured" : "not configured"}.
       </Banner>
+      <Card>
+        <h2 style={{ marginBottom: 8 }}>Billing</h2>
+        <p style={{ color: "var(--muted)" }}>
+          Your plan, card and invoices are on the <Link href="/billing">Billing</Link> page.
+        </p>
+      </Card>
       <Card>
         <h2 style={{ marginBottom: 8 }}>Your LinkedIn account</h2>
         <p style={{ color: "var(--muted)", marginBottom: 12 }}>

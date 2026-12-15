@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { fromUnknownError, jsonError } from "@/lib/http";
+import { fromUnknownError } from "@/lib/http";
 import { getApiUser } from "@/lib/session";
 import { requestDrafts } from "@/inngest/client";
 import { discoverForCampaign } from "@/modules/prospects/service";
@@ -7,9 +7,9 @@ import { discoverForCampaign } from "@/modules/prospects/service";
 type Params = { params: Promise<{ id: string }> };
 
 export async function POST(_: Request, { params }: Params) {
-  const user = await getApiUser();
+  const { user, response } = await getApiUser();
   if (!user) {
-    return jsonError("Unauthorized.", 401);
+    return response;
   }
   try {
     const { id } = await params;

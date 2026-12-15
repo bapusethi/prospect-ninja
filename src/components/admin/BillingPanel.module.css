@@ -1,0 +1,128 @@
+/* Floating like ImpersonateButton, so it never collides with next-admin's layout. */
+.panel {
+  position: fixed;
+  right: 24px;
+  bottom: 88px;
+  z-index: 1000;
+  width: min(440px, calc(100vw - 48px));
+  max-height: calc(100vh - 140px);
+  overflow: auto;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+}
+
+.header {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border: none;
+  background: #f8fafc;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.body {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px 14px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+}
+
+.label {
+  color: #64748b;
+}
+
+.state {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.free { background: #eff6ff; color: #1e3a8a; }
+.paid { background: #ecfdf5; color: #047857; }
+.on_hold { background: #fef2f2; color: #b91c1c; }
+.exempt { background: #f1f5f9; color: #334155; }
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.button {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.danger {
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.input {
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: inherit;
+}
+
+.note {
+  width: 100%;
+  min-height: 48px;
+  resize: vertical;
+}
+
+.hint {
+  color: #64748b;
+}
+
+.error {
+  color: #b91c1c;
+}
+
+.ok {
+  color: #047857;
+}
+
+.events {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.events li {
+  border-top: 1px solid #f1f5f9;
+  padding-top: 6px;
+}

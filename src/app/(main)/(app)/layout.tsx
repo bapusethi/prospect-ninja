@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { AppNav } from "@/components/AppNav";
+import { BillingBanner } from "@/components/BillingBanner";
+import { BillingHoldListener } from "@/components/BillingHoldListener";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
-import { getSessionContext, requireUser } from "@/lib/session";
+import { getRequestBilling, getSessionContext, requireUser } from "@/lib/session";
 import { countDraftQueue } from "@/modules/outreach/service";
 
 /** While impersonating, prefix the tab title with who you're viewing as (IMP-3). */
@@ -19,14 +21,18 @@ export default async function AppLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const user = await requireUser();
+  // The hold check itself is in (active)/layout.tsx: /billing and /settings
+  // sit outside that group and stay open on hold (spec 006, PAY-5).
+  const user = await requireUser({ allowOnHold: true });
   const { impersonating } = await getSessionContext();
-  const draftCount = await countDraftQueue(user.id);
+  const [draftCount, billing] = await Promise.all([countDraftQueue(user.id), getRequestBilling()]);
   const nav = (
     <AppNav
       userLabel={user.email}
       badges={{ "/drafts": draftCount }}
     >
+      <BillingHoldListener />
+      <BillingBanner billing={billing} />
       {children}
     </AppNav>
   );

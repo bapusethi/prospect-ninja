@@ -186,7 +186,13 @@ export async function markNeedsReconnect(userId: string, error: string) {
   });
 }
 
-export async function disconnectUnipile(userId: string) {
+/**
+ * Deletes the account at Unipile and resets the connection to not connected.
+ * Throws (and changes nothing) unless Unipile answers success or 404.
+ * `lastError` is shown on the connection afterwards, e.g. when an admin
+ * deactivated the user (spec 006, PAY-7).
+ */
+export async function disconnectUnipile(userId: string, options: { lastError?: string } = {}) {
   const connection = await getUnipileConnection(userId);
   if (connection?.externalAccountId && isUnipileConfigured()) {
     try {
@@ -205,7 +211,7 @@ export async function disconnectUnipile(userId: string) {
       status: UNIPILE_STATUS.notConnected,
       externalAccountId: null,
       displayName: null,
-      lastError: null,
+      lastError: options.lastError ?? null,
       connectedAt: null,
     },
   });

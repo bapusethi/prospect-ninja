@@ -8,9 +8,9 @@ type Params = { params: Promise<{ eventId: string }> };
 
 /** Body: { status: "interested" | "not_now" | "meeting_booked" | null }. null clears it. */
 export async function PUT(request: Request, { params }: Params) {
-  const user = await getApiUser();
+  const { user, response } = await getApiUser();
   if (!user) {
-    return jsonError("Unauthorized.", 401);
+    return response;
   }
   const body = (await request.json().catch(() => ({}))) as { status?: unknown };
   if (body.status !== null && !isInboxStatus(body.status)) {

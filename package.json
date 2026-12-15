@@ -30,6 +30,7 @@
     "test:impersonation": "node scripts/run-with-env.js npx tsx scripts/test-impersonation.ts",
     "test:password-reset": "node scripts/run-with-env.js npx tsx --conditions=react-server scripts/test-password-reset.ts",
     "test:system-prompts": "node scripts/run-with-env.js npx tsx scripts/test-system-prompts.ts",
+    "test:billing": "node scripts/run-with-env.js npx tsx --conditions=react-server scripts/test-billing.ts",
     "try:unipile-posts": "node scripts/run-with-env.js npx tsx scripts/try-unipile-posts.ts"
   },
   "dependencies": {

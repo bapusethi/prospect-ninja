@@ -1,11 +1,11 @@
-import { fromUnknownError, jsonError } from "@/lib/http";
+import { fromUnknownError } from "@/lib/http";
 import { getApiUser } from "@/lib/session";
 import { exportLeadsCsv } from "@/modules/leads/service";
 
 export async function GET(request: Request) {
-  const user = await getApiUser();
+  const { user, response } = await getApiUser();
   if (!user) {
-    return jsonError("Unauthorized.", 401);
+    return response;
   }
   try {
     const url = new URL(request.url);

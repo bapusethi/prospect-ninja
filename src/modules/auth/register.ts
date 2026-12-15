@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { DAY_MS, freePeriodDays, newUsersGetFreePeriod } from "@/modules/billing/config";
 import { ensureDefaultConnection } from "@/modules/integrations/service";
 
 export const registerSchema = z.object({
@@ -23,6 +24,11 @@ export async function registerUser(input: unknown) {
       name: data.name,
       email: data.email,
       passwordHash,
+      // Spec 006, PAY-1: with BILLING_ENFORCED=true, 7 days free from sign-up.
+      // Otherwise no end date: not billed until an admin sets one (PAY-2).
+      ...(newUsersGetFreePeriod()
+        ? { billing: { create: { freePeriodEndsAt: new Date(Date.now() + freePeriodDays() * DAY_MS) } } }
+        : {}),
     },
   });
   await ensureDefaultConnection(user.id);

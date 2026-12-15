@@ -4,9 +4,9 @@ import { getApiUser } from "@/lib/session";
 import { approveAndSendDrafts } from "@/modules/outreach/service";
 
 export async function POST(request: Request) {
-  const user = await getApiUser();
+  const { user, response } = await getApiUser();
   if (!user) {
-    return jsonError("Unauthorized.", 401);
+    return response;
   }
   try {
     let campaignId: string | undefined;

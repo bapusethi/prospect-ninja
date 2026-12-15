@@ -18,9 +18,11 @@ function back(params: Record<string, string>) {
  * The user comes from our session; the account is confirmed with Unipile in completeLink.
  */
 export async function GET(request: Request) {
-  const user = await getApiUser();
+  const { user, response } = await getApiUser();
   if (!user) {
-    return NextResponse.redirect(new URL("/login", env.authUrl));
+    // Signed out: log in. On hold (402, spec 006 PAY-6): linking is blocked.
+    const target = response.status === 402 ? "/billing" : "/login";
+    return NextResponse.redirect(new URL(target, env.authUrl));
   }
 
   const query = new URL(request.url).searchParams;

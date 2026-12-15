@@ -34,6 +34,8 @@ export const config = {
     "/history/:path*",
     "/settings",
     "/settings/:path*",
+    "/billing",
+    "/billing/:path*",
     "/connect-linkedin/:path*",
     "/login",
     "/register",

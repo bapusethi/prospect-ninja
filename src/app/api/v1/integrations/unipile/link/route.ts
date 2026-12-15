@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { fromUnknownError, jsonError } from "@/lib/http";
+import { fromUnknownError } from "@/lib/http";
 import { getApiUser } from "@/lib/session";
 import { createLinkUrl } from "@/modules/integrations/unipileAuth";
 
@@ -10,9 +10,9 @@ const bodySchema = z.object({
 
 /** Returns a one-time Unipile hosted auth URL for the signed-in user. */
 export async function POST(request: Request) {
-  const user = await getApiUser();
+  const { user, response } = await getApiUser();
   if (!user) {
-    return jsonError("Unauthorized.", 401);
+    return response;
   }
   try {
     const raw = await request.json().catch(() => ({}));

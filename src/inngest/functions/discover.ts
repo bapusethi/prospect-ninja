@@ -1,5 +1,6 @@
 import { cron, NonRetriableError } from "inngest";
 import { prisma } from "@/lib/db";
+import { activeBillingUserWhere, isOnHold } from "@/modules/billing/state";
 import { discoverForCampaign } from "@/modules/prospects/service";
 import {
   campaignDiscoverRequested,
@@ -18,12 +19,14 @@ export const scheduleCampaignDiscovery = inngest.createFunction(
     triggers: [cron("0 8 * * *")],
   },
   async ({ step }) => {
-    const campaigns = await step.run("load-active-campaigns", () =>
-      prisma.campaign.findMany({
-        where: { isActive: true },
+    // Users on hold are skipped as if their campaigns were paused (PAY-6).
+    const campaigns = await step.run("load-active-campaigns", async () => {
+      const billing = activeBillingUserWhere();
+      return prisma.campaign.findMany({
+        where: { isActive: true, ...(billing ? { user: billing } : {}) },
         select: { id: true },
-      }),
-    );
+      });
+    });
 
     if (campaigns.length === 0) {
       return { queued: 0 };
@@ -46,6 +49,36 @@ export const scheduleCampaignDiscovery = inngest.createFunction(
   },
 );
 
+/**
+ * One queued campaign discovery. Null when the owner is on hold (spec 006,
+ * PAY-6): the job was queued before the hold, so it makes no Unipile or AI call.
+ */
+export async function runCampaignDiscovery(campaignId: string) {
+  // The owner is always the campaign's userId, so look it up rather
+  // than requiring callers to pass it.
+  const campaign = await prisma.campaign.findUnique({
+    where: { id: campaignId },
+    select: { userId: true },
+  });
+  if (!campaign) {
+    throw new NonRetriableError("Campaign not found.");
+  }
+  if (await isOnHold(campaign.userId)) {
+    return null;
+  }
+
+  try {
+    return await discoverForCampaign(campaign.userId, campaignId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    // Campaign deleted or paused since it was queued: retrying won't help.
+    if (message === "Campaign not found." || message === "Campaign is paused.") {
+      throw new NonRetriableError(message);
+    }
+    throw error;
+  }
+}
+
 /** Runs discovery for one campaign, with retries and limited concurrency. */
 export const discoverCampaign = inngest.createFunction(
   {
@@ -58,28 +91,10 @@ export const discoverCampaign = inngest.createFunction(
   async ({ event, step }) => {
     const { campaignId } = event.data;
 
-    const result = await step.run("discover", async () => {
-      // The owner is always the campaign's userId, so look it up rather
-      // than requiring callers to pass it.
-      const campaign = await prisma.campaign.findUnique({
-        where: { id: campaignId },
-        select: { userId: true },
-      });
-      if (!campaign) {
-        throw new NonRetriableError("Campaign not found.");
-      }
-
-      try {
-        return await discoverForCampaign(campaign.userId, campaignId);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "";
-        // Campaign deleted or paused since it was queued: retrying won't help.
-        if (message === "Campaign not found." || message === "Campaign is paused.") {
-          throw new NonRetriableError(message);
-        }
-        throw error;
-      }
-    });
+    const result = await step.run("discover", () => runCampaignDiscovery(campaignId));
+    if (!result) {
+      return { skipped: "billing_hold" };
+    }
 
     if (result.prospects.length > 0) {
       await step.sendEvent(

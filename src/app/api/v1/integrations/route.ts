@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { fromUnknownError, jsonError } from "@/lib/http";
+import { fromUnknownError } from "@/lib/http";
 import { getApiUser } from "@/lib/session";
 import {
   listConnections,
@@ -8,18 +8,18 @@ import {
 import { z } from "zod";
 
 export async function GET() {
-  const user = await getApiUser();
+  const { user, response } = await getApiUser({ allowOnHold: true });
   if (!user) {
-    return jsonError("Unauthorized.", 401);
+    return response;
   }
   const connections = await listConnections(user.id);
   return NextResponse.json({ connections });
 }
 
 export async function POST(request: Request) {
-  const user = await getApiUser();
+  const { user, response } = await getApiUser({ allowOnHold: true });
   if (!user) {
-    return jsonError("Unauthorized.", 401);
+    return response;
   }
   try {
     const body = z

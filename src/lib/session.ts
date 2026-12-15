@@ -1,8 +1,11 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
+import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { isPrismaUnavailable, prisma } from "@/lib/db";
+import { apiBillingGate } from "@/modules/billing/gate";
+import { getBillingInfo, type BillingInfo } from "@/modules/billing/state";
 import { IMPERSONATION_COOKIE } from "@/modules/impersonation/cookie";
 import {
   resolveEffectiveUser,
@@ -83,8 +86,45 @@ export const getSessionContext = cache(async (): Promise<SessionContext> => {
   }
 });
 
-/** The user the page acts as (the impersonated user while impersonating). */
-export async function requireUser() {
+/**
+ * Spec 006 (PAY-6): pages and API routes that still work while the effective
+ * user is on hold. This is the explicit allow-list: the only callers that pass
+ * `allowOnHold: true` are
+ *   - /billing and /settings (pages; every other app page sits in the (active)
+ *     route group, whose layout shows the hold screen), and the app layout;
+ *   - GET /api/v1/billing, POST /api/v1/billing/checkout, POST /api/v1/billing/portal;
+ *   - the Settings APIs: GET/POST /api/v1/integrations, GET/DELETE
+ *     /api/v1/integrations/unipile (status and disconnecting LinkedIn).
+ * scripts/test-billing.ts fails if any other route passes it.
+ */
+export type BillingGateOptions = { allowOnHold?: boolean };
+
+/**
+ * Billing for the effective user, once per render (banner, hold screen).
+ * Null when the database is unreachable: the page then renders as before.
+ */
+export const getRequestBilling = cache(async (): Promise<BillingInfo | null> => {
+  const { user } = await getSessionContext();
+  if (!user) {
+    return null;
+  }
+  try {
+    return await getBillingInfo(user.id);
+  } catch (error) {
+    if (isPrismaUnavailable(error)) {
+      return null;
+    }
+    throw error;
+  }
+});
+
+/**
+ * The user the page acts as (the impersonated user while impersonating).
+ * Gated by default: an on-hold user is sent to /billing. Normally the (active)
+ * layout has already shown the hold screen; this catches client navigations
+ * that don't re-render that layout.
+ */
+export async function requireUser(options: BillingGateOptions = {}) {
   const ctx = await getSessionContext();
   if (!ctx.hasSession) {
     redirect("/login");
@@ -93,10 +133,29 @@ export async function requireUser() {
     // JWT still present but account was removed or sessions revoked — clear the session.
     redirect("/api/auth/logout");
   }
+  if (!options.allowOnHold && (await getRequestBilling())?.state === "on_hold") {
+    redirect("/billing");
+  }
   return ctx.user;
 }
 
-/** The user an API request acts as (the impersonated user while impersonating). */
-export async function getApiUser() {
-  return (await getSessionContext()).user;
+export type ApiUserResult =
+  | { user: SessionUser; response: null }
+  | { user: null; response: NextResponse };
+
+/**
+ * The user an API request acts as (the impersonated user while impersonating),
+ * or the response to return instead: 401 signed out, 402 `billing_required` on
+ * hold (PAY-6). Admins impersonating a held user get the 402 too.
+ */
+export async function getApiUser(options: BillingGateOptions = {}): Promise<ApiUserResult> {
+  const { user } = await getSessionContext();
+  if (!user) {
+    return { user: null, response: NextResponse.json({ error: "Unauthorized." }, { status: 401 }) };
+  }
+  const blocked = await apiBillingGate(user, options);
+  if (blocked) {
+    return { user: null, response: blocked };
+  }
+  return { user, response: null };
 }
