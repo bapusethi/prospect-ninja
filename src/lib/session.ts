@@ -90,7 +90,7 @@ export const getSessionContext = cache(async (): Promise<SessionContext> => {
  * Spec 006 (PAY-6): pages and API routes that still work while the effective
  * user is on hold. This is the explicit allow-list: the only callers that pass
  * `allowOnHold: true` are
- *   - /billing and /settings (pages; every other app page sits in the (gated)
+ *   - /billing and /settings (pages; every other app page sits in the (active)
  *     route group, whose layout shows the hold screen), and the app layout;
  *   - GET /api/v1/billing, POST /api/v1/billing/checkout, POST /api/v1/billing/portal;
  *   - the Settings APIs: GET/POST /api/v1/integrations, GET/DELETE
@@ -120,7 +120,7 @@ export const getRequestBilling = cache(async (): Promise<BillingInfo | null> => 
 
 /**
  * The user the page acts as (the impersonated user while impersonating).
- * Gated by default: an on-hold user is sent to /billing. Normally the (gated)
+ * Gated by default: an on-hold user is sent to /billing. Normally the (active)
  * layout has already shown the hold screen; this catches client navigations
  * that don't re-render that layout.
  */

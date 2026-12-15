@@ -21,7 +21,7 @@ export default async function AppLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // The hold check itself is in (gated)/layout.tsx: /billing and /settings
+  // The hold check itself is in (active)/layout.tsx: /billing and /settings
   // sit outside that group and stay open on hold (spec 006, PAY-5).
   const user = await requireUser({ allowOnHold: true });
   const { impersonating } = await getSessionContext();

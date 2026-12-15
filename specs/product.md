@@ -53,7 +53,7 @@ A separate, lighter **Leads CRM** lets users manage their own lead list (manual 
 | Background jobs | Inngest (cron fan-out, per-prospect draft generation); Vercel Cron fallback |
 | Hosting | Vercel + Supabase Postgres |
 
-Code layout: business logic in `src/modules/<domain>/service.ts`; HTTP in `src/app/api/v1/**`; pages in `src/app/(main)/(app)/**` (all but `/billing` and `/settings` in the `(gated)` group); jobs in `src/inngest/**` and `src/jobs/**`.
+Code layout: business logic in `src/modules/<domain>/service.ts`; HTTP in `src/app/api/v1/**`; pages in `src/app/(main)/(app)/**` (all but `/billing` and `/settings` in the `(active)` group); jobs in `src/inngest/**` and `src/jobs/**`.
 
 ---
 
@@ -197,7 +197,7 @@ Spec 006. A user is billed only if they have a free period end date (`UserBillin
 - **PAY-3** `/billing` opens Stripe Checkout (subscription, AUD $99/month). A `free` user's subscription trials until `freePeriodEndsAt`; anyone else is charged at once.
 - **PAY-4** Paying users manage their card, invoices and cancellation (at period end) in the Stripe Customer Portal.
 - **PAY-5** Billing state is computed per request: `exempt` (no Stripe, admin, or no end date), `paid` (`trialing`/`active`, or `past_due` for under 30 days from `pastDueSince`), `free`, `on_hold`. A banner shows the free days left (warning colour from 2 days) or a failed payment; on hold, every page except `/billing` and `/settings` is a hold screen.
-- **PAY-6** On hold, every other `/api/v1` route returns 402 `billing_required` and writes nothing; scheduled discovery skips the user's campaigns and queued draft jobs exit without AI calls. `Campaign.isActive` is never changed. One check (`assertBillingActive`) in `getApiUser`, the `(gated)` app layout and the jobs; admins impersonating a held user get the same.
+- **PAY-6** On hold, every other `/api/v1` route returns 402 `billing_required` and writes nothing; scheduled discovery skips the user's campaigns and queued draft jobs exit without AI calls. `Campaign.isActive` is never changed. One check (`assertBillingActive`) in `getApiUser`, the `(active)` app layout and the jobs; admins impersonating a held user get the same.
 - **PAY-7** Admins can **Deactivate user** (not while paid): on hold at once and the Unipile account unlinked; all-or-nothing if Unipile fails (502).
 - **PAY-8** Admins can add 7/14/30 days (from the later of the current end and now) or set the end to any date up to 365 days ahead, with a note, for one user or many (bulk action on the user list); every change is a `BillingEvent`. The admin user list shows billing state, free period end and LinkedIn linked, with filters.
 - **PAY-9** `POST /api/webhooks/stripe` (signature-verified, idempotent by event ID) is the source of truth for subscription status, `pastDueSince` and the period end. Users are matched by `client_reference_id` or the stored Stripe customer, never by email.

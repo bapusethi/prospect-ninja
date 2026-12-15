@@ -7,7 +7,7 @@ import { getRequestBilling } from "@/lib/session";
  * /billing and /settings live outside the group: that is the allow-list.
  * The page is not rendered at all, so none of its data is loaded.
  */
-export default async function GatedLayout({ children }: { children: React.ReactNode }) {
+export default async function ActiveLayout({ children }: { children: React.ReactNode }) {
   const billing = await getRequestBilling();
   if (billing?.state === "on_hold") {
     return <HoldScreen billing={billing} />;

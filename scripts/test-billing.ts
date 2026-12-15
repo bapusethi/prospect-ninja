@@ -602,10 +602,10 @@ async function main() {
     }
     check(true, `every /api/v1 handler goes through getApiUser() (${apiRoutes.length} route files); only the allow-list skips the hold`);
     const appDir = path.join(root, "src/app/(main)/(app)");
-    const openPages = readdirSync(appDir).filter((name) => statSync(path.join(appDir, name)).isDirectory() && name !== "(gated)");
+    const openPages = readdirSync(appDir).filter((name) => statSync(path.join(appDir, name)).isDirectory() && name !== "(active)");
     check(
       openPages.sort().join(",") === "billing,settings",
-      "only /billing and /settings sit outside the (gated) hold layout",
+      "only /billing and /settings sit outside the (active) group, whose layout shows the hold screen",
     );
     const pageFiles = walk(appDir, (f) => f.endsWith("page.tsx"));
     for (const file of pageFiles) {

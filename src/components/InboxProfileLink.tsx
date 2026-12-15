@@ -1,4 +1,4 @@
-import styles from "@/app/(main)/(app)/(gated)/inbox/inbox.module.css";
+import styles from "@/app/(main)/(app)/(active)/inbox/inbox.module.css";
 import { IconLinkedIn } from "@/components/icons";
 
 export function InboxProfileLink({ name, profileUrl }: { name: string; profileUrl: string | null }) {
