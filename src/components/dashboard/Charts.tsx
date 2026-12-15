@@ -154,19 +154,19 @@ export function AnalyticsCharts({ series }: { series: AnalyticsSeries }) {
         title="Campaign activity"
         subtitle={`Campaigns created · last ${series.days} days`}
         points={series.campaignsCreated}
-        color="#2563eb"
+        color="#ea5202"
       />
       <LineChart
         title="Prospect discovery"
         subtitle={`Prospects discovered · last ${series.days} days`}
         points={series.prospectsDiscovered}
-        color="#0f766e"
+        color="#2c965d"
       />
       <LineChart
         title="Message generation"
         subtitle={`AI drafts generated · last ${series.days} days`}
         points={series.messagesGenerated}
-        color="#7c3aed"
+        color="#305880"
       />
       <StatusBars rows={series.statusDistribution} />
     </div>

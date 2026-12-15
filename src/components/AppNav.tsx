@@ -77,6 +77,10 @@ export function AppNav({
     return pathname === href || pathname.startsWith(`${href}/`);
   }
 
+  const current =
+    [...primaryLinks, ...secondaryLinks].find(({ href }) => isActive(href))?.label ??
+    pageLabel(pathname);
+
   function renderLinks(
     links: typeof primaryLinks,
     section?: string,
@@ -111,8 +115,10 @@ export function AppNav({
     >
       <div className={styles.mobileBar}>
         <div className={styles.mobileBrand}>
-          <IconNinjaMark size={28} />
-          <span>Prospect Ninja</span>
+          <IconNinjaMark size={26} />
+          <span>
+            Prospect Ninja<span className={styles.brandDot}>.</span>
+          </span>
         </div>
         <button
           type="button"
@@ -138,31 +144,22 @@ export function AppNav({
       >
         <div className={styles.brandRow}>
           <Link href="/dashboard" className={styles.brand} title="Prospect Ninja">
-            <IconNinjaMark size={28} />
-            <span className={styles.brandText}>
-              <span className={styles.brandName}>Prospect Ninja</span>
-              <span className={styles.brandTag}>Outreach workspace</span>
+            <IconNinjaMark size={26} />
+            <span className={styles.brandName}>
+              Prospect Ninja<span className={styles.brandDot}>.</span>
             </span>
           </Link>
-          <button
-            type="button"
-            className={styles.collapseBtn}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            onClick={toggleCollapsed}
-          >
-            <IconPanelLeft size={16} />
-          </button>
         </div>
 
         <nav className={styles.nav} aria-label="Primary">
-          {renderLinks(primaryLinks)}
+          {renderLinks(primaryLinks, "Workspace")}
           {renderLinks(secondaryLinks, "Insights")}
         </nav>
 
         <div className={styles.user}>
           <div className={styles.userMeta}>
             <span className={styles.avatar}>
-              <IconUser size={16} />
+              {userLabel.slice(0, 1).toUpperCase() || <IconUser size={16} />}
             </span>
             <span className={styles.userText}>
               <span className={styles.userEmail}>{userLabel}</span>
@@ -179,7 +176,36 @@ export function AppNav({
         </div>
       </aside>
 
-      <div className={styles.main}>{children}</div>
+      <div className={styles.main}>
+        <header className={styles.topbar}>
+          <div className={styles.crumbs}>
+            <button
+              type="button"
+              className={styles.topbarToggle}
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              onClick={toggleCollapsed}
+            >
+              <IconPanelLeft size={16} />
+            </button>
+            <span className={styles.topbarDivider} />
+            <span className={styles.crumbMuted}>Workspace</span>
+            <span className={styles.crumbSep}>/</span>
+            <span>{current}</span>
+          </div>
+          <span className={styles.topbarRight}>
+            <span className={styles.statusDot} />
+            Your outreach workspace
+          </span>
+        </header>
+        <div className={styles.content}>{children}</div>
+      </div>
     </div>
   );
+}
+
+/** Breadcrumb label for pages that aren't in the nav, e.g. /billing → "Billing". */
+function pageLabel(pathname: string): string {
+  const segment = pathname.split("/").filter(Boolean)[0] ?? "";
+  const label = segment.replaceAll("-", " ");
+  return label ? label.charAt(0).toUpperCase() + label.slice(1) : "Dashboard";
 }

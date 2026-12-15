@@ -9,6 +9,7 @@ export function Badge({
   children?: ReactNode;
 }) {
   const className = styles[status as keyof typeof styles] ?? styles.draft;
-  const label = children ?? status.replaceAll("_", " ");
+  const text = status.replaceAll("_", " ");
+  const label = children ?? text.charAt(0).toUpperCase() + text.slice(1);
   return <span className={`${styles.badge} ${className}`}>{label}</span>;
 }

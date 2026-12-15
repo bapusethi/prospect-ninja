@@ -11,7 +11,7 @@
 .icon {
   width: 48px;
   height: 48px;
-  border-radius: 14px;
+  border-radius: var(--radius);
   background: var(--brand-soft);
   color: var(--brand);
   display: inline-flex;
@@ -23,7 +23,7 @@
 .title {
   color: var(--text);
   margin-bottom: 0;
-  font-size: 1.05rem;
+  font-size: 1.15rem;
 }
 
 .wrap p {

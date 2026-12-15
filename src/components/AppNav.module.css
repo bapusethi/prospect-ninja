@@ -16,20 +16,17 @@
   height: calc(100vh - var(--impersonation-offset, 0px));
   background: var(--sidebar);
   color: var(--sidebar-text);
-  padding: 18px 12px;
+  padding: 28px 16px 16px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 22px;
   z-index: 40;
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .brandRow {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 6px;
+  padding: 0 6px;
 }
 
 .brand {
@@ -40,90 +37,81 @@
   color: white;
 }
 
-.brandText {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
 .brandName {
-  font-weight: 700;
-  font-size: 14px;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 17px;
   letter-spacing: -0.02em;
   white-space: nowrap;
 }
 
-.brandTag {
-  font-size: 11px;
-  color: var(--sidebar-muted);
-  white-space: nowrap;
-}
-
-.collapseBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--sidebar-muted);
-  cursor: pointer;
-  transition: background var(--transition), color var(--transition);
-  flex-shrink: 0;
-}
-
-.collapseBtn:hover {
-  background: var(--sidebar-hover);
-  color: white;
+.brandDot {
+  color: var(--brand);
 }
 
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   overflow-y: auto;
   flex: 1;
-  padding-right: 2px;
 }
 
 .sectionLabel {
   font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-weight: 600;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--sidebar-muted);
-  padding: 12px 12px 6px;
+  padding: 14px 12px 8px;
+}
+
+.sectionLabel:first-child {
+  padding-top: 0;
 }
 
 .link {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 11px;
+  height: 40px;
+  padding: 0 12px;
   border-radius: var(--radius-sm);
   color: var(--sidebar-text);
+  opacity: 0.72;
   font-size: 13.5px;
-  font-weight: 500;
-  transition: background var(--transition), color var(--transition);
+  font-weight: 400;
+  transition: background var(--transition), color var(--transition), opacity var(--transition);
   white-space: nowrap;
 }
 
 .link:hover {
   background: var(--sidebar-hover);
   color: white;
+  opacity: 1;
 }
 
 .active {
   background: var(--sidebar-active);
   color: white;
+  opacity: 1;
+}
+
+.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--brand);
 }
 
 .linkIcon {
   display: inline-flex;
   flex-shrink: 0;
-  opacity: 0.9;
 }
 
 .linkLabel {
@@ -133,23 +121,22 @@
 
 .linkBadge {
   margin-left: auto;
-  min-width: 20px;
   padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+  background: var(--sidebar-border);
   color: white;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 10.5px;
+  font-weight: 500;
   text-align: center;
 }
 
 .user {
   margin-top: auto;
-  padding: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 14px 6px 0;
+  border-top: 1px solid var(--sidebar-border);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .userMeta {
@@ -160,11 +147,14 @@
 }
 
 .avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: 999px;
-  background: rgba(37, 99, 235, 0.35);
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--brand);
   color: white;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -180,7 +170,7 @@
 
 .userEmail {
   font-size: 12px;
-  color: #e2e8f0;
+  color: var(--sidebar-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -197,7 +187,6 @@
   gap: 8px;
   color: var(--sidebar-muted);
   font-size: 12.5px;
-  font-weight: 500;
   padding: 6px 4px;
   border-radius: var(--radius-sm);
   transition: color var(--transition), background var(--transition);
@@ -214,10 +203,85 @@
 
 .main {
   min-width: 0;
-  padding: 28px 32px 56px;
-  background:
-    radial-gradient(1200px 400px at 100% -10%, rgba(37, 99, 235, 0.06), transparent 55%),
-    var(--bg);
+  background: var(--bg);
+}
+
+.topbar {
+  position: sticky;
+  top: var(--impersonation-offset, 0px);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 60px;
+  padding: 0 36px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.topbarToggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+
+.topbarToggle:hover {
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+
+.topbarDivider {
+  height: 16px;
+  border-left: 1px solid var(--border);
+  margin: 0 2px;
+}
+
+.crumbMuted {
+  color: var(--muted);
+}
+
+.crumbSep {
+  color: var(--border-strong);
+}
+
+.topbarRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 3px var(--success-soft);
+}
+
+.content {
+  padding: 36px 36px 56px;
+  max-width: 1440px;
 }
 
 .mobileBar {
@@ -228,7 +292,6 @@
   display: none;
 }
 
-.shellCollapsed .brandTag,
 .shellCollapsed .brandName,
 .shellCollapsed .sectionLabel,
 .shellCollapsed .linkLabel,
@@ -240,19 +303,18 @@
 
 .shellCollapsed .link {
   justify-content: center;
-  padding: 10px;
+  padding: 0;
 }
 
-.shellCollapsed .userMeta {
-  justify-content: center;
-}
-
-.shellCollapsed .signOut {
-  justify-content: center;
-}
-
+.shellCollapsed .userMeta,
+.shellCollapsed .signOut,
 .shellCollapsed .brandRow {
   justify-content: center;
+}
+
+.shellCollapsed .user {
+  padding-left: 0;
+  padding-right: 0;
 }
 
 @media (max-width: 960px) {
@@ -278,8 +340,9 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    font-weight: 700;
-    font-size: 14px;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 16px;
   }
 
   .menuBtn {
@@ -290,7 +353,7 @@
     height: 36px;
     border: 0;
     border-radius: var(--radius-sm);
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--sidebar-active);
     color: white;
     cursor: pointer;
   }
@@ -301,37 +364,35 @@
     width: min(280px, 86vw);
     transform: translateX(-105%);
     transition: transform var(--transition);
-    box-shadow: none;
   }
 
   .sidebarOpen {
     transform: translateX(0);
-    box-shadow: 8px 0 32px rgba(15, 23, 42, 0.35);
+    box-shadow: 8px 0 32px oklch(20% 0.02 250 / 0.35);
   }
 
   .mobileOverlay {
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(15, 23, 42, 0.45);
+    background: oklch(20% 0.02 250 / 0.45);
     z-index: 45;
     border: 0;
     cursor: pointer;
   }
 
-  .main {
-    padding: 20px 16px 40px;
-  }
-
-  .collapseBtn {
+  .topbar {
     display: none;
   }
 
-  .shellCollapsed .brandTag,
+  .content {
+    padding: 22px 16px 40px;
+  }
+
   .shellCollapsed .brandName,
   .shellCollapsed .sectionLabel,
   .shellCollapsed .linkLabel,
-.shellCollapsed .linkBadge,
+  .shellCollapsed .linkBadge,
   .shellCollapsed .userText,
   .shellCollapsed .signOut span {
     display: initial;
@@ -339,6 +400,6 @@
 
   .shellCollapsed .link {
     justify-content: flex-start;
-    padding: 10px 12px;
+    padding: 0 12px;
   }
 }

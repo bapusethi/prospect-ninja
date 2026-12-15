@@ -17,12 +17,10 @@ export function PageHeader({
   return (
     <header className={styles.header}>
       <div>
-        <p className={styles.kicker}>{kicker}</p>
+        <p className={`eyebrow ${styles.kicker}`}>{kicker}</p>
         <h1>{title}</h1>
         {description ? (
-          <p style={{ color: "var(--muted)", marginTop: 6, maxWidth: 640 }}>
-            {description}
-          </p>
+          <p className={styles.description}>{description}</p>
         ) : null}
         {meta ? <div className={styles.meta}>{meta}</div> : null}
       </div>
