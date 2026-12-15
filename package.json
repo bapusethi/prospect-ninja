@@ -14,6 +14,7 @@
     "db:deploy": "node scripts/run-with-env.js npx prisma migrate deploy",
     "db:push": "node scripts/run-with-env.js npx prisma db push",
     "job:discover": "tsx src/jobs/runDiscover.ts",
+    "billing:launch": "node scripts/run-with-env.js npx tsx scripts/billing-launch.ts",
     "test:campaigns": "node scripts/run-with-env.js npx tsx scripts/test-campaigns.ts",
     "test:discovery": "node scripts/run-with-env.js npx tsx scripts/test-discovery.ts",
     "test:messages": "node scripts/run-with-env.js npx tsx scripts/test-messages.ts",
@@ -30,6 +31,7 @@
     "test:impersonation": "node scripts/run-with-env.js npx tsx scripts/test-impersonation.ts",
     "test:password-reset": "node scripts/run-with-env.js npx tsx --conditions=react-server scripts/test-password-reset.ts",
     "test:system-prompts": "node scripts/run-with-env.js npx tsx scripts/test-system-prompts.ts",
+    "test:billing": "node scripts/run-with-env.js npx tsx --conditions=react-server scripts/test-billing.ts",
     "try:unipile-posts": "node scripts/run-with-env.js npx tsx scripts/try-unipile-posts.ts"
   },
   "dependencies": {

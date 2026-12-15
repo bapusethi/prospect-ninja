@@ -8,6 +8,7 @@ import { notFound, redirect } from "next/navigation";
 import { getAdminAccess } from "@/lib/admin";
 import { prisma as db } from "@/lib/db";
 import { ImpersonateButton } from "@/components/ImpersonateButton";
+import { BillingPanel } from "@/components/admin/BillingPanel";
 import { TestUnipileConnectionButton } from "@/components/TestUnipileConnectionButton";
 import { UNIPILE_PROVIDER } from "@/modules/integrations/unipileAuth";
 import { impersonationBlockReason } from "@/modules/impersonation/service";
@@ -47,11 +48,14 @@ export default async function AdminPage(props: PromisePageProps) {
   return (
     <>
       {impersonateTarget ? (
-        <ImpersonateButton
-          userId={impersonateTarget.id}
-          email={impersonateTarget.email}
-          disabledReason={disabledReason}
-        />
+        <>
+          <BillingPanel userId={impersonateTarget.id} />
+          <ImpersonateButton
+            userId={impersonateTarget.id}
+            email={impersonateTarget.email}
+            disabledReason={disabledReason}
+          />
+        </>
       ) : null}
       {unipileConnectionId ? (
         <TestUnipileConnectionButton connectionId={unipileConnectionId} />

@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma, runInteractiveTransaction } from "@/lib/db";
 import { utcDateOnly } from "@/lib/dates";
 import { requestDrafts } from "@/inngest/client";
+import { activeBillingUserWhere } from "@/modules/billing/state";
 import { demoAiProvider, getAiProvider } from "@/modules/ai";
 import {
   chunk,
@@ -881,8 +882,10 @@ export async function getEvaluationSummary(userId: string, campaignId: string) {
 }
 
 export async function discoverAllActiveCampaigns() {
+  // Users on hold are skipped as if their campaigns were paused (spec 006, PAY-6).
+  const billing = await activeBillingUserWhere();
   const campaigns = await prisma.campaign.findMany({
-    where: { isActive: true },
+    where: { isActive: true, ...(billing ? { user: billing } : {}) },
     select: { id: true, userId: true, name: true },
   });
   const results = [];

@@ -58,6 +58,13 @@ Open http://localhost:3000, register, create an ICP campaign, then **Discover no
 | `SMTP_PORT` | No | `465` (implicit TLS, default); any other port uses STARTTLS |
 | `SMTP_USER` / `SMTP_PASS` | With `SMTP_HOST` | Resend: user `resend`, password = API key |
 | `EMAIL_FROM` | No | Defaults to `Prospect Ninja <no-reply@{AUTH_URL hostname}>`. The domain must be verified in Resend |
+| `BILLING_ENFORCED` | No | `true` turns on the payment firewall (spec 006). Off by default, and off whenever a `STRIPE_*` value below is missing: everyone is exempt and the app runs as before |
+| `STRIPE_SECRET_KEY` | With billing | Stripe secret key (`sk_test_…` in development). Server-only |
+| `STRIPE_WEBHOOK_SECRET` | With billing | Signing secret of the `/api/webhooks/stripe` endpoint (`whsec_…`) |
+| `STRIPE_PRICE_ID` | With billing | The AUD $99/month recurring price (`price_…`) |
+| `FREE_PERIOD_DAYS` | No | Free period for new users and at launch. Default `7` |
+| `PAYMENT_GRACE_DAYS` | No | Days a failed payment is tolerated before the hold. Default `30` |
+| `BILLING_LAUNCH_EMAILS_PER_DAY` | No | Launch emails sent per UTC day (Resend free tier: 100/day). Default `80` |
 | `HEYREACH_API_KEY` | No | Official send later; demo provider is used when empty |
 | `HEYREACH_API_BASE_URL` | No | Only when HeyReach is wired |
 
@@ -98,6 +105,17 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 - Email goes over SMTP through [Resend](https://resend.com) (free tier: 3,000/month, 100/day). Verify the `AUTH_URL` domain in Resend (SPF + DKIM) and **turn off click tracking** for it, otherwise the provider rewrites the reset link. A `*.vercel.app` domain can't be verified, so production needs a custom domain. Until a domain is verified, Resend only delivers to the account owner's own address.
 - Locally, leave `SMTP_HOST` empty and the reset link is printed in the `npm run dev` output.
 - Tests: `npm run test:password-reset`. See [`specs/005-password-reset.md`](specs/005-password-reset.md).
+
+## Billing (payment firewall)
+
+- Every user gets a **7-day free period** from sign-up, then pays **AUD $99/month** by card through Stripe Checkout. Cards never touch our servers. A **Free period: N days left** banner shows on every page, in amber from 2 days left.
+- When the free period ends without a card, the account is **on hold**: every page except `/billing` and `/settings` shows a hold screen, `/api/v1` answers `402 billing_required`, and scheduled discovery and draft jobs skip the user. Campaigns keep their active/paused setting and no data is lost. Adding a card lifts the hold as soon as Stripe's webhook arrives.
+- A paying user whose card fails keeps access for 30 days (with a warning banner), then is on hold. Users cancel themselves in the Stripe Customer Portal; access lasts to the end of the paid month.
+- Admins are exempt. In `/admin/user/{id}` the **Billing** panel extends the free period (+7/+14/+30 days, or any date up to a year; a past date ends it) and has **Deactivate user**, which puts the user on hold and unlinks their LinkedIn at Unipile. The user list has **Billing state**, **Free period ends** and **LinkedIn linked** columns, and filters such as *On hold + LinkedIn linked*.
+- Emails (reminder 2 days before the end, hold started, payment failed, grace ending, extension, launch) go out over the SMTP setup above, from the hourly `billing/sweep` Inngest job and the webhooks.
+- **Stripe setup:** create one Product with a recurring Price of AUD 99.00/month (`STRIPE_PRICE_ID`). Add a webhook endpoint `https://YOUR-DOMAIN/api/webhooks/stripe` for `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid` and `invoice.payment_failed` (`STRIPE_WEBHOOK_SECRET`). In the Customer Portal settings, allow card updates and invoices, and set cancellations to **at the end of the billing period**. In Billing → Revenue recovery, retry failed payments for **at least 30 days**, then **cancel the subscription**. Locally: `stripe listen --forward-to localhost:3000/api/webhooks/stripe`.
+- **Launch:** set the env vars above with `BILLING_ENFORCED=true`, deploy, then run `npm run billing:launch` once against production. Every existing user gets 7 days from that moment and a launch email; running it again does nothing.
+- Tests: `npm run test:billing` (Stripe and Unipile mocked). See [`specs/006-payment-firewall.md`](specs/006-payment-firewall.md).
 
 ## Deploy (Vercel)
 

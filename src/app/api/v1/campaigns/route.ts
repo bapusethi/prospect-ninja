@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { fromUnknownError, jsonError } from "@/lib/http";
+import { fromUnknownError } from "@/lib/http";
 import { getApiUser } from "@/lib/session";
 import {
   createCampaign,
@@ -8,18 +8,18 @@ import {
 import { campaignInputSchema } from "@/modules/campaigns/schema";
 
 export async function GET() {
-  const user = await getApiUser();
+  const { user, response } = await getApiUser();
   if (!user) {
-    return jsonError("Unauthorized.", 401);
+    return response;
   }
   const campaigns = await listCampaigns(user.id);
   return NextResponse.json({ campaigns });
 }
 
 export async function POST(request: Request) {
-  const user = await getApiUser();
+  const { user, response } = await getApiUser();
   if (!user) {
-    return jsonError("Unauthorized.", 401);
+    return response;
   }
   try {
     const body = campaignInputSchema.parse(await request.json());

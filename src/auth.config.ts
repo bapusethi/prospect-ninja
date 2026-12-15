@@ -17,6 +17,7 @@ const protectedPagePrefixes = [
   "/analytics",
   "/history",
   "/settings",
+  "/billing",
   "/connect-linkedin",
 ];
 

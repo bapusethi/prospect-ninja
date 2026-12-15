@@ -1,6 +1,6 @@
 # 006 — Payment firewall (7-day free period)
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Owner:**
 - **Created:** 2026-12-14
 - **Related:** product.md §3 (INV-1, INV-2, INV-10), §4.1 (AUTH-3, AUTH-5), §4.2 (CAMP-5, CAMP-6), §4.3 (DISC-7, DISC-9), §4.5 (AI-5), §4.6 (SEND-3, SEND-5, SEND-9), §4.7 (LINK-1–LINK-4), §4.10–4.11 (LEAD, LOUT), §7 (NFR-5); specs 001, 002, 005
@@ -73,8 +73,8 @@ On registration, `freePeriodEndsAt` MUST be set to registration time + **7 days*
 
 **Acceptance criteria**
 
-- [ ] Given a user who registers at 2026-12-20 10:00 UTC, then `freePeriodEndsAt` is 2026-12-27 10:00 UTC and their state is `free`.
-- [ ] Given that user at 2026-12-27 10:00 UTC with no card, then their state is `on_hold`.
+- [x] Given a user who registers at 2026-12-20 10:00 UTC, then `freePeriodEndsAt` is 2026-12-27 10:00 UTC and their state is `free`.
+- [x] Given that user at 2026-12-27 10:00 UTC with no card, then their state is `on_hold`.
 
 ### PAY-2 — Free period for existing users
 
@@ -84,9 +84,9 @@ Launch is the moment enforcement is turned on (PAY-11), not the moment the migra
 
 **Acceptance criteria**
 
-- [ ] Given a user created in 2025, when enforcement is turned on at time T, then their `freePeriodEndsAt` is T + 7 days.
-- [ ] Given a user created at T − 2 days, then their `freePeriodEndsAt` is also T + 7 days.
-- [ ] Every existing user receives the launch email (PAY-10) once.
+- [x] Given a user created in 2025, when enforcement is turned on at time T, then their `freePeriodEndsAt` is T + 7 days.
+- [x] Given a user created at T − 2 days, then their `freePeriodEndsAt` is also T + 7 days.
+- [x] Every existing user receives the launch email (PAY-10) once.
 
 ### PAY-3 — Adding a card and paying
 
@@ -98,10 +98,10 @@ A user in any state except `paid` MUST be able to add a card from the **Billing*
 
 **Acceptance criteria**
 
-- [ ] Given a `free` user on day 3, when they complete Checkout, then their state is `paid` and their first charge of AUD $99 is scheduled for day 7.
-- [ ] Given an `on_hold` user, when they complete Checkout, then they are charged AUD $99 at once, their state is `paid` as soon as the webhook arrives (PAY-9), and every gated action (PAY-5) works again without any further step.
-- [ ] Given a user who abandons Checkout, then nothing changes.
-- [ ] No card number, CVC or expiry is ever sent to or stored by our server.
+- [x] Given a `free` user on day 3, when they complete Checkout, then their state is `paid` and their first charge of AUD $99 is scheduled for day 7.
+- [x] Given an `on_hold` user, when they complete Checkout, then they are charged AUD $99 at once, their state is `paid` as soon as the webhook arrives (PAY-9), and every gated action (PAY-5) works again without any further step.
+- [x] Given a user who abandons Checkout, then nothing changes.
+- [x] No card number, CVC or expiry is ever sent to or stored by our server.
 
 ### PAY-4 — Manage and cancel
 
@@ -113,9 +113,9 @@ A `paid` user MUST be able to open the Stripe Customer Portal from `/billing` to
 
 **Acceptance criteria**
 
-- [ ] Given a paid user who cancels on day 10 of a billing month, then they keep full access until day 30 of that month, then are `on_hold`.
-- [ ] Given a `free` user with a card on file who cancels on day 4, then they are not charged and are `on_hold` from day 7.
-- [ ] Given a cancelled user, when they subscribe again, then they are charged at once and are `paid`.
+- [x] Given a paid user who cancels on day 10 of a billing month, then they keep full access until day 30 of that month, then are `on_hold`.
+- [x] Given a `free` user with a card on file who cancels on day 4, then they are not charged and are `on_hold` from day 7.
+- [x] Given a cancelled user, when they subscribe again, then they are charged at once and are `paid`.
 
 ### PAY-5 — Banners and the hold screen
 
@@ -132,10 +132,10 @@ Banners and the hold screen MUST stack with the impersonation banner (spec 002) 
 
 **Acceptance criteria**
 
-- [ ] Given a `free` user with 5 days left, then the banner shows "5 days left" in the neutral colour; with 1 day left, in the warning colour.
-- [ ] Given a `past_due` user whose first charge failed on 1 March, then the banner says to update the card by 31 March.
-- [ ] Given an `on_hold` user, when they open `/dashboard`, `/leads` or `/drafts`, then they see the hold screen; `/billing` and `/settings` load normally.
-- [ ] Given an admin impersonating an `on_hold` user, then they see the hold screen and the impersonation banner.
+- [x] Given a `free` user with 5 days left, then the banner shows "5 days left" in the neutral colour; with 1 day left, in the warning colour.
+- [x] Given a `past_due` user whose first charge failed on 1 March, then the banner says to update the card by 31 March.
+- [x] Given an `on_hold` user, when they open `/dashboard`, `/leads` or `/drafts`, then they see the hold screen; `/billing` and `/settings` load normally.
+- [x] Given an admin impersonating an `on_hold` user, then they see the hold screen and the impersonation banner.
 
 ### PAY-6 — What a hold blocks
 
@@ -160,12 +160,12 @@ Admins impersonating a held user get exactly the same responses (no bypass). To 
 
 **Acceptance criteria**
 
-- [ ] Given an `on_hold` user with 2 active campaigns, when the 08:00 UTC discovery runs, then no `DiscoveryRun` is created for them and no Unipile or AI call is made.
-- [ ] Given an `on_hold` user, `GET /api/v1/leads`, `GET /api/v1/leads/export`, `POST /api/v1/messages/:id/approve` and `POST /api/v1/campaigns/:id/discover` each return 402 `billing_required` and write nothing (no audit event, no approval usage).
-- [ ] Given a `prospect/draft.requested` event queued before the hold, when it runs after the hold starts, then it exits with no AI call.
-- [ ] Given an admin impersonating an `on_hold` user, when they call any blocked route, then they get 402 too.
-- [ ] Given campaign A active and B paused by the user, when the hold starts and is then lifted, then A runs and B is still paused.
-- [ ] Given an `on_hold` user who pays, then the next scheduled discovery runs their active campaigns normally.
+- [x] Given an `on_hold` user with 2 active campaigns, when the 08:00 UTC discovery runs, then no `DiscoveryRun` is created for them and no Unipile or AI call is made.
+- [x] Given an `on_hold` user, `GET /api/v1/leads`, `GET /api/v1/leads/export`, `POST /api/v1/messages/:id/approve` and `POST /api/v1/campaigns/:id/discover` each return 402 `billing_required` and write nothing (no audit event, no approval usage).
+- [x] Given a `prospect/draft.requested` event queued before the hold, when it runs after the hold starts, then it exits with no AI call.
+- [x] Given an admin impersonating an `on_hold` user, when they call any blocked route, then they get 402 too.
+- [x] Given campaign A active and B paused by the user, when the hold starts and is then lifted, then A runs and B is still paused.
+- [x] Given an `on_hold` user who pays, then the next scheduled discovery runs their active campaigns normally.
 
 ### PAY-7 — Admin: deactivate user (unlink Unipile)
 
@@ -185,11 +185,11 @@ Rules:
 
 **Acceptance criteria**
 
-- [ ] Given an `on_hold` user with a live Unipile link, when an admin clicks **Deactivate user**, then `DELETE /accounts/{id}` is called at Unipile, the connection is *not connected* with the admin message, and a `user_deactivated` event exists.
-- [ ] Given a `free` user, when deactivated, then they are `on_hold` immediately and unlinked.
-- [ ] Given a `paid` user, then deactivate returns 409 and nothing changes.
-- [ ] Given Unipile returns 500, then the API returns 502 and neither the connection nor the free period changes.
-- [ ] Given a deactivated user who later pays, then they can link LinkedIn again from Settings.
+- [x] Given an `on_hold` user with a live Unipile link, when an admin clicks **Deactivate user**, then `DELETE /accounts/{id}` is called at Unipile, the connection is *not connected* with the admin message, and a `user_deactivated` event exists.
+- [x] Given a `free` user, when deactivated, then they are `on_hold` immediately and unlinked.
+- [x] Given a `paid` user, then deactivate returns 409 and nothing changes.
+- [x] Given Unipile returns 500, then the API returns 502 and neither the connection nor the free period changes.
+- [x] Given a deactivated user who later pays, then they can link LinkedIn again from Settings.
 
 ### PAY-8 — Admin: extend or end the free period
 
@@ -214,11 +214,11 @@ The `/admin` user list MUST show **Billing state**, **Free period ends** and **L
 
 **Acceptance criteria**
 
-- [ ] Given an `on_hold` user whose period ended 3 days ago, when an admin clicks **+7 days**, then `freePeriodEndsAt` is now + 7 days, the state is `free`, and a `free_period_changed` event with the admin's ID and note exists.
-- [ ] Given a `free` user with 2 days left, when an admin clicks **+14 days**, then they have 16 days left.
-- [ ] Given **Set date** to yesterday for a `free` user, then they are `on_hold` immediately and their Unipile link is untouched.
-- [ ] Given **Set date** more than 365 days ahead, then 400 and nothing changes.
-- [ ] Given a non-admin, when they call the admin billing API, then they get 404.
+- [x] Given an `on_hold` user whose period ended 3 days ago, when an admin clicks **+7 days**, then `freePeriodEndsAt` is now + 7 days, the state is `free`, and a `free_period_changed` event with the admin's ID and note exists.
+- [x] Given a `free` user with 2 days left, when an admin clicks **+14 days**, then they have 16 days left.
+- [x] Given **Set date** to yesterday for a `free` user, then they are `on_hold` immediately and their Unipile link is untouched.
+- [x] Given **Set date** more than 365 days ahead, then 400 and nothing changes.
+- [x] Given a non-admin, when they call the admin billing API, then they get 404.
 
 ### PAY-9 — Stripe webhooks are the source of truth
 
@@ -238,10 +238,10 @@ Stripe's own retry settings MUST be configured to keep retrying for at least 30 
 
 **Acceptance criteria**
 
-- [ ] Given an unsigned or wrongly signed request, then 400 and nothing changes.
-- [ ] Given the same event delivered twice, then it is applied once.
-- [ ] Given a charge that fails on day 0 and is never fixed, then the user is `paid` (with the warning banner) until day 30 and `on_hold` from day 30, even if Stripe still says `past_due`.
-- [ ] Given a charge that fails and then succeeds on day 12, then `pastDueSince` is cleared and the banner disappears.
+- [x] Given an unsigned or wrongly signed request, then 400 and nothing changes.
+- [x] Given the same event delivered twice, then it is applied once.
+- [x] Given a charge that fails on day 0 and is never fixed, then the user is `paid` (with the warning banner) until day 30 and `on_hold` from day 30, even if Stripe still says `past_due`.
+- [x] Given a charge that fails and then succeeds on day 12, then `pastDueSince` is cleared and the banner disappears.
 
 ### PAY-10 — Billing job and emails
 
@@ -257,9 +257,9 @@ Each send MUST be recorded as a `BillingEvent` so the job never repeats it. Emai
 
 **Acceptance criteria**
 
-- [ ] Given the job runs every hour for a whole free period, then the user gets exactly one reminder and one hold email.
-- [ ] Given the job is down for a day, then the user is still `on_hold` on time.
-- [ ] Given an admin extends a user who already got a reminder, then they get a new reminder before the new end.
+- [x] Given the job runs every hour for a whole free period, then the user gets exactly one reminder and one hold email.
+- [x] Given the job is down for a day, then the user is still `on_hold` on time.
+- [x] Given an admin extends a user who already got a reminder, then they get a new reminder before the new end.
 
 ### PAY-11 — Enforcement switch and demo mode
 
@@ -269,8 +269,8 @@ Turning enforcement on the first time MUST run the PAY-2 backfill exactly once (
 
 **Acceptance criteria**
 
-- [ ] Given `BILLING_ENFORCED` unset, then no user is ever blocked and `/billing` says billing is not enabled.
-- [ ] Given `billing:launch` run twice, then the second run changes nothing and sends no email.
+- [x] Given `BILLING_ENFORCED` unset, then no user is ever blocked and `/billing` says billing is not enabled.
+- [x] Given `billing:launch` run twice, then the second run changes nothing and sends no email.
 
 ## 6. Invariants touched
 
@@ -285,7 +285,7 @@ Turning enforcement on the first time MUST run the PAY-2 backfill exactly once (
 
 ### Data model
 
-Migration: `20261214_payment_firewall`.
+Migration: `0015_payment_firewall` (numbered like the earlier migrations).
 
 ```prisma
 model User {
@@ -382,17 +382,18 @@ All blocked `/api/v1` routes return 402 `billing_required` (PAY-6).
 
 ## 8. Tasks
 
-- [ ] Migration + Prisma model changes
-- [ ] `billing/state.ts` with unit tests for every row of the state table and the 30-day grace
-- [ ] Billing gate in `getApiUser` / app layout with allow-list; 402 mapping in `lib/http.ts`; discovery and draft jobs
-- [ ] Stripe product/price setup, Checkout, Portal, webhook route
-- [ ] Registration sets `freePeriodEndsAt`
-- [ ] `billing:launch` script (PAY-2, PAY-11)
-- [ ] `billing/sweep` Inngest function + email templates
-- [ ] `/billing` page, banner, hold screen
-- [ ] Admin Billing panel: change free period, Deactivate user; user list columns and filters
-- [ ] `scripts/test-billing.ts` (`npm run test:billing`) covering PAY-1 – PAY-11, with Stripe and Unipile mocked
-- [ ] README env table; `product.md` (new §4.x `PAY`, INV-11, API table) once implemented
+- [x] Migration + Prisma model changes
+- [x] `billing/state.ts` with unit tests for every row of the state table and the 30-day grace
+- [x] Billing gate in `getApiUser` / app layout with allow-list; 402 mapping in `lib/http.ts`; discovery and draft jobs
+- [x] Checkout, Portal, webhook route
+- [ ] Stripe dashboard setup (manual, see README "Billing"): Product + AUD $99/month Price, webhook endpoint, Portal *cancel at period end*, retries ≥ 30 days then cancel
+- [x] Registration sets `freePeriodEndsAt`
+- [x] `billing:launch` script (PAY-2, PAY-11)
+- [x] `billing/sweep` Inngest function + email templates
+- [x] `/billing` page, banner, hold screen
+- [x] Admin Billing panel: change free period, Deactivate user; user list columns and filters
+- [x] `scripts/test-billing.ts` (`npm run test:billing`) covering PAY-1 – PAY-11, with Stripe and Unipile mocked
+- [x] README env table; `product.md` (new §4.x `PAY`, INV-11, API table) once implemented
 
 ## 9. Resolved questions
 
@@ -404,7 +405,24 @@ All blocked `/api/v1` routes return 402 `billing_required` (PAY-6).
 - **Q6. Leads CRM on hold.** Not usable: the whole app except Billing and Settings is closed after the free period without payment (PAY-6).
 - **Q7. Admin impersonating a held user.** No bypass; same hold screen and 402 responses (PAY-6).
 
-## 10. Changelog
+## 10. Implementation notes
+
+Where the code differs from, or adds to, §7:
+
+- **Allow-list.** `getApiUser(options)` returns `{ user, response }`; every `/api/v1` handler returns `response` (401 or 402) when `user` is null. The billing check runs in `apiBillingGate` (`src/modules/billing/gate.ts`). Only the billing routes and the Settings integration routes (`GET/POST /integrations`, `GET/DELETE /integrations/unipile`) pass `allowOnHold: true`; `scripts/test-billing.ts` fails if any other route does, or if a handler skips `getApiUser()`.
+- **Pages.** Next.js layouts don't know their path, so the allow-list is structural: every app page except `/billing` and `/settings` moved into the `src/app/(main)/(app)/(gated)/` route group (URLs unchanged), whose layout renders the hold screen instead of the page. `requireUser()` in gated pages also redirects to `/billing` on hold, for client navigations that don't re-render the layout.
+- **402 in the UI.** `BillingHoldListener` (in the app layout) watches `fetch`: a 402 `billing_required` from `/api/v1` reloads the page, which then shows the hold screen, and the caller never sees an error.
+- **Checkout trial minimum.** Stripe Checkout refuses a `trial_end` under 48 hours away. With less time left, the session asks for 48 h + 1 h and the `checkout.session.completed` handler moves the subscription's `trial_end` back to `freePeriodEndsAt`.
+- **Webhook ordering.** `checkout.session.completed` reads the subscription from Stripe, so the state is right even when `customer.subscription.created` arrives first (before the customer is linked). Subscription events for an older subscription are ignored unless it has ended.
+- **`pastDueSince`** is also set (if empty) by `invoice.payment_failed`, the first failed charge. The payment-failed email goes once per failed-payment episode, not on every Stripe retry.
+- **Email dedupe.** Email sends are claimed as a `BillingEvent` with a unique `externalId` key (`reminder:{user}:{end}`, `hold:{user}:{end}:{subscription}`, `grace_ending:{user}:{pastDueSince}`, `launch:{user}`, `payment_failed:{user}:{pastDueSince}`) before sending and released if the send fails. The extension email is not deduped (the `free_period_changed` event records it).
+- **Launch emails** go out from `billing/sweep` (`billing:launch` triggers it through the `billing/sweep.requested` event), capped by `BILLING_LAUNCH_EMAILS_PER_DAY` (default 80) for Resend's 100/day.
+- **Before launch** (enforced, `enforcedFrom` null), a user with no `freePeriodEndsAt` is `free` with no end.
+- **Deactivate** keeps a `freePeriodEndsAt` that is already in the past (instead of moving it to now), so the hold and its email don't restart.
+- **Stripe client** is `fetch` against the REST API (no new npm dependency).
+
+## 11. Changelog
 
 - 2026-12-14 — Draft created.
 - 2026-12-14 — Open questions resolved: AUD $99/month; charge at end of free period; manual Unipile unlink via Deactivate user; 30-day grace for failed payments and self-service cancel; Set date up to a year or in the past; whole app (incl. CRM) closed on hold; no impersonation bypass. Status → Approved.
+- 2026-12-15 — Implemented (see §10). Acceptance criteria verified by `npm run test:billing`, plus a manual HTTP check of the hold screen, 402s and a signed webhook. Status → Implemented.

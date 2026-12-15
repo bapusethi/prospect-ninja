@@ -22,6 +22,17 @@ model User {
   /// Bumped on password reset; JWTs carrying an older value are rejected (spec 005, PWR-7).
   sessionVersion Int      @default(0)
 
+  /// End of the free period (spec 006, PAY-1/PAY-2/PAY-8). Null only before billing launch.
+  freePeriodEndsAt     DateTime?
+  stripeCustomerId     String?   @unique
+  stripeSubscriptionId String?   @unique
+  /// trialing | active | past_due | unpaid | canceled | incomplete | incomplete_expired
+  subscriptionStatus   String?
+  cancelAtPeriodEnd    Boolean   @default(false)
+  currentPeriodEnd     DateTime?
+  /// First failed charge not yet recovered; the 30-day grace runs from here (PAY-9).
+  pastDueSince         DateTime?
+
   campaigns            Campaign[]
   connections          IntegrationConnection[]
   prospects            Prospect[]
@@ -35,6 +46,7 @@ model User {
   aiScoringBatches     AiScoringBatch[]
   systemPromptVersions SystemPromptVersion[]
   passwordResetTokens  PasswordResetToken[]
+  billingEvents        BillingEvent[]
 }
 
 model Campaign {
@@ -420,4 +432,33 @@ model PasswordResetToken {
   ip        String?
 
   @@index([userId, createdAt])
+}
+
+/// Spec 006: billing history per user. Admin changes, emails sent (so the sweep
+/// never repeats one) and processed Stripe events (idempotency, PAY-9).
+model BillingEvent {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// free_period_changed | user_deactivated | reminder_sent | hold_email_sent |
+  /// grace_ending_sent | payment_failed_sent | launch_email_sent | stripe_event
+  type        String
+  /// Admin who made the change (free_period_changed, user_deactivated).
+  actorUserId String?
+  oldEndsAt   DateTime?
+  newEndsAt   DateTime?
+  note        String?
+  /// Stripe event ID (PAY-9), or the dedupe key of an email ("reminder:{userId}:{end}").
+  externalId  String?   @unique
+  data        Json?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, type, createdAt])
+}
+
+/// Spec 006: one row (id 1).
+model BillingSettings {
+  id           Int       @id @default(1)
+  /// Set once by billing:launch (PAY-2, PAY-11).
+  enforcedFrom DateTime?
 }

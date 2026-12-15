@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { DAY_MS, freePeriodDays } from "@/modules/billing/config";
 import { ensureDefaultConnection } from "@/modules/integrations/service";
 
 export const registerSchema = z.object({
@@ -23,6 +24,8 @@ export async function registerUser(input: unknown) {
       name: data.name,
       email: data.email,
       passwordHash,
+      // Spec 006, PAY-1: 7 days free from sign-up.
+      freePeriodEndsAt: new Date(Date.now() + freePeriodDays() * DAY_MS),
     },
   });
   await ensureDefaultConnection(user.id);

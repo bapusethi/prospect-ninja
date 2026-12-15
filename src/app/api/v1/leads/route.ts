@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { fromUnknownError, jsonError } from "@/lib/http";
+import { fromUnknownError } from "@/lib/http";
 import { getApiUser } from "@/lib/session";
 import { createLead, listLeads } from "@/modules/leads/service";
 
 export async function GET(request: Request) {
-  const user = await getApiUser();
+  const { user, response } = await getApiUser();
   if (!user) {
-    return jsonError("Unauthorized.", 401);
+    return response;
   }
   try {
     const url = new URL(request.url);
@@ -18,9 +18,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const user = await getApiUser();
+  const { user, response } = await getApiUser();
   if (!user) {
-    return jsonError("Unauthorized.", 401);
+    return response;
   }
   try {
     const lead = await createLead(user.id, await request.json());

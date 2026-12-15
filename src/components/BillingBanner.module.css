@@ -1,0 +1,28 @@
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+
+.neutral {
+  background: var(--info-soft);
+  color: var(--brand-ink);
+  border: 1px solid #bfdbfe;
+}
+
+.warn {
+  background: var(--warn-soft);
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.link {
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
+}

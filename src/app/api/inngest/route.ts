@@ -1,5 +1,6 @@
 import { serve } from "inngest/next";
 import { inngest } from "@/inngest/client";
+import { billingFunctions } from "@/inngest/functions/billing";
 import { discoverFunctions } from "@/inngest/functions/discover";
 import { draftFunctions } from "@/inngest/functions/generateDrafts";
 
@@ -7,5 +8,5 @@ import { draftFunctions } from "@/inngest/functions/generateDrafts";
 // INNGEST_SIGNING_KEY in production; no session auth applies here.
 export const { GET, POST, PUT } = serve({
   client: inngest,
-  functions: [...discoverFunctions, ...draftFunctions],
+  functions: [...discoverFunctions, ...draftFunctions, ...billingFunctions],
 });
