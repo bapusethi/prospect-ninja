@@ -61,8 +61,8 @@ function LineChart({
             role="img"
             aria-label={title}
           >
-            <path d={area} fill={color} opacity="0.12" />
-            <path d={line} fill="none" stroke={color} strokeWidth="2.25" />
+            <path d={area} style={{ fill: color }} opacity="0.12" />
+            <path d={line} fill="none" style={{ stroke: color }} strokeWidth="2.25" />
             {coords.map((c) =>
               c.count > 0 ? (
                 <circle
@@ -70,7 +70,7 @@ function LineChart({
                   cx={c.x}
                   cy={c.y}
                   r="3"
-                  fill={color}
+                  style={{ fill: color }}
                 >
                   <title>
                     {c.date}: {c.count}
@@ -154,19 +154,19 @@ export function AnalyticsCharts({ series }: { series: AnalyticsSeries }) {
         title="Campaign activity"
         subtitle={`Campaigns created · last ${series.days} days`}
         points={series.campaignsCreated}
-        color="#ea5202"
+        color="var(--chart-1)"
       />
       <LineChart
         title="Prospect discovery"
         subtitle={`Prospects discovered · last ${series.days} days`}
         points={series.prospectsDiscovered}
-        color="#2c965d"
+        color="var(--chart-2)"
       />
       <LineChart
         title="Message generation"
         subtitle={`AI drafts generated · last ${series.days} days`}
         points={series.messagesGenerated}
-        color="#305880"
+        color="var(--chart-3)"
       />
       <StatusBars rows={series.statusDistribution} />
     </div>

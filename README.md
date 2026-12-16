@@ -66,6 +66,7 @@ Open http://localhost:3000, register, create an ICP campaign, then **Discover no
 | `PAYMENT_GRACE_DAYS` | No | Days a failed payment is tolerated before the hold. Default `30` |
 | `HEYREACH_API_KEY` | No | Official send later; demo provider is used when empty |
 | `HEYREACH_API_BASE_URL` | No | Only when HeyReach is wired |
+| `APP_THEME` | No | Colour theme: `ember` (default), `mono`, `paper`, `ink` (dark) or `slate`. Restart the dev server or redeploy after changing it. Compare them at `/theme-preview` |
 
 Never put API keys in client components. Do not commit `.env` or `.env.local`.
 

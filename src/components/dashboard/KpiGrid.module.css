@@ -21,7 +21,7 @@
 }
 
 .card:hover {
-  background: oklch(99.4% 0.002 250);
+  background: var(--row-hover);
 }
 
 .top {

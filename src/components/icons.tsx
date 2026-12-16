@@ -242,15 +242,15 @@ export function IconNinjaMark(props: IconProps) {
       aria-hidden
       {...props}
     >
-      <rect width="32" height="32" rx="8" fill="#ea5202" />
+      <rect width="32" height="32" rx="8" style={{ fill: "var(--brand)" }} />
       <path
         d="M8 14c2.5-4 13.5-4 16 0M10 18.5c1.8 2.8 10.2 2.8 12 0"
-        stroke="white"
+        style={{ stroke: "var(--on-brand)" }}
         strokeWidth="2"
         strokeLinecap="round"
       />
-      <circle cx="12.5" cy="14.5" r="1.2" fill="white" />
-      <circle cx="19.5" cy="14.5" r="1.2" fill="white" />
+      <circle cx="12.5" cy="14.5" r="1.2" style={{ fill: "var(--on-brand)" }} />
+      <circle cx="19.5" cy="14.5" r="1.2" style={{ fill: "var(--on-brand)" }} />
     </svg>
   );
 }

@@ -4,7 +4,7 @@
   place-items: center;
   padding: 24px;
   background:
-    radial-gradient(900px 320px at 10% -10%, oklch(64% 0.2 40 / 0.1), transparent 55%),
+    radial-gradient(900px 320px at 10% -10%, color-mix(in oklch, var(--brand) 10%, transparent), transparent 55%),
     var(--bg);
 }
 

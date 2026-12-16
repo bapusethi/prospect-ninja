@@ -1,8 +1,15 @@
-:root {
-  /* Warm-orange-on-slate theme: charcoal sidebar, near-white canvas, one accent. */
+/*
+ * ember (default): warm orange on slate, charcoal sidebar. Every [data-theme]
+ * starts from these values, so a nested theme (in /theme-preview) never
+ * inherits its parent's.
+ */
+:root,
+[data-theme] {
+  color-scheme: light;
   --bg: oklch(98.4% 0.002 250);
   --bg-elevated: oklch(96% 0.003 250);
   --surface: #ffffff;
+  --row-hover: oklch(99.2% 0.002 250);
   --text: oklch(20% 0.02 250);
   --text-secondary: oklch(34% 0.02 250);
   --muted: oklch(50% 0.02 250);
@@ -12,12 +19,18 @@
   --brand-hover: oklch(58% 0.19 40);
   --brand-soft: oklch(95% 0.025 40);
   --brand-ink: oklch(30% 0.08 40);
+  --on-brand: #ffffff;
+  --button-primary: var(--brand);
+  --button-primary-hover: var(--brand-hover);
+  --on-button-primary: #ffffff;
+  --shadow-button: 0 1px 2px oklch(64% 0.2 40 / 0.25);
   --sidebar: oklch(19% 0.008 250);
   --sidebar-hover: oklch(25% 0.02 250);
   --sidebar-active: oklch(28% 0.025 250);
   --sidebar-text: oklch(90% 0.01 85);
   --sidebar-muted: oklch(62% 0.015 250);
   --sidebar-border: oklch(30% 0.025 250);
+  --sidebar-strong: #ffffff;
   --success: oklch(50% 0.12 155);
   --success-soft: oklch(96% 0.03 155);
   --danger: oklch(52% 0.2 27);
@@ -26,6 +39,10 @@
   --warn-soft: oklch(96.5% 0.045 85);
   --info: oklch(45% 0.08 250);
   --info-soft: oklch(95.5% 0.012 250);
+  --chart-1: var(--brand);
+  --chart-2: oklch(60% 0.13 155);
+  --chart-3: oklch(45% 0.08 250);
+  --overlay: oklch(20% 0.02 250 / 0.45);
   --shadow: 0 1px 0 oklch(20% 0.02 250 / 0.06), 0 8px 24px -12px oklch(20% 0.02 250 / 0.18);
   --shadow-sm: 0 1px 0 oklch(20% 0.02 250 / 0.05);
   --radius: 8px;
@@ -37,6 +54,155 @@
   --font: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, monospace;
+}
+
+/*
+ * Other themes override only what differs from ember. Pick one with the
+ * APP_THEME env var (see README); /theme-preview shows them all.
+ */
+
+/* mono: monochrome, light sidebar, black buttons, orange only as an accent. */
+[data-theme="mono"] {
+  --bg: #ffffff;
+  --bg-elevated: #f4f4f5;
+  --surface: #ffffff;
+  --row-hover: #fafafa;
+  --text: #111113;
+  --text-secondary: #3f3f46;
+  --muted: #6b6b70;
+  --border: #ececee;
+  --border-strong: #dcdce0;
+  --brand: oklch(64% 0.2 40);
+  --brand-soft: #f4f4f5;
+  --brand-ink: #111113;
+  --button-primary: #111113;
+  --button-primary-hover: #2a2a2e;
+  --shadow-button: none;
+  --sidebar: #f7f7f8;
+  --sidebar-hover: #ededef;
+  --sidebar-active: #e7e7ea;
+  --sidebar-text: #3f3f46;
+  --sidebar-muted: #8a8a90;
+  --sidebar-border: #e4e4e7;
+  --sidebar-strong: #111113;
+  --info: #52525b;
+  --info-soft: #f4f4f5;
+  --chart-2: #71717a;
+  --chart-3: #111113;
+  --overlay: rgb(17 17 19 / 0.35);
+  --shadow: none;
+  --shadow-sm: none;
+}
+
+/* paper: warm stone neutrals, terracotta accent, serif headings. */
+[data-theme="paper"] {
+  --bg: #fafaf9;
+  --bg-elevated: #f2f0ee;
+  --surface: #ffffff;
+  --row-hover: #fcfbfa;
+  --text: #1c1917;
+  --text-secondary: #44403c;
+  --muted: #78716c;
+  --border: #e7e5e4;
+  --border-strong: #d6d3d1;
+  --brand: #c2410c;
+  --brand-hover: #9a3412;
+  --brand-soft: #fbefe8;
+  --brand-ink: #7c2d12;
+  --shadow-button: none;
+  --sidebar: #f5f3f1;
+  --sidebar-hover: #ebe8e5;
+  --sidebar-active: #e7e2dd;
+  --sidebar-text: #44403c;
+  --sidebar-muted: #8f8882;
+  --sidebar-border: #e2ddd8;
+  --sidebar-strong: #1c1917;
+  --success: #3f6212;
+  --success-soft: #f1f5e6;
+  --warn: #92600e;
+  --warn-soft: #fbf3e2;
+  --info: #57534e;
+  --info-soft: #f2f0ee;
+  --chart-2: #65a30d;
+  --chart-3: #57534e;
+  --overlay: rgb(28 25 23 / 0.35);
+  --shadow: 0 1px 2px rgb(28 25 23 / 0.04);
+  --shadow-sm: none;
+  --radius: 6px;
+  --radius-sm: 5px;
+  --font-display: var(--font-fraunces), Georgia, serif;
+}
+
+/* ink: dark mode. */
+[data-theme="ink"] {
+  color-scheme: dark;
+  --bg: #0b0c0e;
+  --bg-elevated: #1a1b20;
+  --surface: #131418;
+  --row-hover: #17181d;
+  --text: #ececef;
+  --text-secondary: #c4c4cc;
+  --muted: #8b8b95;
+  --border: rgb(255 255 255 / 0.08);
+  --border-strong: rgb(255 255 255 / 0.14);
+  --brand: oklch(68% 0.19 42);
+  --brand-hover: oklch(62% 0.19 40);
+  --brand-soft: oklch(68% 0.19 42 / 0.14);
+  --brand-ink: oklch(82% 0.11 50);
+  --shadow-button: none;
+  --sidebar: #0f1013;
+  --sidebar-hover: #191a1f;
+  --sidebar-active: #1f2026;
+  --sidebar-text: #c4c4cc;
+  --sidebar-muted: #6e6e78;
+  --sidebar-border: rgb(255 255 255 / 0.07);
+  --sidebar-strong: #ffffff;
+  --success: oklch(74% 0.14 155);
+  --success-soft: oklch(74% 0.14 155 / 0.12);
+  --danger: oklch(70% 0.17 25);
+  --danger-soft: oklch(70% 0.17 25 / 0.12);
+  --warn: oklch(80% 0.13 80);
+  --warn-soft: oklch(80% 0.13 80 / 0.1);
+  --info: #a1a1aa;
+  --info-soft: rgb(255 255 255 / 0.05);
+  --chart-2: oklch(74% 0.14 155);
+  --chart-3: #a1a1aa;
+  --overlay: rgb(0 0 0 / 0.6);
+  --shadow: 0 1px 0 rgb(255 255 255 / 0.03);
+  --shadow-sm: none;
+}
+
+/* slate: familiar SaaS, white everywhere, one indigo accent. */
+[data-theme="slate"] {
+  --bg: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --surface: #ffffff;
+  --row-hover: #f8fafc;
+  --text: #0f172a;
+  --text-secondary: #334155;
+  --muted: #64748b;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --brand: #4f46e5;
+  --brand-hover: #4338ca;
+  --brand-soft: #eef2ff;
+  --brand-ink: #3730a3;
+  --shadow-button: 0 1px 2px rgb(79 70 229 / 0.2);
+  --sidebar: #ffffff;
+  --sidebar-hover: #f1f5f9;
+  --sidebar-active: #eef2ff;
+  --sidebar-text: #475569;
+  --sidebar-muted: #94a3b8;
+  --sidebar-border: #e2e8f0;
+  --sidebar-strong: #0f172a;
+  --info: #475569;
+  --info-soft: #f1f5f9;
+  --chart-2: #0d9488;
+  --chart-3: #64748b;
+  --overlay: rgb(15 23 42 / 0.35);
+  --shadow: 0 1px 2px rgb(15 23 42 / 0.05);
+  --shadow-sm: none;
+  --font-display: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
 }
 
 html,

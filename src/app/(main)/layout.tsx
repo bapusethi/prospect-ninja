@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans, Space_Grotesk } from "next/font/google";
+import { Fraunces, IBM_Plex_Mono, IBM_Plex_Sans, Space_Grotesk } from "next/font/google";
+import { appTheme } from "@/lib/theme";
 import "./globals.css";
 
 const plexSans = IBM_Plex_Sans({
@@ -12,6 +13,14 @@ const plexMono = IBM_Plex_Mono({
   variable: "--font-plex-mono",
   subsets: ["latin"],
   weight: ["400", "500"],
+});
+
+// Headings in the "paper" theme only, so not preloaded.
+const fraunces = Fraunces({
+  variable: "--font-fraunces",
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  preload: false,
 });
 
 const spaceGrotesk = Space_Grotesk({
@@ -35,7 +44,8 @@ export default function RootLayout({
     // The font variables go on <html>: globals.css reads them in :root.
     <html
       lang="en"
-      className={`${plexSans.variable} ${plexMono.variable} ${spaceGrotesk.variable}`}
+      data-theme={appTheme()}
+      className={`${plexSans.variable} ${plexMono.variable} ${spaceGrotesk.variable} ${fraunces.variable}`}
       suppressHydrationWarning
     >
       <body suppressHydrationWarning>
