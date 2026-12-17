@@ -46,10 +46,12 @@ Prefix: `JDG` (judge).
 `src/modules/ai/judge.ts` MUST hold everything about the judge: the rubric items and their default weights, the judge's system prompt, the JSON schema for its output, the checks done in code, and the scoring maths. It MUST export:
 
 ```ts
-judgeConnectionNote(input: {
+judgeConnectionNotes(input: {
   context: DraftContext;      // prospect profile, recent posts and campaign, the same as drafting uses
-  message: string;            // the draft to judge
-}): Promise<Judgement>
+  messages: string[];         // the batch of drafts to judge (1–5)
+}): Promise<JudgeResult[]>    // one per message, in the same order
+
+type JudgeResult = { judgement: Judgement } | { judgeError: string }
 
 scoreJudgement(judgement: Judgement, weights: Weights): Score   // pure; also runs in the browser
 DEFAULT_WEIGHTS: Weights                                          // every item 1
@@ -59,8 +61,25 @@ The judge MUST see the same facts the drafter saw (`buildFactPack(context)`), so
 
 **Acceptance criteria**
 
-- [ ] Given a prospect, a campaign and a message, when `judgeConnectionNote` runs, then it returns a value for every rubric item and the reason for each.
+- [ ] Given a prospect, a campaign and 3 messages, when `judgeConnectionNotes` runs, then it returns 3 results in the same order, each with a value for every rubric item and the reason for each.
 - [ ] Changing the rubric's items, anchors or default weights means editing only `judge.ts`.
+
+### JDG-1a — The whole batch in one judge call
+
+`judgeConnectionNotes` MUST judge every draft in the batch with a single LLM call. The call holds the fact pack once and lists the drafts with ids (`d1`, `d2`, …). The judge returns one judgement per id.
+
+- The code checks (gates, C5, P1, the P2 word list) MUST still run on each draft separately, in code. Gated drafts are left out of the call; if every draft is gated, no call is made.
+- The judge prompt MUST tell the judge to rate each draft on its own against the rubric, and never to compare drafts with each other or rank them.
+- Code MUST check that the response has exactly one judgement for each id sent. A draft whose id is missing or repeated is "Not scored". The others keep their judgements.
+- Each quote MUST be a substring of the draft it is scored for, not of another draft in the batch (JDG-3).
+- In compare mode, each prompt's batch is judged in its own call, so one batch never affects how the other is scored.
+
+**Acceptance criteria**
+
+- [ ] Given 3 drafts, none gated, then exactly one judge call is made.
+- [ ] Given 3 drafts where #2 is over 300 characters, then one judge call is made with `d1` and `d3` only, and #2 is gated G1.
+- [ ] Given a response with judgements for `d1` and `d3` but not `d2`, then #2 is "Not scored" and #1 and #3 are scored.
+- [ ] Given a C1 quote for `d1` that appears only in `d2`, then C1 for #1 is 0.
 
 ### JDG-2 — Hard gates
 
@@ -93,7 +112,7 @@ The LLM MAY give values between the anchors (for example 0.75). Code clamps ever
 
 **Acceptance criteria**
 
-- [ ] Given a quote from the LLM that is not a substring of the message, then that item's value is 0 and the breakdown says so (the judge can't cite words that aren't there).
+- [ ] Given a quote from the LLM that is not a substring of the draft it is scored for, then that item's value is 0 and the breakdown says so (the judge can't cite words that aren't there).
 - [ ] Given a 299-character message, C5 is 1.0; given 300 characters, C5 is 0.75.
 
 ### JDG-4 — Rubric items that take points away (−1 to 0 each)
@@ -132,26 +151,26 @@ A weight MUST be a number from 0 to 5, in steps of 0.1. Setting a weight to 0 tu
 
 `Judgement` MUST contain: `gate` (`null`, `G1`, `G2` or `G4`, with the reason); `length`; for each item its value, quote (where there is one) and one-sentence reason; the penalties found, with what matched; the judge's provider and model; and latency. It MUST NOT contain weights; `Score` adds them.
 
-The LLM call MUST use structured output (JSON schema, as drafting does) with temperature 0. If the judge call fails or its output doesn't parse, the draft MUST still be shown, with "Not scored: <error>". It is left out of the batch statistics; a failed judge MUST NOT count as any score.
+The LLM call MUST use structured output (JSON schema, as drafting does) with temperature 0. If the judge call fails or its output doesn't parse, every draft in that batch MUST still be shown, with "Not scored: <error>" (gated drafts keep their gate and score). Drafts that aren't scored are left out of the batch statistics; a failed judge MUST NOT count as any score. Judge again retries the whole batch.
 
 **Acceptance criteria**
 
-- [ ] Given the judge model returns invalid JSON, then the playground shows the draft with "Not scored: <error>", and the batch statistics leave it out.
+- [ ] Given the judge model returns invalid JSON, then the playground shows every draft in the batch with "Not scored: <error>", and the batch statistics leave them out.
 
 ### JDG-7 — Playground: N drafts, scored, adjustable weights
 
 The playground MUST add:
 
-- A **Drafts** number input (default 3, range 1–5). **Generate** writes N drafts for the chosen prospect and campaign, in parallel, with the prompt in the editor, then judges each one.
+- A **Drafts** number input (default 3, range 1–5). **Generate** writes N drafts for the chosen prospect and campaign, in parallel, with the prompt in the editor, then judges them all in one call (JDG-1a).
 - For each draft: the message, its character count, its score as a badge, and an expandable breakdown showing each item's value, weight, points and reason.
 - For the batch: the mean, min and max score, and the possible range (JDG-5).
 - A **Weights** panel listing every item (C1–C5, P1–P3, P5) with its weight and a **Reset to defaults** button. Changing a weight MUST re-score every draft on the page at once, in the browser, with no request to the server.
-- A **Judge again** button that re-runs the judge on the drafts already shown, without writing new drafts.
+- A **Judge again** button that re-runs the judge on the drafts already shown, in one call, without writing new drafts.
 - In compare mode (editor against the active version), both batches side by side, each with its mean, scored with the same weights.
 
 Scoring MUST run only when the message type is `connection_request`. For other types the playground works as it does today, without scores.
 
-Each draft counts against the existing limit of 20 test drafts a minute, so a run of N uses N. Judge calls (including Judge again) count against a separate limit of 30 a minute.
+Each draft counts against the existing limit of 20 test drafts a minute, so a run of N uses N. Judge calls (one per batch, including Judge again) count against a separate limit of 30 a minute.
 
 Weights live only in the page. They are not stored, and they reset to the defaults on reload.
 
@@ -177,20 +196,20 @@ None. Nothing is stored.
 | Method | Route | Request | Response | Errors |
 | --- | --- | --- | --- | --- |
 | POST | `/api/admin/prompts/test` | existing body + `count?: 1–5` (default 1, for compatibility) + `judge?: boolean` | `{ drafts: [{ draft, judgement \| null, judgeError? }], recentPostsUsed, latencyMs }` | 400 bad count; 404 non-admin; 429 rate limit |
-| POST | `/api/admin/prompts/judge` | `{ prospectId, messages: string[] (1–5) }` | `{ judgements: [{ judgement \| null, judgeError? }] }` | 400; 404 non-admin; 429 |
+| POST | `/api/admin/prompts/judge` | `{ prospectId, messages: string[] (1–5) }` | `{ judgements: [{ judgement \| null, judgeError? }] }`, in the order of `messages` | 400; 404 non-admin; 429 |
 
 The server returns judgements (values, not scores). The browser applies the weights with `scoreJudgement`. The test route checks the rate limit for `count` units before generating anything.
 
 ### Modules and UI
 
-- `src/modules/ai/judge.ts` (new): rubric items and default weights, judge prompt, JSON schema, code checks, `judgeConnectionNote`, `scoreJudgement`. The code checks and `scoreJudgement` MUST NOT import server-only modules, so the client component can import them.
-- `src/modules/prompts/playground.ts`: `testDraftForProspect` takes `count` and `judge`, and generates and judges in parallel (`Promise.allSettled`, so one failure doesn't lose the others). New `judgeMessagesForProspect` for Judge again.
+- `src/modules/ai/judge.ts` (new): rubric items and default weights, judge prompt, JSON schema, code checks, `judgeConnectionNotes`, `scoreJudgement`. The code checks and `scoreJudgement` MUST NOT import server-only modules, so the client component can import them.
+- `src/modules/prompts/playground.ts`: `testDraftForProspect` takes `count` and `judge`, writes the drafts in parallel (`Promise.allSettled`, so one failed draft doesn't lose the others), then judges the drafts that were written in one call. New `judgeMessagesForProspect` for Judge again.
 - `src/app/api/admin/prompts/judge/route.ts` (new).
 - `src/components/admin/PromptPlayground.tsx`: Drafts input, score badges, breakdown, batch summary, Weights panel, Judge again.
 
 ### External providers
 
-The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0. A run of N makes N draft calls plus N judge calls. A `JUDGE_MODEL` env var MAY pick a different model from the drafter, to reduce a model's bias toward its own writing. Demo mode: the judge returns only the code checks (gates, C5, P1, the P2 word list) and marks C1–C4, P3 and P5 "not judged in demo mode".
+The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0. A run of N makes N draft calls plus one judge call (two in compare mode, one per batch). A `JUDGE_MODEL` env var MAY pick a different model from the drafter, to reduce a model's bias toward its own writing. Demo mode: the judge returns only the code checks (gates, C5, P1, the P2 word list) and marks C1–C4, P3 and P5 "not judged in demo mode".
 
 ## 8. Tasks
 
@@ -219,3 +238,4 @@ The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0.
 - 2026-12-17 — Settled question 5: gated drafts score the minimum for the current weights.
 - 2026-12-17 — Made it explicit that this is an admin evaluation tool only, with no change to real drafting. Settled question 6: "never send" is not scored.
 - 2026-12-17 — Settled question 7: at most 5 drafts per run. All open questions settled.
+- 2026-12-17 — The judge takes the whole batch in one call (JDG-1a): `judgeConnectionNote` became `judgeConnectionNotes`, returning one result per draft in order.
