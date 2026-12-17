@@ -82,10 +82,12 @@ export function ProspectDiscoveryBar({
     const data = (await response.json()) as {
       error?: string;
       result?: {
+        queued?: boolean;
+        quota?: { used: number; remaining: number; limit: number };
         added: number;
         skippedDuplicates: number;
         remainingAfter: number;
-        dailyLimit: number;
+        dailyLimit?: number;
         usedToday: number;
         demo?: boolean;
         emptyProvider?: boolean;
@@ -97,9 +99,11 @@ export function ProspectDiscoveryBar({
       setError(data.error ?? "Discovery failed.");
       return;
     }
-    if (data.result?.quotaReached) {
+    if (data.result?.queued) {
+      setMessage("We're discovering prospects for this campaign. Please check back later.");
+    } else if (data.result?.quotaReached) {
       setMessage(
-        `Today's limit of ${data.result.dailyLimit} prospects is already used for this campaign. Delete prospects you don't want to free slots, or try again tomorrow.`,
+        `Today's limit of ${data.result.dailyLimit ?? data.result.quota?.limit} prospects is already used for this campaign. Delete prospects you don't want to free slots, or try again tomorrow.`,
       );
     } else if (data.result?.emptyProvider && data.result.added === 0) {
       setMessage("The provider returned no matching prospects for this ICP.");
@@ -111,11 +115,13 @@ export function ProspectDiscoveryBar({
         `Added ${data.result?.added ?? 0} new prospects. ${data.result?.skippedDuplicates ?? 0} duplicates skipped. ${data.result?.remainingAfter ?? 0} of ${data.result?.dailyLimit ?? 15} remaining today.${extra}`,
       );
     }
-    if (data.result) {
+    if (data.result?.quota) {
+      setQuota(data.result.quota);
+    } else if (data.result) {
       setQuota({
         used: data.result.usedToday,
         remaining: data.result.remainingAfter,
-        limit: data.result.dailyLimit,
+        limit: data.result.dailyLimit ?? 15,
       });
     }
     router.push(`/prospects?campaignId=${campaignId}`);

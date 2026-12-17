@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma, runInteractiveTransaction } from "@/lib/db";
 import { utcDateOnly } from "@/lib/dates";
-import { requestDrafts } from "@/inngest/client";
+import { requestCampaignDiscovery, requestDrafts } from "@/inngest/client";
 import { activeBillingUserWhere } from "@/modules/billing/state";
 import { demoAiProvider, getAiProvider } from "@/modules/ai";
 import {
@@ -880,6 +880,35 @@ export async function getEvaluationSummary(userId: string, campaignId: string) {
     },
     backlog,
   };
+}
+
+/**
+ * "Discover now" from the app. Checks the campaign and today's quota right away,
+ * then queues the discovery job (search, AI scoring, drafts) in the background,
+ * so the user doesn't wait on LinkedIn or the AI. When the queue can't be
+ * reached, discovery runs inline as before.
+ */
+export async function startDiscoveryForCampaign(userId: string, campaignId: string) {
+  const campaign = await prisma.campaign.findFirst({
+    where: { id: campaignId, userId },
+    select: { isActive: true },
+  });
+  if (!campaign) {
+    throw new Error("Campaign not found.");
+  }
+  if (!campaign.isActive) {
+    throw new Error("Campaign is paused.");
+  }
+  const quota = await getDiscoveryQuota(userId, campaignId);
+  if (quota.remaining === 0) {
+    return { queued: false as const, quotaReached: true, quota };
+  }
+  if (await requestCampaignDiscovery(campaignId)) {
+    return { queued: true as const, quotaReached: false, quota };
+  }
+  const result = await discoverForCampaign(userId, campaignId);
+  const draftsQueued = await requestDrafts(result.prospects.map((prospect) => prospect.id));
+  return { queued: false as const, ...result, draftsQueued };
 }
 
 export async function discoverAllActiveCampaigns() {

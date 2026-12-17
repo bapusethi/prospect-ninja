@@ -85,8 +85,10 @@ export const discoverCampaign = inngest.createFunction(
     id: "discover-campaign",
     triggers: [campaignDiscoverRequested],
     retries: 3,
-    // Keep LinkedIn searches and AI scoring load bounded.
-    concurrency: { limit: 2 },
+    // Keep LinkedIn searches and AI scoring load bounded, and never run two
+    // discoveries for the same campaign at once (each would pay for its own
+    // search and scoring).
+    concurrency: [{ limit: 2 }, { key: "event.data.campaignId", limit: 1 }],
   },
   async ({ event, step }) => {
     const { campaignId } = event.data;

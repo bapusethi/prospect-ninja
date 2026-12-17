@@ -18,6 +18,7 @@ export function DiscoverButton({ campaignId }: { campaignId: string }) {
     const data = (await response.json()) as {
       error?: string;
       result?: {
+        queued?: boolean;
         added: number;
         skippedDuplicates: number;
         demo?: boolean;
@@ -35,6 +36,11 @@ export function DiscoverButton({ campaignId }: { campaignId: string }) {
       return;
     }
     const result = data.result;
+    if (result?.queued) {
+      setMessage("We're discovering prospects for this campaign. Please check back later.");
+      router.refresh();
+      return;
+    }
     if (result?.quotaReached) {
       setMessage("Today's prospect limit for this campaign is already reached.");
       router.refresh();
