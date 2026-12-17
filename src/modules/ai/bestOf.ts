@@ -110,3 +110,39 @@ export async function writeBestDraft(
     },
   };
 }
+
+type AuditEventLike = { action?: unknown; metadata?: unknown; createdAt?: unknown };
+
+function isBestOfRecord(value: unknown): value is BestOfRecord {
+  const record = value as BestOfRecord | null;
+  return Boolean(
+    record &&
+      typeof record === "object" &&
+      Array.isArray(record.candidates) &&
+      typeof record.winnerIndex === "number" &&
+      record.candidates[record.winnerIndex],
+  );
+}
+
+/**
+ * The judge record of a message's latest `generated` audit event (spec 008,
+ * BO3-6), or null when it was drafted without the judge. Pure: the admin
+ * list column and detail panel both use it.
+ */
+export function latestBestOf(events: AuditEventLike[] | null | undefined): BestOfRecord | null {
+  const generated = (events ?? [])
+    .filter((event) => event.action === "generated")
+    .sort((a, b) => new Date(b.createdAt as string | Date).getTime() - new Date(a.createdAt as string | Date).getTime());
+  const judge = (generated[0]?.metadata as { judge?: unknown } | null | undefined)?.judge;
+  return isBestOfRecord(judge) ? judge : null;
+}
+
+/** "4.25 · best of 3", for the admin list (BO3-6). */
+export function bestOfLabel(record: BestOfRecord | null): string {
+  if (!record) {
+    return "—";
+  }
+  const score = record.candidates[record.winnerIndex].score;
+  const scored = score === null ? "not scored" : String(score);
+  return `${scored} · best of ${record.candidates.length}${record.picked === "fallback" ? " (fallback)" : ""}`;
+}

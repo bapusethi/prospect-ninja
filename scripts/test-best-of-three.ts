@@ -4,7 +4,7 @@
  * Offline: the drafter and the judge's LLM call are stubs, so this checks the
  * number of calls, the pick, the fallbacks and what the audit event records.
  */
-import { writeBestDraft } from "../src/modules/ai/bestOf";
+import { bestOfLabel, latestBestOf, writeBestDraft } from "../src/modules/ai/bestOf";
 import { pickBest, type StructuredCompletion } from "../src/modules/ai/judge";
 import type { DraftContext, GeneratedDraft } from "../src/modules/ai/types";
 
@@ -221,6 +221,20 @@ async function main() {
       threw = true;
     }
     check(threw, "an empty batch throws");
+  }
+
+  console.log("BO3-6: reading the record back for the admin");
+  {
+    const writer = drafter([GOOD, `${GOOD} `, ` ${GOOD}`]);
+    const stub = judge({ d1: v(0.5, 0.5, 0.5, 0), d2: v(1, 1, 1, 1), d3: v(1, 1, 0.75, 0) });
+    const { judge: record } = await writeBestDraft(context, { generate: writer.generate, complete: stub.complete, count: 3 });
+    const older = { action: "generated", createdAt: new Date("2026-12-01"), metadata: { judge: { ...record, winnerIndex: 0 } } };
+    const latest = { action: "generated", createdAt: new Date("2026-12-02"), metadata: { judge: record } };
+    const edited = { action: "edited", createdAt: new Date("2026-12-03"), metadata: null };
+    check(bestOfLabel(latestBestOf([older, latest, edited])) === "5 · best of 3", "the latest generated event's winner is shown");
+    check(bestOfLabel(latestBestOf([{ action: "generated", createdAt: new Date(), metadata: { model: "x" } }])) === "—", "no judge record: —");
+    check(bestOfLabel(latestBestOf([])) === "—", "no events: —");
+    check(bestOfLabel({ ...record!, picked: "fallback" }).endsWith("(fallback)"), "fallback is labelled");
   }
 
   console.log("\nAll best-of-three checks passed.");

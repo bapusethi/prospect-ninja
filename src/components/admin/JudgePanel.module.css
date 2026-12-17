@@ -1,0 +1,72 @@
+/* Floating like BillingPanel, so it never collides with next-admin's layout. */
+.panel {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1000;
+  width: min(520px, calc(100vw - 48px));
+  max-height: calc(100vh - 80px);
+  overflow: auto;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background: #f8fafc;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.header::-webkit-details-marker {
+  display: none;
+}
+
+.body {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px 14px;
+}
+
+.meta {
+  color: #475569;
+}
+
+.candidate {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.winner {
+  border-color: #16a34a;
+  background: #f0fdf4;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.note {
+  color: #b45309;
+}

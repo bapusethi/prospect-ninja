@@ -111,6 +111,18 @@ A `DRAFT_CANDIDATES` env var (default `3`, range `1`–`5`) sets the count. `1` 
 
 - [x] Given `DRAFT_CANDIDATES=1`, then one draft call and no judge call are made.
 
+### BO3-6 — Shown in the admin
+
+Admins MUST be able to see the judge's pick without reading raw audit JSON. It is read from the latest `generated` audit event; nothing new is stored.
+
+- The OutreachMessage list in `/admin` has a **Judge score** column: the kept draft's score and the number of candidates ("4.75 · best of 3"), "(fallback)" when BO3-3 applied, and "—" when the draft was not judged.
+- The message's detail page (`/admin/OutreachMessage/{id}`) has a **Judge** panel listing every candidate with its score, gate or error, the kept one highlighted, the judge's model and latency, and a note when the message was edited after the pick.
+
+**Acceptance criteria**
+
+- [x] Given a judged message, then the list shows its score and the detail panel shows all candidates.
+- [x] Given a message drafted without the judge, then the list shows "—" and the panel says it was not judged.
+
 ## 6. Invariants touched
 
 - Drafts are never sent without a person's approval: unchanged. The judge only picks which draft goes to the queue.
@@ -133,7 +145,7 @@ No new routes. `POST /api/v1/prospects/:id/generate`, `/messages/:id/generate` a
 - `src/modules/ai/bestOf.ts` (new): `writeBestDraft(context, { generate, complete, count })` writes the candidates, judges them, picks and builds the audit record. No database or env imports, so it is tested offline.
 - `src/modules/outreach/service.ts` (`draftProspect`): calls `writeBestDraft` and adds `judge` to the audit metadata.
 - `src/lib/env.ts`: `DRAFT_CANDIDATES`.
-- UI: none for users. (Optional, see Q2: show "Best of 3 · score 4.25" on the draft.)
+- UI: none for users. Admin (BO3-6): a Judge score column in `nextAdminOptions.tsx`, and `src/components/admin/JudgePanel.tsx` on the message's detail page. `latestBestOf` and `bestOfLabel` in `bestOf.ts` read the audit event for both.
 
 ### Background jobs
 
@@ -167,3 +179,4 @@ All settled with the recommended answers on approval.
 - 2026-12-17 — Draft created.
 - 2026-12-17 — Approved with the recommended answers to every open question.
 - 2026-12-17 — Implemented. Checks: `npm run test:best-of-three` (offline, stubbed drafter and judge), `npm run test:connection-judge` and `npx tsc --noEmit`. Not yet run against a live AI provider.
+- 2026-12-17 — Added BO3-6: the judge score in the admin list and a Judge panel on the message detail page. Checked by hand against a local database, with one draft written by the demo provider and one hand-made judge record.
