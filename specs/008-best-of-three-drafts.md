@@ -1,0 +1,164 @@
+# 008 — Best of three: write 3 drafts and let the judge pick one
+
+- **Status:** Draft
+- **Owner:**
+- **Created:** 2026-12-17
+- **Related:** spec 007 (the LLM judge, `src/modules/ai/judge.ts`); spec 004 (PRM-7, the `generated` audit event); product.md §4.5 (AI-3, AI-4, AI-5, AI-9)
+
+## 1. Problem
+
+Real drafting writes one draft per prospect and stores it, good or bad. Spec 007 gave us a judge that scores connection notes against a rubric, but only in the admin playground. Writing a single draft means one weak draft (no real detail, 304 characters, a banned phrase) goes straight to the user's approval queue, and the user has to fix it or regenerate by hand.
+
+The playground already shows that drafts written by the same prompt for the same prospect vary a lot in score. Writing three and keeping the one the judge scores highest should lift the quality of what users see, at the cost of more LLM calls.
+
+## 2. Goals
+
+- When the app drafts a prospect's outreach, it writes **3 candidate drafts**, judges them in **one** judge call (spec 007, JDG-1a), and stores the highest-scoring one as the draft.
+- The user sees exactly one draft, as today. The approval workflow does not change.
+- A failed judge never blocks drafting: the app still stores a draft.
+- What the judge decided is recorded in the `generated` audit event, so we can measure whether best-of-3 helps.
+
+## 3. Non-goals
+
+- Changing the rubric, the judge prompt or the default weights. The judge is used exactly as spec 007 defines it, with `DEFAULT_WEIGHTS`.
+- Showing the other two candidates to the user, or letting them pick. (Possible later spec; see Q2.)
+- Rewriting or repairing drafts based on the judge's reasons.
+- Blocking a draft because its score is low. The best of the three is stored even if it scores badly (see Q4).
+- Judging follow-ups or `professional` messages. The rubric is for connection notes only (see Q1).
+- Sending anything. Nothing is sent without a person's approval (INV, unchanged).
+
+## 4. Users and scenarios
+
+- *As a user*, I want the draft in my approval queue to be the strongest of several attempts, so that I edit less and send better notes.
+- *As an admin*, I want to see for each generated draft what the three candidates scored and which won, so that I can tell whether best-of-3 is worth its cost.
+
+## 5. Requirements
+
+Prefix: `BO3` (best of three).
+
+### BO3-1 — Three candidates, one judge call
+
+When a prospect's draft is generated (`draftProspect` in `src/modules/outreach/service.ts`, used by single and campaign-wide generation), the app MUST:
+
+1. Build the draft context once (same posts, same facts for every candidate).
+2. Write `CANDIDATE_COUNT` (3) drafts in parallel with the active prompt (`Promise.allSettled`, so one failure does not lose the others).
+3. Judge every written candidate in one `judgeConnectionNotes` call, with the judge model (`JUDGE_MODEL`, else the drafter's).
+4. Score each judgement with `scoreJudgement(judgement, DEFAULT_WEIGHTS)`.
+5. Store the winner (BO3-2) exactly as a single draft is stored today.
+
+`CANDIDATE_COUNT` MUST be a constant in one place, so changing it is a one-line change. It MUST NOT exceed `MAX_JUDGE_BATCH` (5).
+
+**Acceptance criteria**
+
+- [ ] Given a prospect, when a draft is generated, then 3 draft calls and exactly 1 judge call are made, and 1 `OutreachMessage` is stored.
+- [ ] Given campaign-wide generation over 4 prospects, then each prospect gets 3 draft calls and 1 judge call.
+
+### BO3-2 — Picking the winner
+
+- The winner is the candidate with the **highest total score**.
+- Ties go to the candidate with the higher C1 value (specific real detail), then the lower P5 penalty, then the one written first.
+- Gated candidates (over 300 characters, empty, leftover placeholder) score the minimum (spec 007, JDG-2), so any ungated candidate beats them.
+- Candidates that were not scored (`judgeError`) MUST NOT win over a scored one.
+
+**Acceptance criteria**
+
+- [ ] Given scores 2.5, 4.0 and 3.75, then the second candidate is stored.
+- [ ] Given a 305-character candidate and two others, then the 305-character one is never stored unless all three are gated.
+
+### BO3-3 — Fallbacks: drafting never fails because of the judge
+
+- If the judge call fails or none of the candidates is scored, the app MUST store a draft anyway: the first candidate that is not gated, else the first candidate written. The audit event records that the judge failed and why.
+- If only 1 or 2 candidates were written, they are judged and the best is stored. If none was written, generation fails exactly as it does today.
+- Demo mode (`AI_PROVIDER=demo`): the judge runs only its code checks (spec 007); the winner is picked from those scores.
+
+**Acceptance criteria**
+
+- [ ] Given the judge throws, then a draft is still stored and the audit event has `judge.error`.
+- [ ] Given 1 of 3 draft calls fails, then the other 2 are judged and the better one is stored.
+
+### BO3-4 — Recorded in the audit event
+
+The `generated` `MessageAuditEvent`'s `metadata` MUST add a `judge` object:
+
+```ts
+judge: {
+  candidates: Array<{
+    body: string;               // the candidate's message
+    score: number | null;       // null when not scored
+    gate: "G1" | "G2" | "G4" | null;
+    error?: string;             // draft or judge error for this candidate
+  }>;
+  winnerIndex: number;          // index into candidates
+  picked: "score" | "fallback"; // fallback = BO3-3
+  error?: string;               // judge call error
+  provider: string;
+  model: string;
+  latencyMs: number;
+}
+```
+
+No new columns or tables (see Q3). `bodySnapshot` stays the stored (winning) body.
+
+**Acceptance criteria**
+
+- [ ] Given a generated draft, then its `generated` audit event holds all 3 candidates, their scores and the winner's index.
+
+### BO3-5 — Can be switched off
+
+A `DRAFT_CANDIDATES` env var (default `3`, range `1`–`5`) sets the count. `1` MUST behave exactly as drafting does today: one draft call, no judge call, no `judge` metadata.
+
+**Acceptance criteria**
+
+- [ ] Given `DRAFT_CANDIDATES=1`, then one draft call and no judge call are made.
+
+## 6. Invariants touched
+
+- Drafts are never sent without a person's approval: unchanged. The judge only picks which draft goes to the queue.
+- AI-4 (never overwrite an approved, rejected or edited draft): unchanged, checked before any candidate is written.
+
+## 7. Design
+
+### Data model
+
+None. The candidates and scores go in the existing `MessageAuditEvent.metadata` JSON.
+
+### API
+
+No new routes. `POST /api/v1/prospects/:id/generate`, `/messages/:id/generate` and `/campaigns/:id/generate-messages` keep their requests and responses.
+
+### Modules and UI
+
+- `src/modules/ai/judge.ts`: add a pure `pickBest(results: JudgeResult[], weights)` returning the winner index and why (BO3-2, BO3-3). Browser-safe, like the rest of the file.
+- Move `judgeCompletion()` from `src/modules/prompts/playground.ts` to `src/modules/ai/` so drafting and the playground share it.
+- `src/modules/outreach/service.ts` (`draftProspect`): write N candidates, judge, pick, store; add `judge` to the audit metadata.
+- `src/lib/env.ts`: `DRAFT_CANDIDATES`.
+- UI: none for users. (Optional, see Q2: show "Best of 3 · score 4.25" on the draft.)
+
+### Background jobs
+
+Campaign-wide and background generation (AI-5) call `draftProspect`, so they get best-of-3 too. Each prospect now costs 4 LLM calls instead of 1. The 350 ms OpenAI throttle stays per prospect; candidates within a prospect run in parallel.
+
+### External providers
+
+Per prospect: 3 draft calls + 1 judge call (temperature 0). Roughly 4× the LLM cost and about 2× the latency of one draft (drafts run in parallel, then the judge). No Unipile change: posts are fetched once per prospect, as today.
+
+## 8. Tasks
+
+- [ ] `pickBest` in `judge.ts`, with tests in `scripts/test-connection-judge.ts`
+- [ ] Shared `judgeCompletion`
+- [ ] `draftProspect`: candidates, judge, pick, audit metadata
+- [ ] `DRAFT_CANDIDATES` env var
+- [ ] `scripts/test-best-of-three.ts`: stubbed provider and judge; winner, ties, gates, judge failure, partial failure, `DRAFT_CANDIDATES=1`
+- [ ] Update `product.md` (AI-3, AI-5, AI-9) and spec 007's non-goals
+
+## 9. Open questions
+
+1. **Which drafts?** Recommended: prospect (campaign) drafts only, which are sent as LinkedIn connection notes and match the rubric. Lead outreach (`src/modules/lead-outreach`) writes `professional` and `follow_up` messages, which the rubric does not cover: leave it as is.
+2. **The two losers.** Recommended: keep them only in the audit event, not shown to users. Alternative: show them as "Other options" the user can swap in before approving (needs UI and a small model change).
+3. **Store the score on the message?** Recommended: no, audit metadata only, until we know we want to sort or filter by it.
+4. **Minimum score.** Recommended: none. Always store the best of the three, even if it scores low; the user still reviews every draft.
+5. **Cost.** 4× LLM calls per prospect. Is that acceptable for all users, or only some plans?
+
+## 10. Changelog
+
+- 2026-12-17 — Draft created.
