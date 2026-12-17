@@ -209,7 +209,7 @@ The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0.
 4. ~~Batch variety~~: settled. A batch is N drafts for the same prospect and campaign. No near-duplicate penalty.
 5. ~~Gated drafts~~: settled. A gated draft (over 300 characters, empty, or a leftover placeholder) scores the minimum for the current weights (−4 by default), and the LLM isn't called.
 6. ~~"Drafts only, never send"~~: settled. Not scored. This is an evaluation tool that never sends anything, and the app already never sends a draft without a person's approval.
-7. **Max N**: is 5 enough?
+7. ~~Max N~~: settled. 1–5 drafts per run, 3 by default.
 
 ## 10. Changelog
 
@@ -218,3 +218,4 @@ The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0.
 - 2026-12-17 — Replaced the 0–1 weighted score with a value from −1 to 1 per item and admin-adjustable weights (default 1; range −4 to +5). A batch is N drafts for one prospect; dropped the near-duplicate penalty. Added the Weights panel, Judge again and the judge route.
 - 2026-12-17 — Settled question 5: gated drafts score the minimum for the current weights.
 - 2026-12-17 — Made it explicit that this is an admin evaluation tool only, with no change to real drafting. Settled question 6: "never send" is not scored.
+- 2026-12-17 — Settled question 7: at most 5 drafts per run. All open questions settled.
