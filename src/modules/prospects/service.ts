@@ -114,7 +114,7 @@ export async function listProspects(
           take: 1,
         },
       },
-      orderBy: [{ matchScore: "desc" }, { discoveredAt: "desc" }],
+      orderBy: [{ discoveredAt: "desc" }, { id: "desc" }],
       skip: (page - 1) * pageSize,
       take: pageSize,
     }),

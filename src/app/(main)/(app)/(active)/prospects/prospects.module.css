@@ -105,6 +105,10 @@
   font-size: 14px;
 }
 
+.date {
+  white-space: nowrap;
+}
+
 .table tbody tr:last-child td {
   border-bottom: 0;
 }
