@@ -29,10 +29,9 @@ export default async function CampaignDetailPage({
           "Edit the ICP or pull today's sample prospects (capped at 15)."
         }
         actions={
-          <>
+          <DiscoverButton campaignId={campaign.id}>
             <Badge status={campaign.isActive ? "active" : "paused"} />
-            <DiscoverButton campaignId={campaign.id} />
-          </>
+          </DiscoverButton>
         }
       />
       <Card>

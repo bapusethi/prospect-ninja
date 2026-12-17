@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/Badge";
 import { ProspectDeleteButton } from "@/components/ProspectDeleteButton";
 import { ProspectDiscoveryBar } from "@/components/ProspectDiscoveryBar";
+import { formatDateShort } from "@/lib/dates";
 import { requireUser } from "@/lib/session";
 import { listCampaigns } from "@/modules/campaigns/service";
 import { GENERATION_STATUS, MESSAGE_STATUS, isContactedStatus } from "@/modules/outreach/constants";
@@ -154,6 +155,7 @@ export default async function ProspectsPage({
                   <th>Company</th>
                   <th>Industry</th>
                   <th>Contact</th>
+                  <th>Created</th>
                   <th>Status</th>
                   <th aria-label="Actions" />
                 </tr>
@@ -199,6 +201,9 @@ export default async function ProspectsPage({
                         >
                           <IconLinkedIn size={18} />
                         </a>
+                      </td>
+                      <td className={`${styles.muted} ${styles.date}`}>
+                        {formatDateShort(prospect.discoveredAt)}
                       </td>
                       <td>
                         <Badge status={status.key}>{status.label}</Badge>

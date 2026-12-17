@@ -1,10 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/Button";
 
-export function DiscoverButton({ campaignId }: { campaignId: string }) {
+/** `children` (e.g. a status badge) sits beside the button, above any message. */
+export function DiscoverButton({
+  campaignId,
+  children,
+}: {
+  campaignId: string;
+  children?: ReactNode;
+}) {
   const router = useRouter();
   const [message, setMessage] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -18,6 +25,7 @@ export function DiscoverButton({ campaignId }: { campaignId: string }) {
     const data = (await response.json()) as {
       error?: string;
       result?: {
+        queued?: boolean;
         added: number;
         skippedDuplicates: number;
         demo?: boolean;
@@ -35,6 +43,11 @@ export function DiscoverButton({ campaignId }: { campaignId: string }) {
       return;
     }
     const result = data.result;
+    if (result?.queued) {
+      setMessage("We're discovering prospects for this campaign. Please check back later.");
+      router.refresh();
+      return;
+    }
     if (result?.quotaReached) {
       setMessage("Today's prospect limit for this campaign is already reached.");
       router.refresh();
@@ -57,12 +70,27 @@ export function DiscoverButton({ campaignId }: { campaignId: string }) {
   }
 
   return (
-    <div>
-      <Button type="button" onClick={discover} disabled={pending}>
-        {pending ? "Discovering…" : "Discover now"}
-      </Button>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        {children}
+        <Button type="button" onClick={discover} disabled={pending}>
+          {pending ? "Discovering…" : "Discover now"}
+        </Button>
+      </div>
       {message ? (
-        <p style={{ marginTop: 8, color: "var(--muted)" }}>{message}</p>
+        <p
+          role="status"
+          style={{
+            marginTop: 8,
+            maxWidth: 280,
+            color: "var(--muted)",
+            fontSize: 13,
+            lineHeight: 1.4,
+            textAlign: "right",
+          }}
+        >
+          {message}
+        </p>
       ) : null}
     </div>
   );

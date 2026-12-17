@@ -42,3 +42,24 @@ export async function requestDrafts(prospectIds: string[]): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * Queues a discovery run for one campaign, started from the app. The id
+ * dedupes repeat clicks within the same minute. Returns false when Inngest
+ * can't be reached, so the caller can run discovery inline instead.
+ */
+export async function requestCampaignDiscovery(campaignId: string): Promise<boolean> {
+  const minute = new Date().toISOString().slice(0, 16);
+  try {
+    await inngest.send(
+      campaignDiscoverRequested.create(
+        { campaignId },
+        { id: `discover-manual-${campaignId}-${minute}` },
+      ),
+    );
+    return true;
+  } catch (error) {
+    console.error("Failed to queue campaign discovery", error);
+    return false;
+  }
+}
