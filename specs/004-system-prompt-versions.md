@@ -88,6 +88,15 @@ In the playground an admin picks any prospect (from any user) and generates a dr
 - [x] Given a campaign whose product description is a placeholder, when the admin tests a prospect in it, then they get the same 400 that real drafting gives.
 - [x] Given `AI_PROVIDER=demo`, the page says the prompt is not used.
 
+### PRM-7 — Prompt text on every draft
+
+Added 2026-12-17. The `generated` audit event (`MessageAuditEvent` for prospects, `LeadOutreachEvent` for leads) MUST also record `systemPrompt` in its metadata: the exact system prompt text sent to the model. This is the active version's text, or the prompt in code when the fallback was used (whose text can change between deploys, so the version number alone can't recover it). It is `null` for demo output. Each event stores the full text (a few KB), rather than a reference.
+
+**Acceptance criteria**
+
+- [x] Given v3 is active, when a prospect draft is generated, then the `generated` event's metadata has `systemPrompt` equal to v3's content.
+- [x] Given no active version, when a draft is generated, then the metadata has `promptVersion: null` and `systemPrompt` equal to the prompt in code.
+
 ## 6. Invariants touched
 
 - **INV-9 Facts only.** The fact pack and output schema are unchanged. Only the instructions text becomes editable, so an admin can weaken the rules. That risk is accepted: only admins can change it, every version is kept, and rollback is one click.
@@ -146,3 +155,4 @@ The test endpoint calls the configured AI provider once per click (twice with co
 ## 10. Changelog
 
 - 2026-12-09 — Draft created, approved and implemented.
+- 2026-12-17 — Added PRM-7: generated events also record the system prompt text.

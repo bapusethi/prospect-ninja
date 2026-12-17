@@ -209,6 +209,7 @@ export class AIProviderImpl implements AiProvider {
       model: this.model,
       demo: false,
       promptVersion: prompt.version,
+      systemPrompt: prompt.content,
     };
   }
 

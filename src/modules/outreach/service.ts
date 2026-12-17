@@ -232,6 +232,7 @@ async function draftProspect(
           regenerated: Boolean(existing),
           recentPosts: activity.posts.length,
           promptVersion: draft.promptVersion,
+          systemPrompt: draft.systemPrompt,
         },
       },
     });

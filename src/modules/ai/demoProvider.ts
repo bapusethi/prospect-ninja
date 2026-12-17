@@ -159,6 +159,7 @@ export class DemoAiProvider implements AiProvider {
       demo: true,
       // Rule-based: no system prompt is used (spec 004, PRM-3).
       promptVersion: null,
+      systemPrompt: null,
     };
   }
 

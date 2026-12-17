@@ -77,6 +77,7 @@ export class OpenAIProvider implements AiProvider {
         model: this.model,
         demo: false,
         promptVersion: prompt.version,
+        systemPrompt: prompt.content,
       };
     } catch (error) {
       const status = (error as { status?: number }).status;

@@ -193,6 +193,10 @@ async function main() {
       (generated.metadata as { promptVersion?: number }).promptVersion === v3.version,
       `audit metadata records promptVersion ${v3.version}`,
     );
+    check(
+      (generated.metadata as { systemPrompt?: string }).systemPrompt === `Prompt C ${suffix}`,
+      "audit metadata records the system prompt text (PRM-7)",
+    );
     await activateVersion(v1.id, user.id);
     await generateDraftForProspect(user.id, prospect.id, { replaceExisting: true });
     check(openai.systemPrompts.at(-1) === `Prompt A ${suffix}`, "rolling back to v1 applies to the next draft");
@@ -202,6 +206,15 @@ async function main() {
     check(fallback.version === null && fallback.content === DEFAULT_DRAFT_SYSTEM_PROMPT, "no active version: prompt in code");
     await generateDraftForProspect(user.id, prospect.id, { replaceExisting: true });
     check(openai.systemPrompts.at(-1) === DEFAULT_DRAFT_SYSTEM_PROMPT, "drafting still works on the fallback");
+    const fallbackEvent = await prisma.messageAuditEvent.findFirstOrThrow({
+      where: { message: { prospectId: prospect.id }, action: "generated" },
+      orderBy: { createdAt: "desc" },
+    });
+    const fallbackMeta = fallbackEvent.metadata as { promptVersion?: number | null; systemPrompt?: string };
+    check(
+      fallbackMeta.promptVersion === null && fallbackMeta.systemPrompt === DEFAULT_DRAFT_SYSTEM_PROMPT,
+      "on the fallback, the audit records version null and the prompt in code (PRM-7)",
+    );
 
     console.log("PRM-6: test drafts write nothing");
     await activateVersion(v2.id, user.id);
