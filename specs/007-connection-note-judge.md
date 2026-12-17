@@ -1,6 +1,6 @@
 # 007 — LLM-as-judge for connection notes, in the prompt playground
 
-- **Status:** Draft
+- **Status:** Implemented
 - **Owner:**
 - **Created:** 2026-12-17
 - **Related:** spec 004 (PRM-5, PRM-6: admin prompt playground); product.md §4.5 (AI drafting); `src/modules/ai/facts.ts` (fact pack)
@@ -43,12 +43,13 @@ Prefix: `JDG` (judge).
 
 ### JDG-1 — One judge module
 
-`src/modules/ai/judge.ts` MUST hold everything about the judge: the rubric items and their default weights, the judge's system prompt, the JSON schema for its output, the checks done in code, and the scoring maths. It MUST export:
+`src/modules/ai/judge.ts` MUST hold everything about the judge: the rubric items and their default weights, the judge's system prompt, the JSON schema for its output, the checks done in code, and the scoring maths. So that the browser can import it, the LLM call itself is passed in by the server (`complete`, built on `AIProviderImpl.generateStructured`); `null` runs the code checks only (demo mode). It MUST export:
 
 ```ts
 judgeConnectionNotes(input: {
   context: DraftContext;      // prospect profile, recent posts and campaign, the same as drafting uses
   messages: string[];         // the batch of drafts to judge (1–5)
+  complete: StructuredCompletion | null;  // the LLM call; null = code checks only
 }): Promise<JudgeResult[]>    // one per message, in the same order
 
 type JudgeResult = { judgement: Judgement } | { judgeError: string }
@@ -61,8 +62,8 @@ The judge MUST see the same facts the drafter saw (`buildFactPack(context)`), so
 
 **Acceptance criteria**
 
-- [ ] Given a prospect, a campaign and 3 messages, when `judgeConnectionNotes` runs, then it returns 3 results in the same order, each with a value for every rubric item and the reason for each.
-- [ ] Changing the rubric's items, anchors or default weights means editing only `judge.ts`.
+- [x] Given a prospect, a campaign and 3 messages, when `judgeConnectionNotes` runs, then it returns 3 results in the same order, each with a value for every rubric item and the reason for each.
+- [x] Changing the rubric's items, anchors or default weights means editing only `judge.ts`.
 
 ### JDG-1a — The whole batch in one judge call
 
@@ -76,10 +77,10 @@ The judge MUST see the same facts the drafter saw (`buildFactPack(context)`), so
 
 **Acceptance criteria**
 
-- [ ] Given 3 drafts, none gated, then exactly one judge call is made.
-- [ ] Given 3 drafts where #2 is over 300 characters, then one judge call is made with `d1` and `d3` only, and #2 is gated G1.
-- [ ] Given a response with judgements for `d1` and `d3` but not `d2`, then #2 is "Not scored" and #1 and #3 are scored.
-- [ ] Given a C1 quote for `d1` that appears only in `d2`, then C1 for #1 is 0.
+- [x] Given 3 drafts, none gated, then exactly one judge call is made.
+- [x] Given 3 drafts where #2 is over 300 characters, then one judge call is made with `d1` and `d3` only, and #2 is gated G1.
+- [x] Given a response with judgements for `d1` and `d3` but not `d2`, then #2 is "Not scored" and #1 and #3 are scored.
+- [x] Given a C1 quote for `d1` that appears only in `d2`, then C1 for #1 is 0.
 
 ### JDG-2 — Hard gates
 
@@ -87,14 +88,14 @@ These are checked in code, before any LLM call. A gated draft is not sent to the
 
 | Gate | Rule |
 | --- | --- |
-| G1 | Message is over 300 characters (JavaScript `.length` after trimming). LinkedIn rejects it. |
+| G1 | Message is over 300 characters (Unicode code points after trimming, as the playground's counter counts). LinkedIn rejects it. |
 | G2 | Message is empty. |
 | G4 | Leftover placeholder or template text, such as `<buyers>`, `{firstName}`, `[Company]`. |
 
 **Acceptance criteria**
 
-- [ ] Given a 301-character message, then it is gated G1, no LLM call is made, and with default weights its score is −4.
-- [ ] Given a 300-character message, then it is not gated (it gets 0.75 for length, JDG-3).
+- [x] Given a 301-character message, then it is gated G1, no LLM call is made, and with default weights its score is −4.
+- [x] Given a 300-character message, then it is not gated (it gets 0.75 for length, JDG-3).
 
 ### JDG-3 — Rubric items that add points (0 to +1 each)
 
@@ -112,8 +113,8 @@ The LLM MAY give values between the anchors (for example 0.75). Code clamps ever
 
 **Acceptance criteria**
 
-- [ ] Given a quote from the LLM that is not a substring of the draft it is scored for, then that item's value is 0 and the breakdown says so (the judge can't cite words that aren't there).
-- [ ] Given a 299-character message, C5 is 1.0; given 300 characters, C5 is 0.75.
+- [x] Given a quote from the LLM that is not a substring of the draft it is scored for, then that item's value is 0 and the breakdown says so (the judge can't cite words that aren't there).
+- [x] Given a 299-character message, C5 is 1.0; given 300 characters, C5 is 0.75.
 
 ### JDG-4 — Rubric items that take points away (−1 to 0 each)
 
@@ -130,8 +131,8 @@ With default weights, P5's −1 can never outweigh C1–C4 (up to +4).
 
 **Acceptance criteria**
 
-- [ ] Given a message containing "small tool" and "without more hours", then P1 is −1 and both phrases are named.
-- [ ] Given a message with five AI-sounding words, then P2 is −1, not −1.25.
+- [x] Given a message containing "small tool" and "without more hours", then P1 is −1 and both phrases are named.
+- [x] Given a message with five AI-sounding words, then P2 is −1, not −1.25.
 
 ### JDG-5 — Total score and weights
 
@@ -143,9 +144,9 @@ A weight MUST be a number from 0 to 5, in steps of 0.1. Setting a weight to 0 tu
 
 **Acceptance criteria**
 
-- [ ] Given default weights and a 295-character message with C1–C4 at 1 and no penalties, then the score is 5.
-- [ ] Given the same message with an invented detail (C1 0, P5 −1), then the score is 3.
-- [ ] Given C3's weight set to 2, then every draft's score changes by its C3 value, without a new LLM call.
+- [x] Given default weights and a 295-character message with C1–C4 at 1 and no penalties, then the score is 5.
+- [x] Given the same message with an invented detail (C1 0, P5 −1), then the score is 3.
+- [x] Given C3's weight set to 2, then every draft's score changes by its C3 value, without a new LLM call.
 
 ### JDG-6 — Judge output and failures
 
@@ -155,7 +156,7 @@ The LLM call MUST use structured output (JSON schema, as drafting does) with tem
 
 **Acceptance criteria**
 
-- [ ] Given the judge model returns invalid JSON, then the playground shows every draft in the batch with "Not scored: <error>", and the batch statistics leave them out.
+- [x] Given the judge model returns invalid JSON, then the playground shows every draft in the batch with "Not scored: <error>", and the batch statistics leave them out.
 
 ### JDG-7 — Playground: N drafts, scored, adjustable weights
 
@@ -176,10 +177,10 @@ Weights live only in the page. They are not stored, and they reset to the defaul
 
 **Acceptance criteria**
 
-- [ ] Given an admin with a prospect chosen and the type `connection_request`, when they click Generate with Drafts = 3, then three drafts for that prospect appear, each with a score and breakdown, and the batch mean/min/max is shown.
-- [ ] Given drafts on the page, when the admin changes a weight, then all scores and the batch statistics update with no network request.
-- [ ] Given Drafts = 6, then the API returns 400.
-- [ ] Still writes nothing to the database and makes no Unipile call (PRM-6).
+- [x] Given an admin with a prospect chosen and the type `connection_request`, when they click Generate with Drafts = 3, then three drafts for that prospect appear, each with a score and breakdown, and the batch mean/min/max is shown.
+- [x] Given drafts on the page, when the admin changes a weight, then all scores and the batch statistics update with no network request.
+- [x] Given Drafts = 6, then the API returns 400.
+- [x] Still writes nothing to the database and makes no Unipile call (PRM-6).
 
 ## 6. Invariants touched
 
@@ -213,12 +214,12 @@ The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0.
 
 ## 8. Tasks
 
-- [ ] `judge.ts`: code checks, `scoreJudgement`, default weights
-- [ ] Judge prompt and schema
-- [ ] `count` / `judge` in `testDraftForProspect` and the test route; new judge route
-- [ ] Playground UI, including the Weights panel
-- [ ] `scripts/test-connection-judge.ts`: gates, length bands, penalties and the scoring maths with default and changed weights (no LLM needed), plus a few hand-labelled good and bad notes run against the real judge
-- [ ] Update spec 004's playground notes and `product.md`
+- [x] `judge.ts`: code checks, `scoreJudgement`, default weights
+- [x] Judge prompt and schema
+- [x] `count` / `judge` in `testDraftForProspect` and the test route; new judge route
+- [x] Playground UI, including the Weights panel
+- [x] `scripts/test-connection-judge.ts`: gates, length bands, penalties and the scoring maths with default and changed weights (no LLM needed), plus a few hand-labelled good and bad notes run against the real judge
+- [x] Update spec 004's playground notes and `product.md`
 
 ## 9. Open questions
 
@@ -239,3 +240,5 @@ The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0.
 - 2026-12-17 — Made it explicit that this is an admin evaluation tool only, with no change to real drafting. Settled question 6: "never send" is not scored.
 - 2026-12-17 — Settled question 7: at most 5 drafts per run. All open questions settled.
 - 2026-12-17 — The judge takes the whole batch in one call (JDG-1a): `judgeConnectionNote` became `judgeConnectionNotes`, returning one result per draft in order.
+- 2026-12-17 — Approved.
+- 2026-12-17 — Implemented. Checks: `npm run test:connection-judge` (offline, stubbed judge; `JUDGE_LIVE=1` adds a live run, not yet run), `npm run test:system-prompts`, and a manual run of the playground against a mock AI server.

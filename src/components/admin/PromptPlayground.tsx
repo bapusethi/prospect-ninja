@@ -1,11 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  CONNECTION_NOTE_LIMIT,
+  DEFAULT_WEIGHTS,
+  ITEM_IDS,
+  MAX_JUDGE_BATCH,
+  MAX_WEIGHT,
+  MIN_WEIGHT,
+  normalizeWeight,
+  PENALTY_ITEMS,
+  RUBRIC,
+  scoreJudgement,
+  scoreRange,
+  summarizeScores,
+  WEIGHT_STEP,
+  type Judgement,
+  type Weights,
+} from "@/modules/ai/judge";
 
-/** Spec 004: the admin prompt playground (PRM-5, PRM-6). */
+/** Spec 004: the admin prompt playground (PRM-5, PRM-6), with spec 007's judge (JDG-7). */
 
 /** LinkedIn rejects connection notes longer than this; the prompt asks for it on every draft. */
-const LINKEDIN_CHAR_LIMIT = 300;
+const LINKEDIN_CHAR_LIMIT = CONNECTION_NOTE_LIMIT;
 
 type Version = {
   id: string;
@@ -33,21 +50,36 @@ type ProspectOption = {
   recentPostsFetchedAt: string | null;
 };
 
+type DraftOutput = {
+  message: string;
+  personalizationReason: string;
+  personalizationEvidence: string[];
+  confidence: number;
+  provider: string;
+  model: string;
+  demo: boolean;
+};
+
+type DraftItem = {
+  draft: DraftOutput | null;
+  error?: string;
+  judgement: Judgement | null;
+  judgeError?: string;
+};
+
 type TestResult = {
-  draft: {
-    message: string;
-    personalizationReason: string;
-    personalizationEvidence: string[];
-    confidence: number;
-    provider: string;
-    model: string;
-    demo: boolean;
-  };
+  drafts: DraftItem[];
   recentPostsUsed: number;
   latencyMs: number;
 };
 
-type RunState = { status: "idle" } | { status: "running" } | { status: "done"; result: TestResult } | { status: "error"; error: string };
+type RunState =
+  | { status: "idle" }
+  | { status: "running" }
+  | { status: "done"; result: TestResult; prospectId: string; judged: boolean; rejudging?: boolean; rejudgeError?: string }
+  | { status: "error"; error: string };
+
+type SetRun = Dispatch<SetStateAction<RunState>>;
 
 type MessageType = "" | "connection_request" | "follow_up" | "professional";
 
@@ -104,7 +136,9 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [prospect, setProspect] = useState<ProspectOption | null>(null);
-  const [messageType, setMessageType] = useState<MessageType>("");
+  const [messageType, setMessageType] = useState<MessageType>("connection_request");
+  const [draftCount, setDraftCount] = useState(3);
+  const [weights, setWeights] = useState<Weights>(DEFAULT_WEIGHTS);
   const [compare, setCompare] = useState(false);
   const [editorRun, setEditorRun] = useState<RunState>({ status: "idle" });
   const [activeRun, setActiveRun] = useState<RunState>({ status: "idle" });
@@ -193,23 +227,70 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
     }
   }
 
-  async function runTest(promptContent: string, setRun: (state: RunState) => void) {
+  const judging = messageType === "connection_request";
+
+  async function runTest(promptContent: string, setRun: SetRun) {
     if (!prospect) {
       return;
     }
+    const prospectId = prospect.id;
     setRun({ status: "running" });
     try {
       const result = await requestJson<TestResult>("/api/admin/prompts/test", {
         method: "POST",
         body: JSON.stringify({
-          prospectId: prospect.id,
+          prospectId,
           content: promptContent,
+          count: draftCount,
+          judge: judging,
           ...(messageType ? { messageType } : {}),
         }),
       });
-      setRun({ status: "done", result });
+      setRun({ status: "done", result, prospectId, judged: judging });
     } catch (error) {
       setRun({ status: "error", error: error instanceof Error ? error.message : "Generation failed." });
+    }
+  }
+
+  /** Judge again: re-judges the drafts already shown, in one call (spec 007, JDG-7). */
+  async function judgeAgain(run: RunState, setRun: SetRun) {
+    if (run.status !== "done") {
+      return;
+    }
+    const written = run.result.drafts.flatMap((item, index) => (item.draft ? [{ index, message: item.draft.message }] : []));
+    if (written.length === 0) {
+      return;
+    }
+    setRun((current) => (current.status === "done" ? { ...current, rejudging: true, rejudgeError: undefined } : current));
+    try {
+      const { judgements } = await requestJson<{ judgements: Array<{ judgement: Judgement | null; judgeError?: string }> }>(
+        "/api/admin/prompts/judge",
+        {
+          method: "POST",
+          body: JSON.stringify({ prospectId: run.prospectId, messages: written.map((item) => item.message) }),
+        },
+      );
+      setRun((current) => {
+        if (current.status !== "done") {
+          return current;
+        }
+        const drafts = current.result.drafts.map((item) => ({ ...item }));
+        written.forEach((item, position) => {
+          const next = judgements[position];
+          drafts[item.index] = {
+            ...drafts[item.index],
+            judgement: next?.judgement ?? null,
+            judgeError: next?.judgeError,
+          };
+        });
+        return { ...current, result: { ...current.result, drafts }, rejudging: false };
+      });
+    } catch (error) {
+      setRun((current) =>
+        current.status === "done"
+          ? { ...current, rejudging: false, rejudgeError: error instanceof Error ? error.message : "Judging failed." }
+          : current,
+      );
     }
   }
 
@@ -404,23 +485,53 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
               />
               Compare with active{activeVersion ? ` (v${activeVersion.version})` : ""}
             </label>
+            <label className="text-sm">
+              <span className="block font-medium">Drafts</span>
+              <input
+                type="number"
+                className={`${input} mt-1 w-20`}
+                min={1}
+                max={MAX_JUDGE_BATCH}
+                step={1}
+                value={draftCount}
+                onChange={(event) => {
+                  const next = Math.round(Number(event.target.value));
+                  setDraftCount(Number.isFinite(next) ? Math.min(MAX_JUDGE_BATCH, Math.max(1, next)) : 1);
+                }}
+              />
+            </label>
             <button
               type="button"
               className={primaryButton}
               disabled={!prospect || running || !content.trim()}
               onClick={generate}
             >
-              {running ? "Generating…" : "Generate draft"}
+              {running ? "Generating…" : draftCount === 1 ? "Generate draft" : `Generate ${draftCount} drafts`}
             </button>
           </div>
           <p className={`${muted} mt-2`}>
             {provider.label} · {provider.model}. Test drafts are not saved and LinkedIn is not called: only cached posts are used.
+            {judging
+              ? " Connection requests are scored by the LLM judge."
+              : " Only connection requests are scored."}
           </p>
 
+          {judging ? <WeightsPanel weights={weights} onChange={setWeights} /> : null}
+
           <div className={`mt-3 grid gap-3 ${compare && activeRun.status !== "idle" ? "md:grid-cols-2" : ""}`}>
-            <DraftResult title={dirty ? "Editor (unsaved)" : `Editor (v${base?.version ?? "–"})`} run={editorRun} />
+            <DraftResult
+              title={dirty ? "Editor (unsaved)" : `Editor (v${base?.version ?? "–"})`}
+              run={editorRun}
+              weights={weights}
+              onJudgeAgain={() => judgeAgain(editorRun, setEditorRun)}
+            />
             {compare && activeRun.status !== "idle" ? (
-              <DraftResult title={`Active (v${activeVersion?.version ?? "–"})`} run={activeRun} />
+              <DraftResult
+                title={`Active (v${activeVersion?.version ?? "–"})`}
+                run={activeRun}
+                weights={weights}
+                onJudgeAgain={() => judgeAgain(activeRun, setActiveRun)}
+              />
             ) : null}
           </div>
         </section>
@@ -467,41 +578,260 @@ function ProspectDetails({ prospect }: { prospect: ProspectOption }) {
   );
 }
 
-function DraftResult({ title, run }: { title: string; run: RunState }) {
-  const length = useMemo(() => (run.status === "done" ? Array.from(run.result.draft.message).length : 0), [run]);
+function formatScore(value: number) {
+  const rounded = Math.round(value * 100) / 100;
+  return `${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}`;
+}
+
+function WeightsPanel({ weights, onChange }: { weights: Weights; onChange: (weights: Weights) => void }) {
+  const range = scoreRange(weights);
+  const changed = ITEM_IDS.some((id) => weights[id] !== DEFAULT_WEIGHTS[id]);
+  return (
+    <details className="mt-3 rounded-md border border-gray-200 p-3 dark:border-gray-700">
+      <summary className="cursor-pointer text-sm font-medium">
+        Weights · scores range from {formatScore(range.min)} to {formatScore(range.max)}
+        {changed ? " · changed" : ""}
+      </summary>
+      <p className={`${muted} mt-2`}>
+        Score = Σ weight × value. Items that add points are worth 0 to +1 each; penalties −1 to 0 each. Changing a weight
+        re-scores every draft at once, without judging again. Weights are not saved.
+      </p>
+      <table className="mt-2 w-full text-xs">
+        <tbody>
+          {ITEM_IDS.map((id) => (
+            <tr key={id} className="border-t border-gray-100 dark:border-gray-800">
+              <td className="py-1 pr-2 font-mono">{id}</td>
+              <td className="py-1 pr-2">
+                <span className="font-medium">{RUBRIC[id].label}</span>
+                <span className={`${muted} block`}>{RUBRIC[id].description}</span>
+              </td>
+              <td className="py-1 text-right">
+                <input
+                  type="number"
+                  aria-label={`Weight for ${id}`}
+                  className={`${input} w-20 text-right`}
+                  min={MIN_WEIGHT}
+                  max={MAX_WEIGHT}
+                  step={WEIGHT_STEP}
+                  value={weights[id]}
+                  onChange={(event) => onChange({ ...weights, [id]: normalizeWeight(Number(event.target.value)) })}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <button type="button" className={`${secondaryButton} mt-2`} disabled={!changed} onClick={() => onChange(DEFAULT_WEIGHTS)}>
+        Reset to defaults
+      </button>
+    </details>
+  );
+}
+
+function scoreTone(total: number, range: { min: number; max: number }, gated: boolean) {
+  if (gated) {
+    return "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-100";
+  }
+  const share = range.max > 0 ? total / range.max : 0;
+  if (share >= 0.7) return "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100";
+  if (share >= 0.4) return "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-100";
+  return "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-100";
+}
+
+function DraftResult({
+  title,
+  run,
+  weights,
+  onJudgeAgain,
+}: {
+  title: string;
+  run: RunState;
+  weights: Weights;
+  onJudgeAgain: () => void;
+}) {
   if (run.status === "idle") {
     return null;
   }
+  const scores =
+    run.status === "done" && run.judged
+      ? run.result.drafts.map((item) => (item.judgement ? scoreJudgement(item.judgement, weights) : null))
+      : [];
+  const summary = summarizeScores(scores.flatMap((score) => (score ? [score.total] : [])));
+  const range = scoreRange(weights);
   return (
     <div className="rounded-md border border-gray-200 p-3 dark:border-gray-700">
       <h3 className="mb-2 text-sm font-semibold">{title}</h3>
       {run.status === "running" ? <p className={muted}>Generating…</p> : null}
       {run.status === "error" ? <pre className="whitespace-pre-wrap text-xs text-red-600">{run.error}</pre> : null}
       {run.status === "done" ? (
-        <div className="space-y-2 text-sm">
-          <p className="whitespace-pre-wrap rounded-md bg-gray-50 p-2 dark:bg-gray-800">{run.result.draft.message}</p>
-          <p className={`text-xs font-medium ${length > LINKEDIN_CHAR_LIMIT ? "text-red-600" : "text-green-700 dark:text-green-400"}`}>
-            {length} / {LINKEDIN_CHAR_LIMIT} characters
-          </p>
-          <div>
-            <p className="text-xs font-medium">Why this personalisation</p>
-            <p className="text-xs">{run.result.draft.personalizationReason}</p>
-          </div>
-          <div>
-            <p className="text-xs font-medium">Evidence</p>
-            <ul className="list-disc pl-4 text-xs">
-              {run.result.draft.personalizationEvidence.map((item, index) => (
-                <li key={index}>{item}</li>
-              ))}
-            </ul>
-          </div>
+        <div className="space-y-3 text-sm">
+          {run.judged ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-gray-50 p-2 text-xs dark:bg-gray-800">
+              {summary ? (
+                <>
+                  <span className="font-semibold">Mean {formatScore(summary.mean)}</span>
+                  <span>Min {formatScore(summary.min)}</span>
+                  <span>Max {formatScore(summary.max)}</span>
+                  <span className={muted}>
+                    {summary.count} of {run.result.drafts.length} scored · range {formatScore(range.min)} to {formatScore(range.max)}
+                  </span>
+                </>
+              ) : (
+                <span className={muted}>No draft was scored.</span>
+              )}
+              <button
+                type="button"
+                className={`${secondaryButton} ml-auto`}
+                disabled={run.rejudging || !run.result.drafts.some((item) => item.draft)}
+                onClick={onJudgeAgain}
+              >
+                {run.rejudging ? "Judging…" : "Judge again"}
+              </button>
+            </div>
+          ) : null}
+          {run.status === "done" && run.rejudgeError ? <p className="text-xs text-red-600">{run.rejudgeError}</p> : null}
+          {run.result.drafts.map((item, index) => (
+            <DraftCard
+              key={index}
+              index={index}
+              item={item}
+              judged={run.judged}
+              score={scores[index] ?? null}
+            />
+          ))}
           <p className={muted}>
-            Confidence {run.result.draft.confidence.toFixed(2)} · {run.result.draft.provider} · {run.result.draft.model} ·{" "}
-            {(run.result.latencyMs / 1000).toFixed(1)} s · {run.result.recentPostsUsed} post
-            {run.result.recentPostsUsed === 1 ? "" : "s"} used{run.result.draft.demo ? " · DEMO OUTPUT" : ""}
+            {(run.result.latencyMs / 1000).toFixed(1)} s to write · {run.result.recentPostsUsed} post
+            {run.result.recentPostsUsed === 1 ? "" : "s"} used
           </p>
         </div>
       ) : null}
     </div>
+  );
+}
+
+function DraftCard({
+  index,
+  item,
+  judged,
+  score,
+}: {
+  index: number;
+  item: DraftItem;
+  judged: boolean;
+  score: ReturnType<typeof scoreJudgement> | null;
+}) {
+  if (!item.draft) {
+    return (
+      <div className="rounded-md border border-red-200 p-2 dark:border-red-800">
+        <p className="text-xs font-semibold">Draft {index + 1}</p>
+        <pre className="whitespace-pre-wrap text-xs text-red-600">{item.error ?? "Generation failed."}</pre>
+      </div>
+    );
+  }
+  const draft = item.draft;
+  const length = Array.from(draft.message.trim()).length;
+  const judgement = item.judgement;
+  return (
+    <div className="rounded-md border border-gray-200 p-2 dark:border-gray-700">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold">Draft {index + 1}</span>
+        {judged && score ? (
+          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${scoreTone(score.total, score.range, score.gated)}`}>
+            {score.gated ? `Gated · ${formatScore(score.total)}` : formatScore(score.total)}
+          </span>
+        ) : null}
+        {judged && !judgement ? (
+          <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-200">
+            Not scored
+          </span>
+        ) : null}
+      </div>
+      <p className="whitespace-pre-wrap rounded-md bg-gray-50 p-2 dark:bg-gray-800">{draft.message}</p>
+      <p className={`mt-1 text-xs font-medium ${length > LINKEDIN_CHAR_LIMIT ? "text-red-600" : "text-green-700 dark:text-green-400"}`}>
+        {length} / {LINKEDIN_CHAR_LIMIT} characters
+      </p>
+      {judged && item.judgeError ? <p className="mt-1 text-xs text-red-600">Not scored: {item.judgeError.replace(/^Not scored: /, "")}</p> : null}
+      {judgement?.gate ? (
+        <p className="mt-1 text-xs text-red-600">
+          Gated ({judgement.gate.id}): {judgement.gate.reason}
+        </p>
+      ) : null}
+      {judgement?.items && score ? <ScoreBreakdown judgement={judgement} score={score} /> : null}
+      <details className="mt-1">
+        <summary className="cursor-pointer text-xs font-medium">Drafter&apos;s notes</summary>
+        <div className="mt-1 space-y-1">
+          <p className="text-xs">{draft.personalizationReason}</p>
+          <ul className="list-disc pl-4 text-xs">
+            {draft.personalizationEvidence.map((evidence, evidenceIndex) => (
+              <li key={evidenceIndex}>{evidence}</li>
+            ))}
+          </ul>
+          <p className={muted}>
+            Confidence {draft.confidence.toFixed(2)} · {draft.provider} · {draft.model}
+            {draft.demo ? " · DEMO OUTPUT" : ""}
+          </p>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function ScoreBreakdown({ judgement, score }: { judgement: Judgement; score: ReturnType<typeof scoreJudgement> }) {
+  const items = judgement.items;
+  if (!items) {
+    return null;
+  }
+  return (
+    <details className="mt-1">
+      <summary className="cursor-pointer text-xs font-medium">Score breakdown</summary>
+      <table className="mt-1 w-full text-xs">
+        <thead>
+          <tr className={muted}>
+            <th className="text-left font-normal">Item</th>
+            <th className="text-right font-normal">Value</th>
+            <th className="whitespace-nowrap px-1 text-right font-normal">Weight</th>
+            <th className="text-right font-normal">Points</th>
+          </tr>
+        </thead>
+        <tbody>
+          {score.lines.map((line) => {
+            const result = items[line.id];
+            const penalty = (PENALTY_ITEMS as readonly string[]).includes(line.id);
+            return (
+              <tr key={line.id} className="border-t border-gray-100 align-top dark:border-gray-800">
+                <td className="py-1 pr-2">
+                  <span className="font-medium">
+                    {line.id} {line.label}
+                  </span>
+                  <span className={`${muted} block`}>
+                    {result.reason}
+                    {result.quote ? ` “${result.quote}”` : ""}
+                  </span>
+                </td>
+                <td className="py-1 text-right">{result.judged ? line.value.toFixed(2) : "–"}</td>
+                <td className="px-1 py-1 text-right">{line.weight.toFixed(1)}</td>
+                <td
+                  className={`py-1 text-right font-medium ${
+                    penalty && line.points < 0 ? "text-red-600" : line.points > 0 ? "text-green-700 dark:text-green-400" : ""
+                  }`}
+                >
+                  {formatScore(line.points)}
+                </td>
+              </tr>
+            );
+          })}
+          <tr className="border-t border-gray-300 dark:border-gray-600">
+            <td className="py-1 font-semibold">Total</td>
+            <td />
+            <td />
+            <td className="py-1 text-right font-semibold">{formatScore(score.total)}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p className={`${muted} mt-1`}>
+        Judged by {judgement.provider} · {judgement.model}
+        {judgement.demo ? " (code checks only)" : ""} · {(judgement.latencyMs / 1000).toFixed(1)} s
+      </p>
+    </details>
   );
 }

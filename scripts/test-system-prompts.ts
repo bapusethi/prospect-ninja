@@ -223,7 +223,7 @@ async function main() {
     });
     const after = await counts();
     check(openai.systemPrompts.at(-1) === `Unsaved prompt ${suffix}`, "the model got the unsaved prompt");
-    check(result.draft.message.length > 0 && result.recentPostsUsed === 1, "returns the draft, using the cached post");
+    check(result.drafts.length === 1 && (result.drafts[0].draft?.message.length ?? 0) > 0 && result.recentPostsUsed === 1, "returns the draft, using the cached post");
     check(JSON.stringify(before) === JSON.stringify(after), "no row was created or changed");
     check((await getActivePrompt(KEY)).versionId === v2.id, "the active version is unchanged");
     await expectRejects(

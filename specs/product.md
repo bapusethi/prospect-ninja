@@ -123,6 +123,7 @@ These hold everywhere. Changing one requires its own approved spec.
 - **AI-6** Drafts are labelled in the UI: Generating, Generated, Edited, Failed, or DEMO OUTPUT.
 - **AI-7** The draft system prompt is stored as immutable, numbered versions (`SystemPromptVersion`), and exactly one is active (`ActiveSystemPrompt`). Every draft uses the active version, falling back to the prompt in code when there is none. The `generated` audit event records `promptVersion` (spec 004).
 - **AI-8** Admins edit and test prompts at `/admin/prompts`: a test draft for any prospect uses cached posts only and writes nothing. Saving creates version N+1, and any version can be made active (spec 004).
+- **AI-9** In the playground, a test run writes 1–5 drafts (3 by default). Connection requests are scored by an LLM judge (`src/modules/ai/judge.ts`) in one call per batch: rubric items C1–C5 add 0 to +1 each and penalties P1–P3, P5 take −1 to 0 each, times an admin-adjustable weight (default 1, so −4 to +5). Drafts over 300 characters, empty or with leftover placeholders score the minimum. Weights apply in the browser and are not stored; nothing about the judge is stored, and real drafting is not judged (spec 007).
 
 ### 4.6 Message review and send — `SEND`
 
@@ -245,7 +246,7 @@ See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `Disc
 
 ## 8. Verification
 
-Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:approval-limit`, `test:impersonation`, `test:system-prompts`, `test:password-reset`, `test:billing`, `test:rocketreach`, `test:unipile-discovery`. New specs should name the script or manual check that proves each acceptance criterion.
+Existing scripts (need a database): `npm run test:foundation`, `test:campaigns`, `test:discovery`, `test:messages`, `test:leads`, `test:lead-outreach`, `test:approval-limit`, `test:impersonation`, `test:system-prompts`, `test:connection-judge` (offline; `JUDGE_LIVE=1` adds a live run), `test:password-reset`, `test:billing`, `test:rocketreach`, `test:unipile-discovery`. New specs should name the script or manual check that proves each acceptance criterion.
 
 ---
 

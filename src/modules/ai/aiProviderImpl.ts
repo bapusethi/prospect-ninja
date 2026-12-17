@@ -138,10 +138,37 @@ export class AIProviderImpl implements AiProvider {
   model: string;
 
   /** Defaults to AI_PROVIDER: "anthropic" selects Anthropic; anything else selects OpenAI. */
-  constructor(provider: AiProviderName = resolveProviderName(env.aiProvider)) {
+  constructor(provider: AiProviderName = resolveProviderName(env.aiProvider), model?: string) {
     this.id = provider;
     this.label = PROVIDERS[provider].label;
-    this.model = PROVIDERS[provider].model();
+    this.model = model ?? PROVIDERS[provider].model();
+  }
+
+  /**
+   * One structured-output call at temperature 0 (OpenAI), for callers that own
+   * their prompt and schema, such as the connection-note judge (spec 007).
+   */
+  async generateStructured(request: {
+    instructions: string;
+    prompt: string;
+    schema: Record<string, unknown>;
+    name: string;
+  }): Promise<{ output: unknown; provider: string; model: string }> {
+    try {
+      const completion = await generateText({
+        model: PROVIDERS[this.id].languageModel(this.model),
+        temperature: this.id === "openai" ? 0 : undefined,
+        instructions: request.instructions,
+        prompt: request.prompt,
+        output: Output.object({
+          schema: jsonSchema<unknown>(request.schema as Parameters<typeof jsonSchema>[0]),
+          name: request.name,
+        }),
+      });
+      return { output: completion.output, provider: this.id, model: this.model };
+    } catch (error) {
+      throw toProviderError(error, this.label, this.model);
+    }
   }
 
   async generate(context: DraftContext, options: GenerateOptions = {}): Promise<GeneratedDraft> {
