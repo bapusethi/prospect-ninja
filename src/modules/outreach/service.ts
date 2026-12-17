@@ -2,6 +2,9 @@ import { Prisma } from "@prisma/client";
 import { prisma, runInteractiveTransaction } from "@/lib/db";
 import { hashBody } from "@/lib/crypto";
 import { getAiProvider } from "@/modules/ai";
+import { writeBestDraft } from "@/modules/ai/bestOf";
+import { judgeCompletion } from "@/modules/ai/judgeCompletion";
+import { env } from "@/lib/env";
 import { usableProductDescription } from "@/modules/ai/facts";
 import { parseIcp } from "@/modules/campaigns/schema";
 import { getActiveProvider } from "@/modules/integrations/service";
@@ -186,9 +189,15 @@ async function draftProspect(
   // Recent LinkedIn posts personalise the draft; empty when LinkedIn isn't linked.
   const activity = await getRecentPostsForProspect(userId, prospect);
 
+  // Spec 008: write several drafts and keep the one the judge scores best.
   const provider = getAiProvider();
-  const draft = await provider.generate(
+  const { draft, judge } = await writeBestDraft(
     buildProspectDraftContext(prospect, prospect.campaign, activity.posts),
+    {
+      generate: (context) => provider.generate(context),
+      complete: env.draftCandidates > 1 ? judgeCompletion() : null,
+      count: env.draftCandidates,
+    },
   );
 
   const payload = {
@@ -233,6 +242,7 @@ async function draftProspect(
           recentPosts: activity.posts.length,
           promptVersion: draft.promptVersion,
           systemPrompt: draft.systemPrompt,
+          ...(judge ? { judge } : {}),
         },
       },
     });

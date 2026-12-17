@@ -1,14 +1,12 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { env } from "@/lib/env";
 import { getAiProvider } from "@/modules/ai";
-import { AIProviderImpl } from "@/modules/ai/aiProviderImpl";
 import {
   judgeConnectionNotes,
   MAX_JUDGE_BATCH,
   type JudgeResult,
-  type StructuredCompletion,
 } from "@/modules/ai/judge";
+import { judgeCompletion } from "@/modules/ai/judgeCompletion";
 import { cachedPosts } from "@/modules/integrations/unipileActivity";
 import {
   assertCampaignCanDraft,
@@ -93,16 +91,6 @@ async function loadDraftContext(prospectId: string, messageType: TestDraftInput[
   const posts = prospect.isDemo ? [] : cachedPosts(prospect.recentPosts);
   const context = buildProspectDraftContext(prospect, prospect.campaign, posts, messageType);
   return { context, posts };
-}
-
-/** The judge's LLM call, or null in demo mode (code checks only). */
-function judgeCompletion(): StructuredCompletion | null {
-  if (env.aiProvider.toLowerCase() === "demo") {
-    return null;
-  }
-  // "legacy" and "auto" resolve to OpenAI, as drafting's fit scoring does.
-  const judge = new AIProviderImpl(undefined, env.judgeModel);
-  return (request) => judge.generateStructured(request);
 }
 
 function errorText(reason: unknown, fallback: string) {
