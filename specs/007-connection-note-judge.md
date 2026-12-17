@@ -55,19 +55,18 @@ The judge MUST see the same facts the drafter saw (`buildFactPack(context)`), so
 
 ### JDG-2 — Hard gates (score 0)
 
-These MUST give a score of 0, whatever else is true. The LLM MUST NOT be called for G1, G2 and G4:
+These MUST give a score of 0, whatever else is true. They are all checked in code, before any LLM call:
 
 | Gate | Rule | Checked by |
 | --- | --- | --- |
 | G1 | Message is over 300 characters (JavaScript `.length` after trimming) | code |
 | G2 | Message is empty | code |
-| G3 | Message states a "fact" about the prospect that isn't in the profile or recent activity (fabrication) | LLM |
 | G4 | Leftover placeholder or template text, such as `<buyers>`, `{firstName}`, `[Company]` | code |
 
 **Acceptance criteria**
 
 - [ ] Given a 301-character message, then score is 0, `gate` is `"G1"`, and no LLM call is made.
-- [ ] Given a message that congratulates the prospect on a funding round that no post or profile field mentions, then score is 0 and `gate` is `"G3"`, quoting the invented claim.
+- [ ] Given a 300-character message, then it is not gated (it lands in the 0.75 length band, JDG-3).
 
 ### JDG-3 — Rubric (weighted components)
 
@@ -79,13 +78,16 @@ Each message that passes the gates is scored on five components. The LLM rates C
 | C2 | **Genuine reaction** to that detail: what it makes you picture, why it seems practical, what you're curious about | 0.20 | A short reaction specific to the detail | Generic praise ("love what you're building") | None, or only "X caught my eye" / "came across your post" |
 | C3 | **Builder line naming their real buyers**, e.g. "I'm building a tool for finding and messaging <buyers> on LinkedIn." | 0.20 | Names buyers that fit this prospect's business (from their profile and the campaign ICP) | A builder line with vague buyers ("businesses", "your customers") | No builder line |
 | C4 | **Pilot line and one simple, direct question**, e.g. "I'm looking for a few founders to pilot it. Would you be up for it?" | 0.15 | Pilot offer and a single yes/no-style question, at the end | One of the two only, or a vague/indirect ask | Neither |
-| C5 | **Length** (code) | 0.15 | 288–300 chars → 1.0 | 270–287 → 0.75; 240–269 → 0.5 | < 240 → 0.25 |
+| C5 | **Length** (code) | 0.15 | 288–299 chars → 1.0 | 270–287 or exactly 300 → 0.75; 240–269 → 0.5 | < 240 → 0.25 |
+
+C1–C4 are weighted, not required: a draft missing one of them loses that component's points and nothing more (no caps).
 
 `base = 0.30·C1 + 0.20·C2 + 0.20·C3 + 0.15·C4 + 0.15·C5`
 
 **Acceptance criteria**
 
 - [ ] Given a 295-character message rated 2 on C1–C4 with no penalties, then score is 1.00.
+- [ ] Given the same message at exactly 300 characters, then score is 0.96.
 - [ ] Given a quote from the LLM that is not a substring of the message, then that component is rated 0 and the breakdown says so (the judge can't cite words that aren't there).
 
 ### JDG-4 — Penalties (subtracted from `base`)
@@ -96,6 +98,7 @@ Each message that passes the gates is scored on five components. The LLM rates C
 | P2 | AI-sounding words or phrasing, e.g. "delve", "leverage", "streamline", "seamless", "game-changer", "revolutionize", "elevate", "unlock", "empower", "cutting-edge", "resonate", "I came across", "I hope this finds you well"; plus any the LLM flags | −0.05 each, at most −0.20 | code list + LLM |
 | P3 | Lists features (two or more product features or capabilities named) | −0.15 | LLM |
 | P4 | Near-duplicate of an earlier draft in the same batch (JDG-6) | −0.10 | code |
+| P5 | Fabrication: states a "fact" about the prospect that isn't in the profile or recent activity. A fabricated detail also earns nothing on C1 | −0.25 | LLM |
 
 `score = clamp(base − penalties, 0, 1)`, rounded to 2 decimals.
 
@@ -103,10 +106,11 @@ Each message that passes the gates is scored on five components. The LLM rates C
 
 - [ ] Given a message containing "small tool", then P1 applies once and the breakdown names the phrase.
 - [ ] Given a message with five AI-sounding words, then P2 is −0.20, not −0.25.
+- [ ] Given a 295-character message rated 2 on C2–C4 whose only detail is invented, then C1 is 0, P5 applies, and score is 0.45: below the same draft with no detail at all (0.70), but well above 0. The fabrication penalty (0.25) is smaller than the weight of C1–C4 (0.85), so it never outweighs them.
 
 ### JDG-5 — Judge output
 
-`JudgeResult` MUST contain: `score`; `gate` (`null` or `G1`–`G4`, with the reason); `length`; for each of C1–C5 its rating, weight, points, quote and one-sentence reason; the list of penalties applied, with what matched; the judge's provider and model; and latency.
+`JudgeResult` MUST contain: `score`; `gate` (`null`, `G1`, `G2` or `G4`, with the reason); `length`; for each of C1–C5 its rating, weight, points, quote and one-sentence reason; the list of penalties applied, with what matched; the judge's provider and model; and latency.
 
 The LLM call MUST use structured output (JSON schema, as drafting does) with temperature 0. If the judge call fails or its output doesn't parse, the draft MUST still be shown, with "not scored" and the error. A failed judge MUST NOT count as a score of 0.
 
@@ -179,9 +183,9 @@ The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0.
 
 ## 9. Open questions
 
-1. **Exactly 300 characters**: over 300 scores 0. Should exactly 300 be in the top band (288–300) or only 288–299?
-2. **Weights**: are C1 0.30 / C2 0.20 / C3 0.20 / C4 0.15 / length 0.15 right? Should C1–C4 instead act as requirements, where a missing part caps the score (for example, no pilot question caps it at 0.5)?
-3. **Fabrication (G3)**: should an invented detail give 0, or a heavy penalty?
+1. ~~Exactly 300 characters~~: settled. The top band is 288–299. Exactly 300 is allowed, in the 0.75 band.
+2. ~~Weights~~: settled. C1–C4 are weighted, not required, with no caps.
+3. ~~Fabrication~~: settled. A heavy penalty (P5, −0.25), not a 0 gate, and never more than C1–C4 together.
 4. **Batch variety**: the drafter writes each draft separately, so it can't vary wording on purpose. Is P4 enough, or should the playground ask the drafter for all N drafts in one call (a change to the draft output)?
 5. **"Drafts only, never send"**: this is a rule for the drafter and is already guaranteed by the app. The rubric doesn't score it. Agreed?
 6. **Max N**: is 5 enough?
@@ -189,3 +193,4 @@ The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0.
 ## 10. Changelog
 
 - 2026-12-17 — Draft created.
+- 2026-12-17 — Settled questions 1–3: top length band is 288–299; C1–C4 stay weighted, with no caps; fabrication is penalty P5 (−0.25), not gate G3.
