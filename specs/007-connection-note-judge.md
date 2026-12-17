@@ -204,7 +204,7 @@ The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0.
 2. ~~Weights vs. must-haves~~: settled. No must-haves and no caps. Each item has a value from −1 to 1 and an admin-adjustable weight (default 1), giving a −4 to +5 range by default.
 3. ~~Fabrication~~: settled. Penalty P5 (−1 at most), never a gate.
 4. ~~Batch variety~~: settled. A batch is N drafts for the same prospect and campaign. No near-duplicate penalty.
-5. **Gated drafts (over 300 characters)**: on the new scale, should a gated draft score the minimum (−4 by default, as written above) or 0?
+5. ~~Gated drafts~~: settled. A gated draft (over 300 characters, empty, or a leftover placeholder) scores the minimum for the current weights (−4 by default), and the LLM isn't called.
 6. **"Drafts only, never send"**: this is a rule for the drafter and is already guaranteed by the app. The rubric doesn't score it. Agreed?
 7. **Max N**: is 5 enough?
 
@@ -213,3 +213,4 @@ The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0.
 - 2026-12-17 — Draft created.
 - 2026-12-17 — Settled questions 1–3: top length band is 288–299; C1–C4 stay weighted, with no caps; fabrication is a penalty, not a gate.
 - 2026-12-17 — Replaced the 0–1 weighted score with a value from −1 to 1 per item and admin-adjustable weights (default 1; range −4 to +5). A batch is N drafts for one prospect; dropped the near-duplicate penalty. Added the Weights panel, Judge again and the judge route.
+- 2026-12-17 — Settled question 5: gated drafts score the minimum for the current weights.
