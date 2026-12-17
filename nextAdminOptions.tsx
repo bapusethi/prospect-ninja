@@ -2,6 +2,7 @@ import type { ModelName, ModelOptions, NextAdminOptions } from "@premieroctet/ne
 import { Prisma } from "@prisma/client";
 import { BulkFreePeriodDialog } from "@/components/admin/BulkFreePeriodDialog";
 import { UNIPILE_PROVIDER } from "@/modules/integrations/unipileAuth";
+import { bestOfLabel, latestBestOf } from "@/modules/ai/bestOf";
 import {
   activeBillingUserWhere,
   freePeriodOpenWhere,
@@ -131,6 +132,27 @@ const overrides: ModelOptions<ModelName> = {
         "pastDueSince",
         "stripeCustomerId",
         "updatedAt",
+      ],
+    },
+  },
+  // Spec 008, BO3-6: the winning draft's judge score, from the latest
+  // `generated` audit event. All candidates are on the message's detail page.
+  OutreachMessage: {
+    list: {
+      display: [
+        "prospect",
+        "campaign",
+        "status",
+        {
+          key: "judgeScore",
+          label: "Judge score",
+          dependsOn: ["auditEvents.action", "auditEvents.metadata", "auditEvents.createdAt"],
+          formatter: ({ row }) =>
+            bestOfLabel(latestBestOf((row as { auditEvents?: Parameters<typeof latestBestOf>[0] })?.auditEvents)),
+        },
+        "body",
+        "aiModel",
+        "createdAt",
       ],
     },
   },

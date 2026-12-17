@@ -9,6 +9,8 @@ import { getAdminAccess } from "@/lib/admin";
 import { prisma as db } from "@/lib/db";
 import { ImpersonateButton } from "@/components/ImpersonateButton";
 import { BillingPanel } from "@/components/admin/BillingPanel";
+import { JudgePanel } from "@/components/admin/JudgePanel";
+import { latestBestOf } from "@/modules/ai/bestOf";
 import { TestUnipileConnectionButton } from "@/components/TestUnipileConnectionButton";
 import { UNIPILE_PROVIDER } from "@/modules/integrations/unipileAuth";
 import { impersonationBlockReason } from "@/modules/impersonation/service";
@@ -37,6 +39,7 @@ export default async function AdminPage(props: PromisePageProps) {
 
   const impersonateTarget = await userDetailTarget(params.nextadmin);
   const unipileConnectionId = await unipileConnectionDetailTarget(params.nextadmin);
+  const outreachMessage = await outreachMessageDetailTarget(params.nextadmin);
   let disabledReason: string | null = null;
   if (impersonateTarget) {
     disabledReason = impersonationBlockReason(user, impersonateTarget);
@@ -60,6 +63,9 @@ export default async function AdminPage(props: PromisePageProps) {
       {unipileConnectionId ? (
         <TestUnipileConnectionButton connectionId={unipileConnectionId} />
       ) : null}
+      {outreachMessage ? (
+        <JudgePanel record={latestBestOf(outreachMessage.auditEvents)} storedBody={outreachMessage.body} />
+      ) : null}
       <NextAdmin pageLoader={<PageLoader />} {...nextAdminProps} />
     </>
   );
@@ -72,6 +78,26 @@ function detailSegments(param: string | string[] | undefined) {
     return null;
   }
   return { model: segments[0].toLowerCase(), id: segments[1] };
+}
+
+/** Spec 008, BO3-6: the message and its `generated` events on /admin/outreachMessage/{id}. */
+async function outreachMessageDetailTarget(param: string | string[] | undefined) {
+  const detail = detailSegments(param);
+  if (detail?.model !== "outreachmessage") {
+    return null;
+  }
+  return db.outreachMessage.findUnique({
+    where: { id: detail.id },
+    select: {
+      body: true,
+      auditEvents: {
+        where: { action: "generated" },
+        orderBy: { createdAt: "desc" },
+        take: 1,
+        select: { action: true, metadata: true, createdAt: true },
+      },
+    },
+  });
 }
 
 /** The row id on /admin/integrationConnection/{id} when it's a Unipile row, else null. */

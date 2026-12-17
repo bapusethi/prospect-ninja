@@ -8,6 +8,15 @@ function optional(name: string): string | undefined {
   return value;
 }
 
+/** DRAFT_CANDIDATES: a whole number from 1 to 5, default 3. */
+function draftCandidates(value: string | undefined): number {
+  const parsed = value === undefined ? NaN : Number(value);
+  if (!Number.isInteger(parsed)) {
+    return 3;
+  }
+  return Math.min(5, Math.max(1, parsed));
+}
+
 export const env = {
   databaseUrl: process.env.DATABASE_URL,
   authSecret: process.env.AUTH_SECRET,
@@ -17,6 +26,8 @@ export const env = {
   aiProvider: optional("AI_PROVIDER") ?? "auto",
   /** Spec 007: the model the connection-note judge uses; defaults to the drafting model. */
   judgeModel: optional("JUDGE_MODEL"),
+  /** Spec 008, BO3-5: drafts written per prospect, best kept by the judge (1–5; 1 = no judge). */
+  draftCandidates: draftCandidates(optional("DRAFT_CANDIDATES")),
   cronSecret: optional("CRON_SECRET"),
   unipileApiKey: optional("UNIPILE_API_KEY"),
   /** Webhook endpoint secret from the Unipile dashboard; verifies unipile-signature. */

@@ -22,10 +22,10 @@ We know what a good connection note looks like (JDG-3, JDG-4). This spec turns t
 
 This is an evaluation tool for admins, and nothing else. It lives on `/admin/prompts`. How the app writes, stores and sends drafts for users does not change.
 
-- Changing real drafting. Users' drafts still use the active prompt version exactly as today, and are never judged or scored.
+- Changing real drafting. Users' drafts still use the active prompt version exactly as today, and are never judged or scored. (Superseded by spec 008: real prospect drafting now writes several drafts and keeps the one this judge scores best.)
 - Scoring follow-ups or `professional` messages. This rubric is for `connection_request` only.
 - Storing anything: drafts, judgements, scores or weights. Everything lives in the page and is gone on reload.
-- Scoring real drafts outside the playground, or blocking or rewriting drafts based on a score. (Possible later specs.)
+- Scoring real drafts outside the playground, or blocking or rewriting drafts based on a score. (Possible later specs. Spec 008 scores real drafts to pick one; it still never blocks or rewrites them.)
 - Editing the rubric's wording or the judge prompt from the UI. Only the weights are adjustable.
 - Changing the draft prompt. The rubric asks for more than the current v1 prompt does. Admins write a new prompt version in the playground, as spec 004 allows.
 - Sending anything. The playground stays read-only (PRM-6): no rows are written, and LinkedIn is never called.

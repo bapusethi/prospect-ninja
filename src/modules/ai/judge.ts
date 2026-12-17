@@ -668,3 +668,61 @@ export async function judgeConnectionNotes(input: {
     };
   });
 }
+
+// ---------------------------------------------------------------------------
+// Best of N (spec 008)
+// ---------------------------------------------------------------------------
+
+export type BestPick = {
+  /** Index into the results passed in. */
+  index: number;
+  /** "score": the highest-scoring ungated draft won. "fallback": no ungated draft was scored (BO3-3). */
+  picked: "score" | "fallback";
+  /** Each result's total with these weights; null when it was not scored. */
+  scores: Array<number | null>;
+};
+
+/**
+ * Spec 008, BO3-2 and BO3-3: picks the draft to keep from a judged batch.
+ * The highest score among ungated, scored drafts wins; ties go to the higher
+ * C1, then the smaller P5 penalty, then the earlier draft. When no ungated
+ * draft was scored, falls back to the first ungated draft, else the first.
+ * Pure: no I/O.
+ */
+export function pickBest(results: JudgeResult[], weights: Weights = DEFAULT_WEIGHTS): BestPick {
+  if (results.length === 0) {
+    throw new Error("pickBest needs at least one draft.");
+  }
+  const scores = results.map((result) => (result.judgement ? scoreJudgement(result.judgement, weights).total : null));
+  const itemValue = (index: number, id: ItemId) => {
+    const items = results[index].judgement?.items;
+    return items && items[id].judged ? items[id].value : 0;
+  };
+
+  let best: number | null = null;
+  results.forEach((result, index) => {
+    const judgement = result.judgement;
+    if (!judgement || judgement.gate || scores[index] === null) {
+      return;
+    }
+    if (best === null) {
+      best = index;
+      return;
+    }
+    const diff = (scores[index] as number) - (scores[best] as number);
+    const better =
+      diff > 0 ||
+      (diff === 0 &&
+        (itemValue(index, "C1") > itemValue(best, "C1") ||
+          (itemValue(index, "C1") === itemValue(best, "C1") && itemValue(index, "P5") > itemValue(best, "P5"))));
+    if (better) {
+      best = index;
+    }
+  });
+  if (best !== null) {
+    return { index: best, picked: "score", scores };
+  }
+
+  const ungated = results.findIndex((result) => !result.judgement?.gate);
+  return { index: ungated === -1 ? 0 : ungated, picked: "fallback", scores };
+}
