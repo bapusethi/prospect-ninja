@@ -20,6 +20,9 @@ We know what a good connection note looks like (JDG-3, JDG-4). This spec turns t
 
 ## 3. Non-goals
 
+This is an evaluation tool for admins, and nothing else. It lives on `/admin/prompts`. How the app writes, stores and sends drafts for users does not change.
+
+- Changing real drafting. Users' drafts still use the active prompt version exactly as today, and are never judged or scored.
 - Scoring follow-ups or `professional` messages. This rubric is for `connection_request` only.
 - Storing anything: drafts, judgements, scores or weights. Everything lives in the page and is gone on reload.
 - Scoring real drafts outside the playground, or blocking or rewriting drafts based on a score. (Possible later specs.)
@@ -205,7 +208,7 @@ The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0.
 3. ~~Fabrication~~: settled. Penalty P5 (−1 at most), never a gate.
 4. ~~Batch variety~~: settled. A batch is N drafts for the same prospect and campaign. No near-duplicate penalty.
 5. ~~Gated drafts~~: settled. A gated draft (over 300 characters, empty, or a leftover placeholder) scores the minimum for the current weights (−4 by default), and the LLM isn't called.
-6. **"Drafts only, never send"**: this is a rule for the drafter and is already guaranteed by the app. The rubric doesn't score it. Agreed?
+6. ~~"Drafts only, never send"~~: settled. Not scored. This is an evaluation tool that never sends anything, and the app already never sends a draft without a person's approval.
 7. **Max N**: is 5 enough?
 
 ## 10. Changelog
@@ -214,3 +217,4 @@ The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0.
 - 2026-12-17 — Settled questions 1–3: top length band is 288–299; C1–C4 stay weighted, with no caps; fabrication is a penalty, not a gate.
 - 2026-12-17 — Replaced the 0–1 weighted score with a value from −1 to 1 per item and admin-adjustable weights (default 1; range −4 to +5). A batch is N drafts for one prospect; dropped the near-duplicate penalty. Added the Weights panel, Judge again and the judge route.
 - 2026-12-17 — Settled question 5: gated drafts score the minimum for the current weights.
+- 2026-12-17 — Made it explicit that this is an admin evaluation tool only, with no change to real drafting. Settled question 6: "never send" is not scored.
