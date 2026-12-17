@@ -2,21 +2,26 @@ type Bucket = { count: number; resetAt: number };
 
 const buckets = new Map<string, Bucket>();
 
+/** Takes `cost` units (default 1) from the bucket, or none when they don't all fit. */
 export function consumeRateLimit(
   key: string,
   limit: number,
   windowMs: number,
+  cost = 1,
 ): boolean {
   const now = Date.now();
   const existing = buckets.get(key);
   if (!existing || existing.resetAt <= now) {
-    buckets.set(key, { count: 1, resetAt: now + windowMs });
+    if (cost > limit) {
+      return false;
+    }
+    buckets.set(key, { count: cost, resetAt: now + windowMs });
     return true;
   }
-  if (existing.count >= limit) {
+  if (existing.count + cost > limit) {
     return false;
   }
-  existing.count += 1;
+  existing.count += cost;
   return true;
 }
 

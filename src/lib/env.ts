@@ -15,6 +15,8 @@ export const env = {
   openaiApiKey: optional("OPENAI_API_KEY"),
   openaiModel: optional("OPENAI_MODEL") ?? "gpt-4o-mini",
   aiProvider: optional("AI_PROVIDER") ?? "auto",
+  /** Spec 007: the model the connection-note judge uses; defaults to the drafting model. */
+  judgeModel: optional("JUDGE_MODEL"),
   cronSecret: optional("CRON_SECRET"),
   unipileApiKey: optional("UNIPILE_API_KEY"),
   /** Webhook endpoint secret from the Unipile dashboard; verifies unipile-signature. */
