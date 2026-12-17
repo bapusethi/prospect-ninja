@@ -9,26 +9,30 @@
 
 The admin playground (spec 004) shows one draft at a time. To tell whether a change to the prompt makes connection notes better, an admin has to read every draft and judge it from memory. Nothing is measured, so two prompt versions can't be compared fairly, and one lucky or unlucky draft misleads.
 
-We know what a good connection note looks like (section 5, JDG-3). This spec turns that into a rubric that an LLM judge applies. The judge gives each draft a score from 0 to 1. The playground writes several drafts per run and scores each one.
+We know what a good connection note looks like (JDG-3, JDG-4). This spec turns that into a rubric that an LLM judge applies. For one prospect and campaign, the playground writes several drafts (3 by default), the judge rates each one against every rubric item, and the admin sees the scores. The admin can change the weight of each item and see the scores update without judging again.
 
 ## 2. Goals
 
-- One module, `src/modules/ai/judge.ts`, takes a prospect (profile and recent activity), the campaign and a draft. It returns a score from 0 to 1 with a breakdown for each criterion.
-- The playground writes N drafts per run (3 by default) and shows each one with its score and breakdown, plus the mean, min and max.
-- Checks that code can do exactly (length, banned phrases, leftover placeholders, near-duplicates in the batch) are done in code, not by the LLM.
+- One module, `src/modules/ai/judge.ts`, takes a prospect (profile and recent activity), the campaign and a draft. It returns a value for each rubric item, and a total score.
+- The playground writes N drafts for the same prospect and campaign (3 by default), judges each one, and shows each draft's score and breakdown, plus the batch's mean, min and max.
+- An admin can change each item's weight in the playground and see every score update at once.
+- Checks that code can do exactly (length, banned phrases, AI-sounding word list, leftover placeholders) are done in code, not by the LLM.
 
 ## 3. Non-goals
 
 - Scoring follow-ups or `professional` messages. This rubric is for `connection_request` only.
-- Scoring real drafts outside the playground, storing scores, or blocking or rewriting drafts based on a score. (Possible later specs.)
+- Storing anything: drafts, judgements, scores or weights. Everything lives in the page and is gone on reload.
+- Scoring real drafts outside the playground, or blocking or rewriting drafts based on a score. (Possible later specs.)
+- Editing the rubric's wording or the judge prompt from the UI. Only the weights are adjustable.
 - Changing the draft prompt. The rubric asks for more than the current v1 prompt does. Admins write a new prompt version in the playground, as spec 004 allows.
 - Sending anything. The playground stays read-only (PRM-6): no rows are written, and LinkedIn is never called.
 
 ## 4. Users and scenarios
 
-- *As an admin*, I want to write 3 drafts for a prospect and see each one's score, so that I can tell how good the prompt is and how much its drafts vary.
+- *As an admin*, I want to write 3 drafts for one prospect and campaign and see each one's score, so that I can tell how good the prompt is.
 - *As an admin*, I want to see why a draft lost points (no real detail, no pilot ask, a banned phrase, 304 characters), so that I know what to change in the prompt.
-- *As an admin*, I want to compare the mean score of the edited prompt against the active version, so that I only activate prompts that score higher.
+- *As an admin*, I want to change how much each rubric item counts and see the scores re-evaluated, so that I can try out what "good" should mean without paying for another run.
+- *As an admin*, I want to compare the edited prompt's mean score against the active version's, so that I only activate prompts that score higher.
 
 ## 5. Requirements
 
@@ -36,111 +40,122 @@ Prefix: `JDG` (judge).
 
 ### JDG-1 — One judge module
 
-`src/modules/ai/judge.ts` MUST hold everything about the judge: the rubric, the judge's system prompt, the JSON schema for its output, the checks done in code, and the scoring maths. It MUST export:
+`src/modules/ai/judge.ts` MUST hold everything about the judge: the rubric items and their default weights, the judge's system prompt, the JSON schema for its output, the checks done in code, and the scoring maths. It MUST export:
 
 ```ts
 judgeConnectionNote(input: {
   context: DraftContext;      // prospect profile, recent posts and campaign, the same as drafting uses
   message: string;            // the draft to judge
-  siblings?: string[];        // other drafts from the same batch, for JDG-6
-}): Promise<JudgeResult>
+}): Promise<Judgement>
+
+scoreJudgement(judgement: Judgement, weights: Weights): Score   // pure; also runs in the browser
+DEFAULT_WEIGHTS: Weights                                          // every item 1
 ```
 
-The judge MUST see the same facts the drafter saw (`buildFactPack(context)`), so it can tell whether a detail is real.
+The judge MUST see the same facts the drafter saw (`buildFactPack(context)`), so it can tell whether a detail is real. `scoreJudgement` MUST be pure (no I/O), so the playground can call it in the browser when weights change.
 
 **Acceptance criteria**
 
-- [ ] Given a prospect, a campaign and a message, when `judgeConnectionNote` runs, then it returns a `score` in [0, 1] rounded to 2 decimals, and a breakdown.
-- [ ] Changing the rubric's weights or wording means editing only `judge.ts`.
+- [ ] Given a prospect, a campaign and a message, when `judgeConnectionNote` runs, then it returns a value for every rubric item and the reason for each.
+- [ ] Changing the rubric's items, anchors or default weights means editing only `judge.ts`.
 
-### JDG-2 — Hard gates (score 0)
+### JDG-2 — Hard gates
 
-These MUST give a score of 0, whatever else is true. They are all checked in code, before any LLM call:
+These are checked in code, before any LLM call. A gated draft is not sent to the judge, and its score is the lowest possible score for the current weights (`−Σ penalty weights`, which is −4 with default weights). It is shown as "Gated: <reason>".
 
-| Gate | Rule | Checked by |
-| --- | --- | --- |
-| G1 | Message is over 300 characters (JavaScript `.length` after trimming) | code |
-| G2 | Message is empty | code |
-| G4 | Leftover placeholder or template text, such as `<buyers>`, `{firstName}`, `[Company]` | code |
-
-**Acceptance criteria**
-
-- [ ] Given a 301-character message, then score is 0, `gate` is `"G1"`, and no LLM call is made.
-- [ ] Given a 300-character message, then it is not gated (it lands in the 0.75 length band, JDG-3).
-
-### JDG-3 — Rubric (weighted components)
-
-Each message that passes the gates is scored on five components. The LLM rates C1–C4 as 0, 1 or 2 and quotes the exact part of the message it relied on. Code turns 0/1/2 into 0, 0.5 and 1. C5 is computed in code.
-
-| # | Component | Weight | 2 (full) | 1 (half) | 0 |
-| --- | --- | --- | --- | --- | --- |
-| C1 | **Specific real detail**: one concrete thing they built or did, taken from recent activity or profile. "Congrats on <milestone>!" is optional | 0.30 | A specific, checkable detail (a product, launch, post topic, milestone) | Only something generic: their role, company name or industry | None |
-| C2 | **Genuine reaction** to that detail: what it makes you picture, why it seems practical, what you're curious about | 0.20 | A short reaction specific to the detail | Generic praise ("love what you're building") | None, or only "X caught my eye" / "came across your post" |
-| C3 | **Builder line naming their real buyers**, e.g. "I'm building a tool for finding and messaging <buyers> on LinkedIn." | 0.20 | Names buyers that fit this prospect's business (from their profile and the campaign ICP) | A builder line with vague buyers ("businesses", "your customers") | No builder line |
-| C4 | **Pilot line and one simple, direct question**, e.g. "I'm looking for a few founders to pilot it. Would you be up for it?" | 0.15 | Pilot offer and a single yes/no-style question, at the end | One of the two only, or a vague/indirect ask | Neither |
-| C5 | **Length** (code) | 0.15 | 288–299 chars → 1.0 | 270–287 or exactly 300 → 0.75; 240–269 → 0.5 | < 240 → 0.25 |
-
-C1–C4 are weighted, not required: a draft missing one of them loses that component's points and nothing more (no caps).
-
-`base = 0.30·C1 + 0.20·C2 + 0.20·C3 + 0.15·C4 + 0.15·C5`
+| Gate | Rule |
+| --- | --- |
+| G1 | Message is over 300 characters (JavaScript `.length` after trimming). LinkedIn rejects it. |
+| G2 | Message is empty. |
+| G4 | Leftover placeholder or template text, such as `<buyers>`, `{firstName}`, `[Company]`. |
 
 **Acceptance criteria**
 
-- [ ] Given a 295-character message rated 2 on C1–C4 with no penalties, then score is 1.00.
-- [ ] Given the same message at exactly 300 characters, then score is 0.96.
-- [ ] Given a quote from the LLM that is not a substring of the message, then that component is rated 0 and the breakdown says so (the judge can't cite words that aren't there).
+- [ ] Given a 301-character message, then it is gated G1, no LLM call is made, and with default weights its score is −4.
+- [ ] Given a 300-character message, then it is not gated (it gets 0.75 for length, JDG-3).
 
-### JDG-4 — Penalties (subtracted from `base`)
+### JDG-3 — Rubric items that add points (0 to +1 each)
 
-| # | Penalty | Points | Checked by |
+Each item gets a value from 0 to 1. The LLM gives C1–C4 and quotes the exact part of the message it relied on. C5 is computed in code. An item that is missing gets 0. None of them is required, and nothing caps the score.
+
+| # | Item | 1.0 | 0.5 | 0 |
+| --- | --- | --- | --- | --- |
+| C1 | **Specific real detail**: one concrete thing they built or did, from recent activity or profile. "Congrats on <milestone>!" is optional | A specific, checkable detail (a product, launch, post topic, milestone) | Only something generic: their role, company name or industry | None, or the only detail is invented (see P5) |
+| C2 | **Genuine reaction** to that detail: what it makes you picture, why it seems practical, what you're curious about | A short reaction specific to the detail | Generic praise ("love what you're building") | None, or only "X caught my eye" / "came across your post" |
+| C3 | **Builder line naming their real buyers**, e.g. "I'm building a tool for finding and messaging <buyers> on LinkedIn." | Names buyers that fit this prospect's business (from their profile and the campaign ICP) | A builder line with vague buyers ("businesses", "your customers") | No builder line |
+| C4 | **Pilot line and one simple, direct question**, e.g. "I'm looking for a few founders to pilot it. Would you be up for it?" | Pilot offer and a single yes/no-style question, at the end | Only one of the two, or a vague or indirect ask | Neither |
+| C5 | **Length** (code) | 288–299 chars | 270–287 or exactly 300 → 0.75; 240–269 → 0.5 | < 240 → 0.25 |
+
+The LLM MAY give values between the anchors (for example 0.75). Code clamps every value to [0, 1] and rounds it to 2 decimals.
+
+**Acceptance criteria**
+
+- [ ] Given a quote from the LLM that is not a substring of the message, then that item's value is 0 and the breakdown says so (the judge can't cite words that aren't there).
+- [ ] Given a 299-character message, C5 is 1.0; given 300 characters, C5 is 0.75.
+
+### JDG-4 — Rubric items that take points away (−1 to 0 each)
+
+| # | Item | Value | Checked by |
 | --- | --- | --- | --- |
-| P1 | Banned phrase, case-insensitive: "Interested in hearing more?", "Could that be useful for you?", "without more hours", "small tool" | −0.25 each | code |
-| P2 | AI-sounding words or phrasing, e.g. "delve", "leverage", "streamline", "seamless", "game-changer", "revolutionize", "elevate", "unlock", "empower", "cutting-edge", "resonate", "I came across", "I hope this finds you well"; plus any the LLM flags | −0.05 each, at most −0.20 | code list + LLM |
-| P3 | Lists features (two or more product features or capabilities named) | −0.15 | LLM |
-| P4 | Near-duplicate of an earlier draft in the same batch (JDG-6) | −0.10 | code |
-| P5 | Fabrication: states a "fact" about the prospect that isn't in the profile or recent activity. A fabricated detail also earns nothing on C1 | −0.25 | LLM |
+| P1 | **Banned phrase**, case-insensitive: "Interested in hearing more?", "Could that be useful for you?", "without more hours", "small tool" | −0.5 per phrase found, at most −1 | code |
+| P2 | **AI-sounding words or phrasing**, e.g. "delve", "leverage", "streamline", "seamless", "game-changer", "revolutionize", "elevate", "unlock", "empower", "cutting-edge", "resonate", "I came across", "I hope this finds you well"; plus any the LLM flags | −0.25 per word or phrase, at most −1 | code list + LLM |
+| P3 | **Lists features** | −0.5 for two features named, −1 for three or more | LLM |
+| P5 | **Fabrication**: states a "fact" about the prospect that isn't in the profile or recent activity | −1 for an invented fact; −0.5 for an embellished real one | LLM, quoting the claim |
 
-`score = clamp(base − penalties, 0, 1)`, rounded to 2 decimals.
+With default weights, P5's −1 can never outweigh C1–C4 (up to +4).
+
+(P4, a near-duplicate penalty, was dropped: the drafts in a batch are for the same prospect, so they are expected to share the same detail and buyers.)
 
 **Acceptance criteria**
 
-- [ ] Given a message containing "small tool", then P1 applies once and the breakdown names the phrase.
-- [ ] Given a message with five AI-sounding words, then P2 is −0.20, not −0.25.
-- [ ] Given a 295-character message rated 2 on C2–C4 whose only detail is invented, then C1 is 0, P5 applies, and score is 0.45: below the same draft with no detail at all (0.70), but well above 0. The fabrication penalty (0.25) is smaller than the weight of C1–C4 (0.85), so it never outweighs them.
+- [ ] Given a message containing "small tool" and "without more hours", then P1 is −1 and both phrases are named.
+- [ ] Given a message with five AI-sounding words, then P2 is −1, not −1.25.
 
-### JDG-5 — Judge output
+### JDG-5 — Total score and weights
 
-`JudgeResult` MUST contain: `score`; `gate` (`null`, `G1`, `G2` or `G4`, with the reason); `length`; for each of C1–C5 its rating, weight, points, quote and one-sentence reason; the list of penalties applied, with what matched; the judge's provider and model; and latency.
+`score = Σ weightᵢ × valueᵢ` over C1–C5 and P1–P3, P5, rounded to 2 decimals.
 
-The LLM call MUST use structured output (JSON schema, as drafting does) with temperature 0. If the judge call fails or its output doesn't parse, the draft MUST still be shown, with "not scored" and the error. A failed judge MUST NOT count as a score of 0.
+With every weight at its default of 1, scores run from **−4** (every penalty at its worst and nothing earned) to **+5** (C1–C5 all at 1, no penalties). The playground MUST show the current possible range next to the scores (`−Σ penalty weights` to `+Σ positive weights`), since it changes with the weights.
+
+A weight MUST be a number from 0 to 5, in steps of 0.1. Setting a weight to 0 turns that item off.
+
+**Acceptance criteria**
+
+- [ ] Given default weights and a 295-character message with C1–C4 at 1 and no penalties, then the score is 5.
+- [ ] Given the same message with an invented detail (C1 0, P5 −1), then the score is 3.
+- [ ] Given C3's weight set to 2, then every draft's score changes by its C3 value, without a new LLM call.
+
+### JDG-6 — Judge output and failures
+
+`Judgement` MUST contain: `gate` (`null`, `G1`, `G2` or `G4`, with the reason); `length`; for each item its value, quote (where there is one) and one-sentence reason; the penalties found, with what matched; the judge's provider and model; and latency. It MUST NOT contain weights; `Score` adds them.
+
+The LLM call MUST use structured output (JSON schema, as drafting does) with temperature 0. If the judge call fails or its output doesn't parse, the draft MUST still be shown, with "Not scored: <error>". It is left out of the batch statistics; a failed judge MUST NOT count as any score.
 
 **Acceptance criteria**
 
 - [ ] Given the judge model returns invalid JSON, then the playground shows the draft with "Not scored: <error>", and the batch statistics leave it out.
 
-### JDG-6 — Batch variety
+### JDG-7 — Playground: N drafts, scored, adjustable weights
 
-When `siblings` are given, code MUST flag a draft as a near-duplicate of an earlier one if both open with the same first 6 words (lower-cased, punctuation removed) or their word-trigram Jaccard similarity is ≥ 0.5. Only the later draft of the pair is penalised (P4). The batch summary MUST show a variety figure: 1 − the mean pairwise trigram Jaccard.
+The playground MUST add:
 
-**Acceptance criteria**
-
-- [ ] Given three drafts where #3 starts with the same 6 words as #1, then only #3 gets P4.
-
-### JDG-7 — Playground: N drafts, scored
-
-The playground MUST add a **Drafts** number input (default 3, range 1–5). **Generate** then writes N drafts in parallel with the prompt in the editor, judges each one (passing the others as `siblings`), and shows:
-
-- each draft with its character count, its score as a badge, and an expandable breakdown (JDG-5);
-- the batch's mean, min and max score, and its variety figure;
-- in compare mode (editor against the active version), both batches side by side with their means.
+- A **Drafts** number input (default 3, range 1–5). **Generate** writes N drafts for the chosen prospect and campaign, in parallel, with the prompt in the editor, then judges each one.
+- For each draft: the message, its character count, its score as a badge, and an expandable breakdown showing each item's value, weight, points and reason.
+- For the batch: the mean, min and max score, and the possible range (JDG-5).
+- A **Weights** panel listing every item (C1–C5, P1–P3, P5) with its weight and a **Reset to defaults** button. Changing a weight MUST re-score every draft on the page at once, in the browser, with no request to the server.
+- A **Judge again** button that re-runs the judge on the drafts already shown, without writing new drafts.
+- In compare mode (editor against the active version), both batches side by side, each with its mean, scored with the same weights.
 
 Scoring MUST run only when the message type is `connection_request`. For other types the playground works as it does today, without scores.
 
-Each draft counts against the existing limit of 20 test drafts a minute, so a run of N uses N. Judge calls do not count against that limit.
+Each draft counts against the existing limit of 20 test drafts a minute, so a run of N uses N. Judge calls (including Judge again) count against a separate limit of 30 a minute.
+
+Weights live only in the page. They are not stored, and they reset to the defaults on reload.
 
 **Acceptance criteria**
 
-- [ ] Given an admin with a prospect chosen and the type `connection_request`, when they click Generate with Drafts = 3, then three drafts appear, each with a score and breakdown, and the batch mean/min/max is shown.
+- [ ] Given an admin with a prospect chosen and the type `connection_request`, when they click Generate with Drafts = 3, then three drafts for that prospect appear, each with a score and breakdown, and the batch mean/min/max is shown.
+- [ ] Given drafts on the page, when the admin changes a weight, then all scores and the batch statistics update with no network request.
 - [ ] Given Drafts = 6, then the API returns 400.
 - [ ] Still writes nothing to the database and makes no Unipile call (PRM-6).
 
@@ -152,45 +167,49 @@ Each draft counts against the existing limit of 20 test drafts a minute, so a ru
 
 ### Data model
 
-None. Scores are not stored.
+None. Nothing is stored.
 
 ### API
 
 | Method | Route | Request | Response | Errors |
 | --- | --- | --- | --- | --- |
-| POST | `/api/admin/prompts/test` | existing body + `count?: 1–5` (default 1, for compatibility) + `judge?: boolean` | `{ drafts: [{ draft, judgement \| null, judgeError? }], batch: { mean, min, max, variety } \| null, recentPostsUsed, latencyMs }` | 400 bad count; 404 non-admin; 429 rate limit |
+| POST | `/api/admin/prompts/test` | existing body + `count?: 1–5` (default 1, for compatibility) + `judge?: boolean` | `{ drafts: [{ draft, judgement \| null, judgeError? }], recentPostsUsed, latencyMs }` | 400 bad count; 404 non-admin; 429 rate limit |
+| POST | `/api/admin/prompts/judge` | `{ prospectId, messages: string[] (1–5) }` | `{ judgements: [{ judgement \| null, judgeError? }] }` | 400; 404 non-admin; 429 |
 
-The route checks the rate limit for `count` units before generating anything.
+The server returns judgements (values, not scores). The browser applies the weights with `scoreJudgement`. The test route checks the rate limit for `count` units before generating anything.
 
 ### Modules and UI
 
-- `src/modules/ai/judge.ts` (new): rubric constants, judge prompt, JSON schema, code checks, `judgeConnectionNote`, `summariseBatch`.
-- `src/modules/prompts/playground.ts`: `testDraftForProspect` takes `count` and `judge`, and generates and judges in parallel (`Promise.allSettled`, so one failure doesn't lose the others).
-- `src/components/admin/PromptPlayground.tsx`: Drafts input, score badges, breakdown, batch summary.
+- `src/modules/ai/judge.ts` (new): rubric items and default weights, judge prompt, JSON schema, code checks, `judgeConnectionNote`, `scoreJudgement`. The code checks and `scoreJudgement` MUST NOT import server-only modules, so the client component can import them.
+- `src/modules/prompts/playground.ts`: `testDraftForProspect` takes `count` and `judge`, and generates and judges in parallel (`Promise.allSettled`, so one failure doesn't lose the others). New `judgeMessagesForProspect` for Judge again.
+- `src/app/api/admin/prompts/judge/route.ts` (new).
+- `src/components/admin/PromptPlayground.tsx`: Drafts input, score badges, breakdown, batch summary, Weights panel, Judge again.
 
 ### External providers
 
-The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0. A run of N makes N draft calls plus N judge calls. A `JUDGE_MODEL` env var MAY pick a different model from the drafter, to reduce a model's bias toward its own writing. Demo mode: the judge returns the code-only checks (gates, C5, P1, P2, P4) and marks C1–C4 "not judged in demo mode".
+The judge uses the configured AI provider (`AIProviderImpl`) with temperature 0. A run of N makes N draft calls plus N judge calls. A `JUDGE_MODEL` env var MAY pick a different model from the drafter, to reduce a model's bias toward its own writing. Demo mode: the judge returns only the code checks (gates, C5, P1, the P2 word list) and marks C1–C4, P3 and P5 "not judged in demo mode".
 
 ## 8. Tasks
 
-- [ ] `judge.ts` with code checks and scoring
+- [ ] `judge.ts`: code checks, `scoreJudgement`, default weights
 - [ ] Judge prompt and schema
-- [ ] `count` / `judge` in `testDraftForProspect` and the test route
-- [ ] Playground UI
-- [ ] `scripts/test-connection-judge.ts`: gates, length bands, penalties, near-duplicate detection and scoring maths (no LLM needed), plus a few hand-labelled good and bad notes run against the real judge
+- [ ] `count` / `judge` in `testDraftForProspect` and the test route; new judge route
+- [ ] Playground UI, including the Weights panel
+- [ ] `scripts/test-connection-judge.ts`: gates, length bands, penalties and the scoring maths with default and changed weights (no LLM needed), plus a few hand-labelled good and bad notes run against the real judge
 - [ ] Update spec 004's playground notes and `product.md`
 
 ## 9. Open questions
 
-1. ~~Exactly 300 characters~~: settled. The top band is 288–299. Exactly 300 is allowed, in the 0.75 band.
-2. ~~Weights~~: settled. C1–C4 are weighted, not required, with no caps.
-3. ~~Fabrication~~: settled. A heavy penalty (P5, −0.25), not a 0 gate, and never more than C1–C4 together.
-4. **Batch variety**: the drafter writes each draft separately, so it can't vary wording on purpose. Is P4 enough, or should the playground ask the drafter for all N drafts in one call (a change to the draft output)?
-5. **"Drafts only, never send"**: this is a rule for the drafter and is already guaranteed by the app. The rubric doesn't score it. Agreed?
-6. **Max N**: is 5 enough?
+1. ~~Exactly 300 characters~~: settled. Full length points need 288–299. Exactly 300 is allowed and gets 0.75.
+2. ~~Weights vs. must-haves~~: settled. No must-haves and no caps. Each item has a value from −1 to 1 and an admin-adjustable weight (default 1), giving a −4 to +5 range by default.
+3. ~~Fabrication~~: settled. Penalty P5 (−1 at most), never a gate.
+4. ~~Batch variety~~: settled. A batch is N drafts for the same prospect and campaign. No near-duplicate penalty.
+5. **Gated drafts (over 300 characters)**: on the new scale, should a gated draft score the minimum (−4 by default, as written above) or 0?
+6. **"Drafts only, never send"**: this is a rule for the drafter and is already guaranteed by the app. The rubric doesn't score it. Agreed?
+7. **Max N**: is 5 enough?
 
 ## 10. Changelog
 
 - 2026-12-17 — Draft created.
-- 2026-12-17 — Settled questions 1–3: top length band is 288–299; C1–C4 stay weighted, with no caps; fabrication is penalty P5 (−0.25), not gate G3.
+- 2026-12-17 — Settled questions 1–3: top length band is 288–299; C1–C4 stay weighted, with no caps; fabrication is a penalty, not a gate.
+- 2026-12-17 — Replaced the 0–1 weighted score with a value from −1 to 1 per item and admin-adjustable weights (default 1; range −4 to +5). A batch is N drafts for one prospect; dropped the near-duplicate penalty. Added the Weights panel, Judge again and the judge route.
