@@ -102,10 +102,14 @@ export function cachedPosts(value: Prisma.JsonValue | null): RecentPost[] {
  * The prospect's recent LinkedIn posts, read through the user's linked Unipile
  * account and cached on the prospect for 7 days. Never throws: drafting goes
  * ahead without activity when LinkedIn isn't linked or the fetch fails.
+ *
+ * `anyCacheAge`: use cached posts however old they are; LinkedIn is called
+ * only when the prospect's posts were never fetched (used when regenerating).
  */
 export async function getRecentPostsForProspect(
   userId: string,
   prospect: ProspectForActivity,
+  options: { anyCacheAge?: boolean } = {},
 ): Promise<RecentPostsResult> {
   const skipped = { posts: [], fetchedLive: false };
   if (prospect.isDemo || !isUnipileConfigured()) {
@@ -115,7 +119,7 @@ export async function getRecentPostsForProspect(
   const now = Date.now();
   if (
     prospect.recentPostsFetchedAt &&
-    now - prospect.recentPostsFetchedAt.getTime() < CACHE_TTL_MS
+    (options.anyCacheAge || now - prospect.recentPostsFetchedAt.getTime() < CACHE_TTL_MS)
   ) {
     return { posts: cachedPosts(prospect.recentPosts), fetchedLive: false };
   }
