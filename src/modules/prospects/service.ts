@@ -335,7 +335,8 @@ async function attachRecentPosts(
         `[discovery] could not read posts for ${record.providerProspectId}:`,
         error instanceof Error ? error.message : error,
       );
-      if (error instanceof UnipileError && error.needsReconnect) {
+      // Reconnect needed or the account's request limit hit: the rest would fail too.
+      if (error instanceof UnipileError && (error.needsReconnect || error.isRateLimited)) {
         stop = true;
       }
     }
