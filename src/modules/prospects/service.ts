@@ -286,12 +286,25 @@ function fitCandidate(record: ProviderProspectRecord): FitCandidate {
 const POST_FETCH_CONCURRENCY = 3;
 
 /**
+ * Time budgets for the slow discovery steps. Each step runs in its own request
+ * (maxDuration 300s on the Inngest route); a Unipile call can take ~95s with
+ * retries, so new calls stop well before the limit and the step returns what
+ * it has.
+ */
+const SEARCH_BUDGET_MS = 120_000;
+const POSTS_BUDGET_MS = 150_000;
+
+/**
  * Reads each candidate's recent LinkedIn posts through the user's linked
  * account and sets `recentPosts` on the record, so the AI can score down
  * people who don't post. A failed lookup leaves the record unchecked (it is
  * not penalised); once LinkedIn asks for a reconnect, the rest are skipped.
  */
-async function attachRecentPosts(userId: string, records: ProviderProspectRecord[]) {
+async function attachRecentPosts(
+  userId: string,
+  records: ProviderProspectRecord[],
+  deadline = Number.POSITIVE_INFINITY,
+) {
   const pending = records.filter((record) => !record.isDemo && record.linkedinProviderId);
   if (pending.length === 0) {
     return { checked: 0, inactive: 0 };
@@ -304,7 +317,8 @@ async function attachRecentPosts(userId: string, records: ProviderProspectRecord
   let checked = 0;
   let inactive = 0;
   await mapWithConcurrency(pending, POST_FETCH_CONCURRENCY, async (record) => {
-    if (stop) {
+    // Out of time: the rest stay unchecked, which is not penalised.
+    if (stop || Date.now() >= deadline) {
       return;
     }
     try {
@@ -720,10 +734,15 @@ export async function searchDiscoveryCandidates(
     }
 
     const carriedIds = new Set(carried.map((row) => row.externalId));
+    const startedAt = Date.now();
     const search = await provider.searchProspects({
       ...criteriaFromIcp(icp, wanted, campaign.discoveryCursor ?? undefined),
       excludeIds: [...skipIds, ...carriedIds],
+      deadline: startedAt + SEARCH_BUDGET_MS,
     });
+    console.info(
+      `[discovery] campaign ${campaignId} pass ${plan.pass}: search returned ${search.records.length} in ${Date.now() - startedAt}ms`,
+    );
 
     const fresh = new Map<string, ProviderProspectRecord>();
     for (const record of search.records) {
@@ -827,7 +846,11 @@ export async function checkCandidatePosts(
       (candidate) => !candidate.postsCheckedAt,
     );
     const records = candidates.map(recordFromCandidate);
-    const activity = await attachRecentPosts(userId, records);
+    const startedAt = Date.now();
+    const activity = await attachRecentPosts(userId, records, startedAt + POSTS_BUDGET_MS);
+    console.info(
+      `[discovery] campaign ${campaignId} pass ${plan.pass}: posts checked ${activity.checked}/${records.length} in ${Date.now() - startedAt}ms`,
+    );
     const updates = candidates.flatMap((candidate, index) => {
       const record = records[index];
       return record.recentPostsFetchedAt
