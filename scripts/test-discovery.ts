@@ -338,21 +338,23 @@ async function searchBudgetTests() {
   assert(run.stopReason === "search_budget", "run records search_budget");
 
   // Filter lookups are cached across resolvers; only the first costs a request.
+  // The cache is shared and permanent, so test values are unique per run.
+  const label = `Test City ${Date.now()}`;
+  const nowhere = `Nowhere ${Date.now()}`;
   const lookups: string[] = [];
   const realLookup = unipileClient.searchParameters;
   unipileClient.searchParameters = async (_account, type, text) => {
     lookups.push(`${type}:${text}`);
-    return text === "Nowhere" ? [] : [{ id: `id-${text}`, name: text }];
+    return text === nowhere ? [] : [{ id: `id-${text}`, name: text }];
   };
   try {
     const lookupAccount = `${accountId}-lookups`;
     const one = createCachedParameterResolver(lookupAccount);
-    const label = `Test City ${Date.now()}`;
     assert((await one("LOCATION", label)) === `id-${label}`, "first lookup resolves");
-    assert((await one("LOCATION", "Nowhere")) === undefined, "no match → undefined");
+    assert((await one("LOCATION", nowhere)) === undefined, "no match → undefined");
     const two = createCachedParameterResolver(lookupAccount);
     assert((await two("LOCATION", label.toUpperCase())) === `id-${label}`, "cached value, case-insensitive");
-    assert((await two("LOCATION", "Nowhere")) === undefined, "no match is cached too");
+    assert((await two("LOCATION", nowhere)) === undefined, "no match is cached too");
     assert(lookups.length === 2, `2 Unipile lookups for 4 resolves, got ${lookups.length}`);
     const lookupUsage = await prisma.unipileSearchUsage.findUniqueOrThrow({
       where: { accountId_day: { accountId: lookupAccount, day: utcDateOnly() } },
