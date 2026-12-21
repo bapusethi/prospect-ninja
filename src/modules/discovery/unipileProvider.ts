@@ -284,14 +284,8 @@ export function createUnipileProspectProvider(
       // One page per title search in turn, so every title gets its share.
       const position = decodeCursor(criteria.cursor, bodies.length);
       const isDone = (i: number) => position.cursors[i] === null;
-      const startedAt = Date.now();
       for (let page = 0; page < MAX_PAGES_PER_RUN && records.length < limit; page++) {
         if (position.cursors.every((_, i) => isDone(i))) {
-          break;
-        }
-        // Out of time: return what we have; the cursor resumes from here.
-        if (page > 0 && criteria.deadline && Date.now() >= criteria.deadline) {
-          console.warn(`[discovery] search stopped after ${page} pages at the time budget`);
           break;
         }
         let index = position.next;
@@ -322,9 +316,6 @@ export function createUnipileProspectProvider(
         }
         position.cursors[index] = result.next_cursor && result.data.length > 0 ? result.next_cursor : null;
         position.next = (index + 1) % bodies.length;
-        console.info(
-          `[discovery] search page ${page + 1}: ${result.data.length} people, ${records.length}/${limit} kept, ${Date.now() - startedAt}ms`,
-        );
       }
 
       const exhausted = position.cursors.every((_, i) => isDone(i));
