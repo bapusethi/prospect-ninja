@@ -122,7 +122,7 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 1. Create a hosted Postgres database (this project uses Supabase).
 2. Set every required env var above on the Vercel project (Production and Preview).
 3. If that database has not already received Prisma migrations, run `npx prisma migrate deploy` against it. Do not use `migrate reset`.
-4. Deploy. Daily discovery is scheduled by Inngest (08:00 UTC), not Vercel Cron.
+4. Deploy. Daily discovery is scheduled by Inngest (8 am Sydney time), not Vercel Cron.
 
 ## Rules encoded in the product
 

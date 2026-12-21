@@ -20,14 +20,14 @@ import {
 } from "@/inngest/client";
 
 /**
- * Daily at 08:00 UTC: find active campaigns and queue one discovery job per
+ * Daily at 8 am Sydney time (follows daylight saving): find active campaigns and queue one discovery job per
  * campaign. Mirrors discoverAllActiveCampaigns(), but fans out instead of
  * looping in a single request.
  */
 export const scheduleCampaignDiscovery = inngest.createFunction(
   {
     id: "schedule-campaign-discovery",
-    triggers: [cron("0 8 * * *")],
+    triggers: [cron("TZ=Australia/Sydney 0 8 * * *")],
   },
   async ({ step }) => {
     // Users on hold are skipped as if their campaigns were paused (PAY-6).
