@@ -19,6 +19,8 @@ export type ProspectSearchCriteria = {
    * request timeout when the provider is slow.
    */
   deadline?: number;
+  /** Most result pages this search may request (the account's search budget). */
+  maxPages?: number;
 };
 
 export type ProviderProspectRecord = {
@@ -57,10 +59,18 @@ export type ProspectMatch = {
 export interface ProspectProvider {
   id: string;
   label: string;
+  /**
+   * The LinkedIn account searches spend from. When set, discovery keeps this
+   * provider's searches under the account's daily search budget.
+   */
+  searchAccountId?: string;
   validateConnection(): Promise<{ ok: boolean; message: string }>;
-  searchProspects(
-    criteria: ProspectSearchCriteria,
-  ): Promise<{ records: ProviderProspectRecord[]; nextCursor?: string }>;
+  searchProspects(criteria: ProspectSearchCriteria): Promise<{
+    records: ProviderProspectRecord[];
+    nextCursor?: string;
+    /** Result-page requests made (budgeted providers). */
+    pageRequests?: number;
+  }>;
   getProspectDetails(id: string): Promise<ProviderProspectRecord | null>;
 }
 

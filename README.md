@@ -10,7 +10,7 @@ This MVP does **not** scrape LinkedIn, automate a browser, or collect LinkedIn p
 - PostgreSQL + Prisma
 - Auth.js (email + password, JWT sessions)
 - OpenAI (optional; template drafts if no key)
-- Vercel Cron for daily discovery
+- Inngest for daily discovery (cron fan-out, discovery passes, draft generation)
 
 ## Setup
 
@@ -52,7 +52,8 @@ Open http://localhost:3000, register, create an ICP campaign, then **Discover no
 | `OPENAI_API_KEY` | No | OpenAI drafts; demo AI is used when empty |
 | `OPENAI_MODEL` | No | Defaults to `gpt-4o-mini` |
 | `AI_PROVIDER` | No | `auto` (default) or `openai`: OpenAI via the AI SDK; `anthropic`: Anthropic (needs `ANTHROPIC_API_KEY`); `legacy`: the original OpenAI SDK provider; `demo`: local templates |
-| `CRON_SECRET` | Yes for Vercel Cron | Bearer token for `/api/jobs/discover` |
+| `CRON_SECRET` | For manual runs | Bearer token for running `/api/jobs/discover` by hand |
+| `UNIPILE_DAILY_SEARCH_BUDGET` | No (default 60) | LinkedIn search requests discovery may make per linked account per UTC day |
 | `ADMIN_EMAILS` | For `/admin` | Comma-separated emails of signed-in users allowed into `/admin` and `/api/admin`. Empty means nobody |
 | `SMTP_HOST` | For password reset email | `smtp.resend.com`. Empty: reset emails are logged to the server console instead (in production, an error is logged and nothing is sent) |
 | `SMTP_PORT` | No | `465` (implicit TLS, default); any other port uses STARTTLS |
@@ -121,7 +122,7 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 1. Create a hosted Postgres database (this project uses Supabase).
 2. Set every required env var above on the Vercel project (Production and Preview).
 3. If that database has not already received Prisma migrations, run `npx prisma migrate deploy` against it. Do not use `migrate reset`.
-4. Deploy. `vercel.json` already schedules daily discovery; `CRON_SECRET` must be set so Vercel Cron can authorize.
+4. Deploy. Daily discovery is scheduled by Inngest (08:00 UTC), not Vercel Cron.
 
 ## Rules encoded in the product
 

@@ -297,6 +297,70 @@ async function aiScoringTests(ownerId: string) {
 
   await resumeAfterFailureTests();
   await passChainTests();
+  await searchBudgetTests();
+}
+
+/** Searches spend from the account's daily budget; an empty budget skips the search and stops the chain. */
+async function searchBudgetTests() {
+  const { env } = await import("../src/lib/env");
+  const { unipileClient } = await import("../src/modules/integrations/unipileClient");
+  const { createCachedParameterResolver } = await import("../src/modules/discovery/unipileUsage");
+  const accountId = `acc-budget-${Date.now()}`;
+  const budget = env.unipileDailySearchBudget;
+  const maxPagesSeen: Array<number | undefined> = [];
+  const base = pagedProvider({ cursors: [] });
+  const budgeted: ProspectProvider = {
+    ...base,
+    searchAccountId: accountId,
+    async searchProspects(criteria) {
+      maxPagesSeen.push(criteria.maxPages);
+      return { ...(await base.searchProspects(criteria)), pageRequests: 1 };
+    },
+  };
+  const usage = () =>
+    prisma.unipileSearchUsage.findUniqueOrThrow({ where: { accountId_day: { accountId, day: utcDateOnly() } } });
+
+  // 3 requests left: the search may use 3 pages, makes 1, and gives 2 back.
+  await prisma.unipileSearchUsage.create({ data: { accountId, day: utcDateOnly(), requests: budget - 3 } });
+  const userId = await freshUser("budget");
+  const campaign = await createCampaign(userId, { ...icp, name: "Budget QA", minMatchScore: 90 });
+  const first = await queuedPass(userId, campaign.id, 1, budgeted, stubAi().ai);
+  assert(maxPagesSeen[0] === 3, `search limited to the 3 pages left, got ${maxPagesSeen[0]}`);
+  assert((await usage()).requests === budget - 2, `1 request spent, 2 released, got ${(await usage()).requests}`);
+  assert(first.stopReason === null, `budget left → next pass, got ${first.stopReason}`);
+
+  // Budget used up: no search, and the chain stops with search_budget.
+  await prisma.unipileSearchUsage.update({ where: { accountId_day: { accountId, day: utcDateOnly() } }, data: { requests: budget } });
+  const blocked = await queuedPass(userId, campaign.id, 2, budgeted, stubAi().ai);
+  assert(maxPagesSeen.length === 1, "no search with an empty budget");
+  assert(blocked.stopReason === "search_budget", `chain stops on budget, got ${blocked.stopReason}`);
+  const run = await prisma.discoveryRun.findFirstOrThrow({ where: { campaignId: campaign.id } });
+  assert(run.stopReason === "search_budget", "run records search_budget");
+
+  // Filter lookups are cached across resolvers; only the first costs a request.
+  const lookups: string[] = [];
+  const realLookup = unipileClient.searchParameters;
+  unipileClient.searchParameters = async (_account, type, text) => {
+    lookups.push(`${type}:${text}`);
+    return text === "Nowhere" ? [] : [{ id: `id-${text}`, title: text }] as Awaited<ReturnType<typeof realLookup>>;
+  };
+  try {
+    const lookupAccount = `${accountId}-lookups`;
+    const one = createCachedParameterResolver(lookupAccount);
+    const label = `Test City ${Date.now()}`;
+    assert((await one("LOCATION", label)) === `id-${label}`, "first lookup resolves");
+    assert((await one("LOCATION", "Nowhere")) === undefined, "no match → undefined");
+    const two = createCachedParameterResolver(lookupAccount);
+    assert((await two("LOCATION", label.toUpperCase())) === `id-${label}`, "cached value, case-insensitive");
+    assert((await two("LOCATION", "Nowhere")) === undefined, "no match is cached too");
+    assert(lookups.length === 2, `2 Unipile lookups for 4 resolves, got ${lookups.length}`);
+    const lookupUsage = await prisma.unipileSearchUsage.findUniqueOrThrow({
+      where: { accountId_day: { accountId: lookupAccount, day: utcDateOnly() } },
+    });
+    assert(lookupUsage.requests === 2, `lookups counted in the budget, got ${lookupUsage.requests}`);
+  } finally {
+    unipileClient.searchParameters = realLookup;
+  }
 }
 
 /** Candidates saved by a search survive a failed run; the next run scores them without searching. */
@@ -341,7 +405,7 @@ async function queuedPass(
   const stats = emptyPassStats();
   if (plan.shortfall > 0) {
     const search = await searchDiscoveryCandidates(userId, campaignId, plan, { provider, ai });
-    Object.assign(stats, { searched: search.searched, exhausted: search.exhausted, providerReturned: search.providerReturned });
+    Object.assign(stats, { searched: search.searched, exhausted: search.exhausted, budgetExhausted: search.budgetExhausted, providerReturned: search.providerReturned });
     const exclusion = await excludeDiscoveryCandidates(userId, campaignId, plan, search.candidateIds);
     await checkCandidatePosts(userId, campaignId, plan, exclusion.toScore);
     const scored = await scoreDiscoveryCandidates(userId, campaignId, plan, exclusion.toScore, { provider, ai });

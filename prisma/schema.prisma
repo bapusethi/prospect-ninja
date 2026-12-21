@@ -132,7 +132,7 @@ model DiscoveryRun {
   errorMessage    String?
   /// Discovery passes run today (each pass is one search page plus scoring).
   passes          Int      @default(0)
-  /// Why the last pass stopped: quota_met | provider_exhausted | pass_cap. Null while another pass is queued.
+  /// Why the last pass stopped: quota_met | provider_exhausted | search_budget | pass_cap. Null while another pass is queued.
   stopReason      String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -206,6 +206,31 @@ model ProspectEvaluation {
   @@unique([campaignId, externalId])
   @@index([campaignId, decision, score])
   @@index([userId, createdAt])
+}
+
+/// LinkedIn search filter ids (LOCATION / INDUSTRY) resolved through Unipile.
+/// The ids are LinkedIn's, the same for every account, so one cache serves all
+/// campaigns and discovery passes spend no requests re-resolving them.
+model LinkedinSearchParameter {
+  type      String
+  /// Lowercased filter text, e.g. "sydney, australia".
+  text      String
+  /// Null when LinkedIn has no match for the text.
+  value     String?
+  createdAt DateTime @default(now())
+
+  @@id([type, text])
+}
+
+/// LinkedIn search requests discovery made per Unipile account per UTC day,
+/// kept under a daily budget so discovery never uses up the account's limit.
+model UnipileSearchUsage {
+  accountId String
+  day       DateTime @db.Date
+  requests  Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@id([accountId, day])
 }
 
 /// One person returned by a discovery search, saved before any exclusion check

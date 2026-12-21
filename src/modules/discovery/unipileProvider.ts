@@ -247,6 +247,7 @@ export function createUnipileProspectProvider(
   return {
     id: UNIPILE_DISCOVERY_PROVIDER,
     label: "LinkedIn search via Unipile",
+    searchAccountId: accountId,
 
     async validateConnection() {
       try {
@@ -285,7 +286,9 @@ export function createUnipileProspectProvider(
       const position = decodeCursor(criteria.cursor, bodies.length);
       const isDone = (i: number) => position.cursors[i] === null;
       const startedAt = Date.now();
-      for (let page = 0; page < MAX_PAGES_PER_RUN && records.length < limit; page++) {
+      const maxPages = Math.min(criteria.maxPages ?? MAX_PAGES_PER_RUN, MAX_PAGES_PER_RUN);
+      let pageRequests = 0;
+      for (let page = 0; page < maxPages && records.length < limit; page++) {
         if (position.cursors.every((_, i) => isDone(i))) {
           break;
         }
@@ -302,11 +305,13 @@ export function createUnipileProspectProvider(
         const cursor = position.cursors[index] ?? undefined;
         let result;
         try {
+          pageRequests += 1;
           result = await unipileClient.searchPeople(accountId, body, cursor);
         } catch (error) {
           // A stale saved cursor: start this title's search over once.
           if (cursor && error instanceof UnipileError && error.status === 400) {
             console.warn("[discovery] saved cursor rejected; restarting search", error.message);
+            pageRequests += 1;
             result = await unipileClient.searchPeople(accountId, body);
           } else {
             throw error;
@@ -328,7 +333,7 @@ export function createUnipileProspectProvider(
       }
 
       const exhausted = position.cursors.every((_, i) => isDone(i));
-      return { records, nextCursor: exhausted ? undefined : encodeCursor(position) };
+      return { records, nextCursor: exhausted ? undefined : encodeCursor(position), pageRequests };
     },
 
     async getProspectDetails() {

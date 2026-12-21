@@ -150,6 +150,7 @@ export const discoverCampaign = inngest.createFunction(
       );
       stats.searched = search.searched;
       stats.exhausted = search.exhausted;
+      stats.budgetExhausted = search.budgetExhausted;
       stats.providerReturned = search.providerReturned;
 
       const exclusion = await step.run("exclude", () =>

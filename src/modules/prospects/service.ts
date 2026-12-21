@@ -23,6 +23,12 @@ import {
   type Icp,
 } from "@/modules/campaigns/schema";
 import { getProspectProvider } from "@/modules/discovery";
+import { MAX_PAGES_PER_RUN } from "@/modules/discovery/unipileProvider";
+import {
+  releaseSearchRequests,
+  reserveSearchRequests,
+  searchRequestsLeft,
+} from "@/modules/discovery/unipileUsage";
 import { isExcluded } from "@/modules/discovery/match";
 import { isContactedStatus } from "@/modules/outreach/constants";
 import { criteriaFromIcp } from "@/modules/discovery/types";
@@ -447,6 +453,8 @@ export const DISCOVERY_STOP_REASON = {
   quotaMet: "quota_met",
   /** The search has no further pages for this ICP. */
   providerExhausted: "provider_exhausted",
+  /** The LinkedIn account's daily search budget is used up. */
+  searchBudget: "search_budget",
   /** Still short of the quota after the last allowed pass. */
   passCap: "pass_cap",
 } as const;
@@ -482,6 +490,8 @@ export type DiscoveryPassStats = {
   searched: boolean;
   /** The search returned no next page. */
   exhausted: boolean;
+  /** The LinkedIn account has no search requests left today. */
+  budgetExhausted: boolean;
   providerReturned: number;
   excluded: number;
   postsChecked: number;
@@ -495,6 +505,7 @@ export function emptyPassStats(): DiscoveryPassStats {
   return {
     searched: false,
     exhausted: false,
+    budgetExhausted: false,
     providerReturned: 0,
     excluded: 0,
     postsChecked: 0,
@@ -505,7 +516,7 @@ export function emptyPassStats(): DiscoveryPassStats {
   };
 }
 
-type PassCounters = Omit<DiscoveryPassStats, "searched" | "exhausted">;
+type PassCounters = Omit<DiscoveryPassStats, "searched" | "exhausted" | "budgetExhausted">;
 
 function passCounters(stats: DiscoveryPassStats): PassCounters {
   return {
@@ -684,7 +695,13 @@ export async function searchDiscoveryCandidates(
   campaignId: string,
   plan: DiscoveryPlan,
   overrides: DiscoveryOverrides = {},
-): Promise<{ candidateIds: string[]; searched: boolean; exhausted: boolean; providerReturned: number }> {
+): Promise<{
+  candidateIds: string[];
+  searched: boolean;
+  exhausted: boolean;
+  budgetExhausted: boolean;
+  providerReturned: number;
+}> {
   return failRunOnError(plan.runId, async () => {
     const campaign = await loadActiveCampaign(userId, campaignId);
     const icp = parseIcp(campaign.icp);
@@ -725,6 +742,23 @@ export async function searchDiscoveryCandidates(
         candidateIds: carried.map((row) => row.id),
         searched: false,
         exhausted: false,
+        budgetExhausted: false,
+        providerReturned: 0,
+      };
+    }
+
+    // Reserve result pages from the LinkedIn account's daily budget first.
+    const budgetAccount = provider.searchAccountId;
+    const grantedPages = budgetAccount
+      ? await reserveSearchRequests(budgetAccount, MAX_PAGES_PER_RUN)
+      : undefined;
+    if (grantedPages === 0) {
+      console.warn(`[discovery] campaign ${campaignId}: LinkedIn search budget used up for today`);
+      return {
+        candidateIds: carried.map((row) => row.id),
+        searched: false,
+        exhausted: false,
+        budgetExhausted: true,
         providerReturned: 0,
       };
     }
@@ -740,7 +774,14 @@ export async function searchDiscoveryCandidates(
       ...criteriaFromIcp(icp, wanted, campaign.discoveryCursor ?? undefined),
       excludeIds: [...skipIds, ...carriedIds],
       deadline: startedAt + SEARCH_BUDGET_MS,
+      maxPages: grantedPages,
     });
+    // A failed search keeps its whole reservation: the requests may have been made.
+    let budgetExhausted = false;
+    if (budgetAccount && grantedPages !== undefined) {
+      await releaseSearchRequests(budgetAccount, grantedPages - (search.pageRequests ?? grantedPages));
+      budgetExhausted = (await searchRequestsLeft(budgetAccount)) === 0;
+    }
     console.info(
       `[discovery] campaign ${campaignId} pass ${plan.pass}: search returned ${search.records.length} in ${Date.now() - startedAt}ms`,
     );
@@ -789,6 +830,7 @@ export async function searchDiscoveryCandidates(
       candidateIds: [...carried.map((row) => row.id), ...saved.map((row) => row.id)],
       searched: true,
       exhausted: !search.nextCursor || search.records.length === 0,
+      budgetExhausted,
       providerReturned: search.records.length,
     };
   });
@@ -1067,9 +1109,11 @@ export async function finishDiscoveryPass(
         ? DISCOVERY_STOP_REASON.quotaMet
         : stats.exhausted
           ? DISCOVERY_STOP_REASON.providerExhausted
-          : chain.pass >= chain.maxPasses
-            ? DISCOVERY_STOP_REASON.passCap
-            : null;
+          : stats.budgetExhausted
+            ? DISCOVERY_STOP_REASON.searchBudget
+            : chain.pass >= chain.maxPasses
+              ? DISCOVERY_STOP_REASON.passCap
+              : null;
 
     await tx.discoveryRun.update({
       where: { id: plan.runId },
@@ -1121,6 +1165,7 @@ async function runPassSteps(
   const search = await searchDiscoveryCandidates(userId, campaignId, plan, overrides);
   stats.searched = search.searched;
   stats.exhausted = search.exhausted;
+  stats.budgetExhausted = search.budgetExhausted;
   stats.providerReturned = search.providerReturned;
 
   const exclusion = await excludeDiscoveryCandidates(userId, campaignId, plan, search.candidateIds);

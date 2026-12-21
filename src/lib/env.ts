@@ -17,6 +17,12 @@ function draftCandidates(value: string | undefined): number {
   return Math.min(5, Math.max(1, parsed));
 }
 
+/** UNIPILE_DAILY_SEARCH_BUDGET: a whole number from 0 up, default 60. */
+function searchBudget(value: string | undefined): number {
+  const parsed = value === undefined ? NaN : Number(value);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : 60;
+}
+
 export const env = {
   databaseUrl: process.env.DATABASE_URL,
   authSecret: process.env.AUTH_SECRET,
@@ -30,6 +36,11 @@ export const env = {
   draftCandidates: draftCandidates(optional("DRAFT_CANDIDATES")),
   cronSecret: optional("CRON_SECRET"),
   unipileApiKey: optional("UNIPILE_API_KEY"),
+  /**
+   * LinkedIn search requests discovery may make per Unipile account per UTC
+   * day. LinkedIn (through Unipile) allows about 100; the rest is headroom.
+   */
+  unipileDailySearchBudget: searchBudget(optional("UNIPILE_DAILY_SEARCH_BUDGET")),
   /** Webhook endpoint secret from the Unipile dashboard; verifies unipile-signature. */
   unipileWebhookSecret: optional("UNIPILE_WEBHOOK_SECRET"),
   /** Set UNIPILE_WEBHOOK_VERIFY="false" to accept webhooks without checking the signature. */

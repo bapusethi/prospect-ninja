@@ -3,6 +3,7 @@ import { demoProspectProvider } from "@/modules/discovery/demoProvider";
 import { rocketReachProspectProvider } from "@/modules/discovery/rocketreachProvider";
 import { createUnipileProspectProvider } from "@/modules/discovery/unipileProvider";
 import type { ProspectProvider } from "@/modules/discovery/types";
+import { createCachedParameterResolver } from "@/modules/discovery/unipileUsage";
 import { getLiveUnipileAccountId } from "@/modules/integrations/service";
 
 /** LinkedIn search on the user's own linked account, or demo data when none is linked. */
@@ -11,7 +12,7 @@ export async function getProspectProvider(
 ): Promise<ProspectProvider> {
   const accountId = await getLiveUnipileAccountId(userId);
   if (accountId) {
-    return createUnipileProspectProvider(accountId);
+    return createUnipileProspectProvider(accountId, createCachedParameterResolver);
   }
   return demoProspectProvider;
 }
