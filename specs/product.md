@@ -107,6 +107,8 @@ These hold everywhere. Changing one requires its own approved spec.
 - **DISC-7** Scheduled discovery runs daily at 08:00 UTC: Inngest fans out one `campaign/discover.requested` event per active campaign (deduped by campaign + day; retries 3; concurrency 2). Vercel Cron `GET /api/jobs/discover` with `Bearer $CRON_SECRET` is the fallback.
 - **DISC-8** Newly added prospects trigger `prospect/draft.requested` events (deduped by prospect). If Inngest is unreachable, discovery still succeeds and drafts can be generated manually.
 - **DISC-9** Users can trigger discovery manually per campaign and see the quota.
+- **DISC-10** A queued discovery runs as one pass of separate Inngest steps: prepare → search → exclude → posts → one step per AI batch → add prospects. The search step saves every new person as a `DiscoveryCandidate` and moves the cursor in one transaction, so retries and later steps never pay for the search again; pending candidates from a failed pass are scored by the next pass before any new search. Candidates are kept after scoring (profile, posts, evaluation link) for later re-scoring.
+- **DISC-11** A queued pass that ends short of the quota while the search has more pages queues another pass, up to 3 per chain (a manual Discover starts a new chain). `DiscoveryRun.passes` counts today's passes and `stopReason` records why the last one stopped: `quota_met`, `provider_exhausted` or `pass_cap`. Inline discovery (cron fallback, queue unreachable) runs a single pass.
 
 ### 4.4 Prospects — `PROS`
 

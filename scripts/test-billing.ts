@@ -9,7 +9,7 @@ import path from "node:path";
 import { prisma } from "../src/lib/db";
 import { env } from "../src/lib/env";
 import { fromUnknownError } from "../src/lib/http";
-import { runCampaignDiscovery } from "../src/inngest/functions/discover";
+import { prepareCampaignDiscovery } from "../src/inngest/functions/discover";
 import { runProspectDraft } from "../src/inngest/functions/generateDrafts";
 import { registerUser } from "../src/modules/auth/register";
 import {
@@ -537,7 +537,7 @@ async function main() {
         return original(...args);
       };
     }
-    const queued = await runCampaignDiscovery(campaignA.id);
+    const queued = await prepareCampaignDiscovery(campaignA.id);
     check(queued === null, "a discovery queued before the hold exits");
     check((await prisma.discoveryRun.count({ where: { campaignId: campaignA.id } })) === 0, "no DiscoveryRun created");
     check(unipileCalls.length === 0, "no Unipile call");

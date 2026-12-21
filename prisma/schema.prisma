@@ -32,6 +32,7 @@ model User {
   leadReplyStatuses    LeadReplyStatus[]
   approvalUsage        ApprovalUsage[]
   prospectEvaluations  ProspectEvaluation[]
+  discoveryCandidates  DiscoveryCandidate[]
   aiScoringBatches     AiScoringBatch[]
   systemPromptVersions SystemPromptVersion[]
   passwordResetTokens  PasswordResetToken[]
@@ -59,6 +60,7 @@ model Campaign {
   discoveryRuns  DiscoveryRun[]
   messages       OutreachMessage[]
   evaluations    ProspectEvaluation[]
+  candidates     DiscoveryCandidate[]
   scoringBatches AiScoringBatch[]
 
   @@index([userId])
@@ -128,10 +130,15 @@ model DiscoveryRun {
   discoveredCount Int      @default(0)
   status          String   @default("running")
   errorMessage    String?
+  /// Discovery passes run today (each pass is one search page plus scoring).
+  passes          Int      @default(0)
+  /// Why the last pass stopped: quota_met | provider_exhausted | pass_cap. Null while another pass is queued.
+  stopReason      String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
   evaluations    ProspectEvaluation[]
+  candidates     DiscoveryCandidate[]
   scoringBatches AiScoringBatch[]
 
   @@unique([campaignId, runDate])
@@ -192,12 +199,48 @@ model ProspectEvaluation {
   decision       String
   prospectId     String?
   prospect       Prospect?       @relation(fields: [prospectId], references: [id], onDelete: SetNull)
+  candidate      DiscoveryCandidate?
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
 
   @@unique([campaignId, externalId])
   @@index([campaignId, decision, score])
   @@index([userId, createdAt])
+}
+
+/// One person returned by a discovery search, saved before any exclusion check
+/// or AI call so later steps (and retries) never pay for the search again.
+/// Kept after scoring: the profile and posts let a later run re-score or pick
+/// candidates under a different minimum score without searching again.
+model DiscoveryCandidate {
+  id             String              @id @default(cuid())
+  userId         String
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaignId     String
+  campaign       Campaign            @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  discoveryRunId String?
+  discoveryRun   DiscoveryRun?       @relation(fields: [discoveryRunId], references: [id], onDelete: SetNull)
+  /// Which of the run's passes found this person (1 = first search of the day).
+  pass           Int
+  /// Discovery provider id, e.g. "unipile".
+  source         String
+  externalId     String
+  linkedinUrl    String
+  fullName       String
+  /// The full search record; recent posts are added once checked.
+  rawProfile     Json
+  /// When recent posts were read (null: not checked yet, or no LinkedIn account).
+  postsCheckedAt DateTime?
+  /// pending | excluded | scored | unscored (the AI skipped them twice)
+  status         String              @default("pending")
+  evaluationId   String?             @unique
+  evaluation     ProspectEvaluation? @relation(fields: [evaluationId], references: [id], onDelete: SetNull)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@unique([campaignId, externalId])
+  @@index([campaignId, status])
+  @@index([discoveryRunId])
 }
 
 model OutreachMessage {
