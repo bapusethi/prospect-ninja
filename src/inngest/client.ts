@@ -2,11 +2,14 @@ import { eventType, Inngest, staticSchema } from "inngest";
 
 export const inngest = new Inngest({ id: "prospect-ninja" });
 
-/** Requests a discovery run for a single campaign. */
+/**
+ * Requests a discovery pass for a single campaign. `pass` counts automatic
+ * follow-up passes in a chain (omitted = 1, a fresh chain).
+ */
 export const campaignDiscoverRequested = eventType(
   "campaign/discover.requested",
   {
-    schema: staticSchema<{ campaignId: string }>(),
+    schema: staticSchema<{ campaignId: string; pass?: number }>(),
   },
 );
 

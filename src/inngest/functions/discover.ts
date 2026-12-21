@@ -1,7 +1,17 @@
 import { cron, NonRetriableError } from "inngest";
 import { prisma } from "@/lib/db";
 import { activeBillingUserWhere, isOnHold } from "@/modules/billing/state";
-import { discoverForCampaign } from "@/modules/prospects/service";
+import { chunk, FIT_BATCH_SIZE } from "@/modules/ai/fit";
+import {
+  checkCandidatePosts,
+  emptyPassStats,
+  excludeDiscoveryCandidates,
+  finishDiscoveryPass,
+  MAX_DISCOVERY_PASSES,
+  prepareDiscovery,
+  scoreDiscoveryCandidates,
+  searchDiscoveryCandidates,
+} from "@/modules/prospects/service";
 import {
   campaignDiscoverRequested,
   draftRequestEvents,
@@ -49,11 +59,27 @@ export const scheduleCampaignDiscovery = inngest.createFunction(
   },
 );
 
+// Errors that will fail the same way on every retry: the campaign was deleted
+// or paused after this pass was queued.
+const PERMANENT_ERRORS = ["Campaign not found.", "Campaign is paused."];
+
+async function failFastOnPermanent<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (PERMANENT_ERRORS.includes(message)) {
+      throw new NonRetriableError(message);
+    }
+    throw error;
+  }
+}
+
 /**
- * One queued campaign discovery. Null when the owner is on hold (spec 006,
- * PAY-6): the job was queued before the hold, so it makes no Unipile or AI call.
+ * First step of a queued pass. Null when the owner is on hold (spec 006,
+ * PAY-6): the pass was queued before the hold, so it makes no Unipile or AI call.
  */
-export async function runCampaignDiscovery(campaignId: string) {
+export async function prepareCampaignDiscovery(campaignId: string) {
   // The owner is always the campaign's userId, so look it up rather
   // than requiring callers to pass it.
   const campaign = await prisma.campaign.findUnique({
@@ -66,42 +92,104 @@ export async function runCampaignDiscovery(campaignId: string) {
   if (await isOnHold(campaign.userId)) {
     return null;
   }
-
-  try {
-    return await discoverForCampaign(campaign.userId, campaignId);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "";
-    // Campaign deleted or paused since it was queued: retrying won't help.
-    if (message === "Campaign not found." || message === "Campaign is paused.") {
-      throw new NonRetriableError(message);
-    }
-    throw error;
-  }
+  const prepared = await failFastOnPermanent(() => prepareDiscovery(campaign.userId, campaignId));
+  return { userId: campaign.userId, prepared };
 }
 
-/** Runs discovery for one campaign, with retries and limited concurrency. */
+/**
+ * One discovery pass for one campaign, as separate steps so each gets its own
+ * request (and timeout) and a retry resumes at the failed step: prepare →
+ * search (candidates saved) → exclude → posts → one step per AI batch → add
+ * prospects. A pass that ends short of the quota, with more search pages,
+ * queues the next pass, up to MAX_DISCOVERY_PASSES.
+ */
 export const discoverCampaign = inngest.createFunction(
   {
     id: "discover-campaign",
     triggers: [campaignDiscoverRequested],
     retries: 3,
     // Keep LinkedIn searches and AI scoring load bounded, and never run two
-    // discoveries for the same campaign at once (each would pay for its own
-    // search and scoring).
+    // passes for the same campaign at once (each would pay for its own
+    // search and scoring). A queued next pass waits for this one to finish.
     concurrency: [{ limit: 2 }, { key: "event.data.campaignId", limit: 1 }],
   },
-  async ({ event, step }) => {
+  async ({ event, step, runId }) => {
     const { campaignId } = event.data;
+    const chainPass = event.data.pass ?? 1;
 
-    const result = await step.run("discover", () => runCampaignDiscovery(campaignId));
-    if (!result) {
+    const start = await step.run("prepare", () => prepareCampaignDiscovery(campaignId));
+    if (!start) {
       return { skipped: "billing_hold" };
     }
+    if (start.prepared.quotaReached) {
+      return start.prepared.result;
+    }
+    const { userId } = start;
+    const { plan } = start.prepared;
+    const stats = emptyPassStats();
+
+    if (plan.shortfall > 0) {
+      const search = await step.run("search", () =>
+        failFastOnPermanent(() => searchDiscoveryCandidates(userId, campaignId, plan)),
+      );
+      stats.searched = search.searched;
+      stats.exhausted = search.exhausted;
+      stats.providerReturned = search.providerReturned;
+
+      const exclusion = await step.run("exclude", () =>
+        failFastOnPermanent(() =>
+          excludeDiscoveryCandidates(userId, campaignId, plan, search.candidateIds),
+        ),
+      );
+      stats.excluded = exclusion.excluded;
+
+      if (exclusion.toScore.length > 0) {
+        const posts = await step.run("posts", () =>
+          failFastOnPermanent(() => checkCandidatePosts(userId, campaignId, plan, exclusion.toScore)),
+        );
+        stats.postsChecked = posts.checked;
+        stats.inactive = posts.inactive;
+
+        // One step per AI call, run in parallel.
+        const batches = await Promise.all(
+          chunk(exclusion.toScore, FIT_BATCH_SIZE).map((ids, index) =>
+            step.run(`score-batch-${index + 1}`, () =>
+              failFastOnPermanent(() => scoreDiscoveryCandidates(userId, campaignId, plan, ids)),
+            ),
+          ),
+        );
+        for (const batch of batches) {
+          stats.evaluated += batch.evaluated;
+          stats.belowThreshold += batch.belowThreshold;
+          stats.aiBatches += batch.aiBatches;
+        }
+      }
+    }
+
+    const result = await step.run("add-prospects", () =>
+      failFastOnPermanent(() =>
+        finishDiscoveryPass(userId, campaignId, plan, stats, {
+          pass: chainPass,
+          maxPasses: MAX_DISCOVERY_PASSES,
+        }),
+      ),
+    );
 
     if (result.prospects.length > 0) {
       await step.sendEvent(
         "queue-draft-generation",
         draftRequestEvents(result.prospects.map((prospect) => prospect.id)),
+      );
+    }
+
+    if (result.stopReason === null) {
+      // Keyed on this run, so a retried run never queues two next passes.
+      await step.sendEvent(
+        "queue-next-pass",
+        campaignDiscoverRequested.create(
+          { campaignId, pass: chainPass + 1 },
+          { id: `discover-next-${campaignId}-${runId}` },
+        ),
       );
     }
 

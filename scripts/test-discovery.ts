@@ -8,11 +8,19 @@ import type { CampaignInput } from "../src/modules/campaigns/schema";
 import { demoProspectProvider } from "../src/modules/discovery/demoProvider";
 import type { ProspectProvider } from "../src/modules/discovery/types";
 import {
+  checkCandidatePosts,
   deleteProspect,
   discoverForCampaign,
+  emptyPassStats,
+  excludeDiscoveryCandidates,
+  finishDiscoveryPass,
   getDiscoveryQuota,
   getProspect,
   listProspects,
+  MAX_DISCOVERY_PASSES,
+  prepareDiscovery,
+  scoreDiscoveryCandidates,
+  searchDiscoveryCandidates,
 } from "../src/modules/prospects/service";
 
 const icp: CampaignInput = {
@@ -202,6 +210,11 @@ async function aiScoringTests(ownerId: string) {
   assert(batches.length === 2 && batches.every((b) => b.inputTokens === 1000 && b.status === "ok"), "batch accounting");
   const saved = await prisma.campaign.findUniqueOrThrow({ where: { id: campaign.id } });
   assert(saved.discoveryCursor === "p3", `cursor saved as p3, got ${saved.discoveryCursor}`);
+  // Every search result is kept as a candidate, linked to its evaluation.
+  const candidates = await prisma.discoveryCandidate.findMany({ where: { campaignId: campaign.id } });
+  assert(candidates.length === 30, `30 candidates saved, got ${candidates.length}`);
+  assert(candidates.every((c) => c.status === "scored" && c.evaluationId && c.pass === 1), "candidates scored and linked");
+  assert(day1.stopReason === "quota_met" && day1.pass === 1, `day1 stop quota_met, got ${day1.stopReason}`);
 
   // UAD-5 day 2: the 11 qualified leftovers come first; a search for the
   // shortfall of 4 resumes from the saved cursor; nobody is scored twice.
@@ -250,6 +263,8 @@ async function aiScoringTests(ownerId: string) {
   const campaignHigh = await createCampaign(userHigh, { ...icp, name: "AI high bar QA", minMatchScore: 90 });
   const high = await discoverForCampaign(userHigh, campaignHigh.id, pagedProvider({ cursors: [] }), stubAi().ai);
   assert(high.added === 6, `min 90 adds 6, got ${high.added}`);
+  // Inline discovery runs one pass: short of the quota with more pages → pass cap.
+  assert(high.stopReason === "pass_cap", `inline short pass stops at the cap, got ${high.stopReason}`);
 
   // Omitted keys get one retry in a smaller batch.
   const userOmit = await freshUser("omit");
@@ -279,6 +294,88 @@ async function aiScoringTests(ownerId: string) {
   assert(failEvals > 0, "evaluations from the successful batch are kept");
   const failRun = await prisma.discoveryRun.findFirstOrThrow({ where: { campaignId: campaignFail.id } });
   assert(failRun.status === "failed", "run marked failed");
+
+  await resumeAfterFailureTests();
+  await passChainTests();
+}
+
+/** Candidates saved by a search survive a failed run; the next run scores them without searching. */
+async function resumeAfterFailureTests() {
+  const userId = await freshUser("resume");
+  const campaign = await createCampaign(userId, { ...icp, name: "Resume QA", dailyDiscoverLimit: 5 });
+  const failing = stubAi({ failOnCall: 1 });
+  let failed = false;
+  try {
+    await discoverForCampaign(userId, campaign.id, pagedProvider({ cursors: [] }), failing.ai);
+  } catch {
+    failed = true;
+  }
+  assert(failed, "first run fails on the AI call");
+  const pending = await prisma.discoveryCandidate.count({ where: { campaignId: campaign.id, status: "pending" } });
+  assert(pending === 10, `10 searched candidates kept as pending, got ${pending}`);
+
+  // errorProvider throws if searched: the carried candidates cover the need.
+  const second = stubAi();
+  const resumed = await discoverForCampaign(userId, campaign.id, errorProvider, second.ai);
+  assert(resumed.added === 5 && resumed.providerReturned === 0, `resumed run added 5 without a search, got ${resumed.added}`);
+  assert(second.state.sizes.join(",") === "10", `carried 10 scored once, got ${second.state.sizes}`);
+  const left = await prisma.discoveryCandidate.count({ where: { campaignId: campaign.id, status: "pending" } });
+  assert(left === 0, "no pending candidates left");
+  const run = await prisma.discoveryRun.findFirstOrThrow({ where: { campaignId: campaign.id } });
+  assert(run.status === "completed" && run.passes === 2, `run completed after 2 passes, got ${run.status}/${run.passes}`);
+}
+
+/** Mirrors the background job's steps for one queued pass. */
+async function queuedPass(
+  userId: string,
+  campaignId: string,
+  chainPass: number,
+  provider: ProspectProvider,
+  ai: AiProvider,
+) {
+  const prepared = await prepareDiscovery(userId, campaignId, { provider, ai });
+  if (prepared.quotaReached) {
+    return prepared.result;
+  }
+  const { plan } = prepared;
+  const stats = emptyPassStats();
+  if (plan.shortfall > 0) {
+    const search = await searchDiscoveryCandidates(userId, campaignId, plan, { provider, ai });
+    Object.assign(stats, { searched: search.searched, exhausted: search.exhausted, providerReturned: search.providerReturned });
+    const exclusion = await excludeDiscoveryCandidates(userId, campaignId, plan, search.candidateIds);
+    await checkCandidatePosts(userId, campaignId, plan, exclusion.toScore);
+    const scored = await scoreDiscoveryCandidates(userId, campaignId, plan, exclusion.toScore, { provider, ai });
+    stats.evaluated = scored.evaluated;
+  }
+  return finishDiscoveryPass(userId, campaignId, plan, stats, { pass: chainPass, maxPasses: MAX_DISCOVERY_PASSES });
+}
+
+/** A short pass asks for another; the chain stops when the search runs out or at the cap. */
+async function passChainTests() {
+  // Min 90: only people 0-5 qualify. Quota 15.
+  const userId = await freshUser("chain");
+  const campaign = await createCampaign(userId, { ...icp, name: "Chain QA", minMatchScore: 90 });
+  const log = { cursors: [] as Array<string | undefined> };
+  const provider = pagedProvider(log);
+
+  const pass1 = await queuedPass(userId, campaign.id, 1, provider, stubAi().ai);
+  assert(pass1.added === 6 && pass1.stopReason === null, `pass 1 short → next pass, got ${pass1.added}/${pass1.stopReason}`);
+  // Shortfall 9 → asks for 18 from p3; only 10 people are left, so the search ends.
+  const pass2 = await queuedPass(userId, campaign.id, 2, provider, stubAi().ai);
+  assert(log.cursors[1] === "p3", `pass 2 resumed from p3, got ${log.cursors[1]}`);
+  assert(pass2.added === 0 && pass2.stopReason === "provider_exhausted", `pass 2 exhausted, got ${pass2.stopReason}`);
+  assert(pass2.pass === 2, `run counts 2 passes, got ${pass2.pass}`);
+  const byPass = await prisma.discoveryCandidate.groupBy({ by: ["pass"], where: { campaignId: campaign.id }, _count: { _all: true } });
+  const count = (n: number) => byPass.find((row) => row.pass === n)?._count._all ?? 0;
+  assert(count(1) === 30 && count(2) === 10, `candidates by pass 30/10, got ${count(1)}/${count(2)}`);
+  const run = await prisma.discoveryRun.findFirstOrThrow({ where: { campaignId: campaign.id } });
+  assert(run.stopReason === "provider_exhausted" && run.passes === 2, "run records its stop reason");
+
+  // The last allowed pass stops at the cap even when more pages exist.
+  const capUser = await freshUser("chain-cap");
+  const capCampaign = await createCampaign(capUser, { ...icp, name: "Chain cap QA", minMatchScore: 90 });
+  const capped = await queuedPass(capUser, capCampaign.id, MAX_DISCOVERY_PASSES, pagedProvider({ cursors: [] }), stubAi().ai);
+  assert(capped.stopReason === "pass_cap", `last pass stops at the cap, got ${capped.stopReason}`);
 }
 
 /** Deleting a prospect frees today's slot, and the person is never discovered again. */

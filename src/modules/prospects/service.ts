@@ -420,12 +420,111 @@ async function scoreCandidates(input: {
   return { unscored, batches };
 }
 
-export async function discoverForCampaign(
-  userId: string,
-  campaignId: string,
-  providerOverride?: ProspectProvider,
-  aiOverride?: AiProvider,
-) {
+/**
+ * Automatic discovery passes per chain. When a pass ends short of today's
+ * quota and the search has more pages, the background job queues another
+ * pass, up to this many. A manual "Discover now" starts a new chain.
+ */
+export const MAX_DISCOVERY_PASSES = 3;
+
+/** Why a discovery pass stopped instead of queuing another (DiscoveryRun.stopReason). */
+export const DISCOVERY_STOP_REASON = {
+  quotaMet: "quota_met",
+  /** The search has no further pages for this ICP. */
+  providerExhausted: "provider_exhausted",
+  /** Still short of the quota after the last allowed pass. */
+  passCap: "pass_cap",
+} as const;
+
+/** DiscoveryCandidate.status values. */
+export const CANDIDATE_STATUS = {
+  pending: "pending",
+  excluded: "excluded",
+  scored: "scored",
+  /** The AI skipped them in a batch and in the retry; not picked up again automatically. */
+  unscored: "unscored",
+} as const;
+
+/** Test hooks: a stub provider or AI instead of the user's configured ones. */
+export type DiscoveryOverrides = { provider?: ProspectProvider; ai?: AiProvider };
+
+/** Settings fixed when a pass starts and handed to every later step (JSON-safe). */
+export type DiscoveryPlan = {
+  runId: string;
+  /** Today's pass number for this campaign (DiscoveryRun.passes). */
+  pass: number;
+  /** Prospects still needed after the qualified backlog; 0 skips the search. */
+  shortfall: number;
+  dailyLimit: number;
+  minMatchScore: number;
+  provider: string;
+  demo: boolean;
+  aiProvider: string;
+};
+
+/** Counters from the search, exclusion, post and scoring steps of one pass. */
+export type DiscoveryPassStats = {
+  searched: boolean;
+  /** The search returned no next page. */
+  exhausted: boolean;
+  providerReturned: number;
+  excluded: number;
+  postsChecked: number;
+  inactive: number;
+  evaluated: number;
+  belowThreshold: number;
+  aiBatches: number;
+};
+
+export function emptyPassStats(): DiscoveryPassStats {
+  return {
+    searched: false,
+    exhausted: false,
+    providerReturned: 0,
+    excluded: 0,
+    postsChecked: 0,
+    inactive: 0,
+    evaluated: 0,
+    belowThreshold: 0,
+    aiBatches: 0,
+  };
+}
+
+type PassCounters = Omit<DiscoveryPassStats, "searched" | "exhausted">;
+
+function passCounters(stats: DiscoveryPassStats): PassCounters {
+  return {
+    providerReturned: stats.providerReturned,
+    excluded: stats.excluded,
+    postsChecked: stats.postsChecked,
+    inactive: stats.inactive,
+    evaluated: stats.evaluated,
+    belowThreshold: stats.belowThreshold,
+    aiBatches: stats.aiBatches,
+  };
+}
+
+export type DiscoveryResult = PassCounters & {
+  dailyLimit: number;
+  minMatchScore: number;
+  provider: string;
+  demo: boolean;
+  aiProvider: string;
+  added: number;
+  prospects: Array<{ id: string; fullName: string; matchScore: number; matchReasons: string[] }>;
+  skippedDuplicates: number;
+  remainingAfter: number;
+  usedToday: number;
+  emptyProvider: boolean;
+  quotaReached: boolean;
+  backlogUsed: number;
+  /** Today's pass number; 0 when the quota was already used up. */
+  pass: number;
+  /** Null when another pass should run. */
+  stopReason: string | null;
+};
+
+async function loadActiveCampaign(userId: string, campaignId: string) {
   const campaign = await prisma.campaign.findFirst({
     where: { id: campaignId, userId },
   });
@@ -435,184 +534,21 @@ export async function discoverForCampaign(
   if (!campaign.isActive) {
     throw new Error("Campaign is paused.");
   }
+  return campaign;
+}
 
-  const limit = Math.min(campaign.dailyDiscoverLimit, DAILY_PROSPECT_LIMIT);
-  const minScore = campaign.minMatchScore;
-  const runDate = utcDateOnly();
-  const provider = providerOverride ?? (await getProspectProvider(userId));
-  const demo = provider.id === "demo";
-  // Demo people are scored by the local rules, so fake profiles never cost AI tokens.
-  const ai = aiOverride ?? (demo ? demoAiProvider : getAiProvider());
-  const icp = parseIcp(campaign.icp);
+// Demo people are scored by the local rules, so fake profiles never cost AI tokens.
+function aiFor(demo: boolean, override?: AiProvider) {
+  return override ?? (demo ? demoAiProvider : getAiProvider());
+}
 
-  const baseResult = {
-    dailyLimit: limit,
-    minMatchScore: minScore,
-    provider: provider.id,
-    demo,
-    aiProvider: ai.id,
-  };
-
-  // Searches and AI calls cost money, so skip both when today's quota is used up.
-  // The transaction below re-checks the quota under the lock.
-  const quotaBefore = await getDiscoveryQuota(userId, campaignId);
-  if (quotaBefore.remaining === 0) {
-    return {
-      ...baseResult,
-      added: 0,
-      prospects: [],
-      skippedDuplicates: 0,
-      remainingAfter: 0,
-      usedToday: quotaBefore.used,
-      providerReturned: 0,
-      emptyProvider: false,
-      quotaReached: true,
-      evaluated: 0,
-      belowThreshold: 0,
-      excluded: 0,
-      backlogUsed: 0,
-      aiBatches: 0,
-      postsChecked: 0,
-      inactive: 0,
-    };
-  }
-
-  const run = await prisma.discoveryRun.upsert({
-    where: { campaignId_runDate: { campaignId, runDate } },
-    update: { status: "running", errorMessage: null },
-    create: { campaignId, runDate, discoveredCount: 0, status: "running" },
-  });
-
-  let providerReturned = 0;
-  let evaluated = 0;
-  let belowThreshold = 0;
-  let excluded = 0;
-  let aiBatches = 0;
-  let postsChecked = 0;
-  let inactive = 0;
-  let searched = false;
-  let nextCursor: string | undefined;
-
+/** Marks the run failed (with the reason) and rethrows. A retried step that succeeds sets it back. */
+async function failRunOnError<T>(runId: string, work: () => Promise<T>): Promise<T> {
   try {
-    // 1. Qualified candidates from earlier runs come first and cost nothing.
-    const backlog = await prisma.prospectEvaluation.count({
-      where: {
-        campaignId,
-        decision: EVALUATION_DECISION.qualified,
-        score: { gte: minScore },
-      },
-    });
-    const shortfall = Math.max(quotaBefore.remaining - backlog, 0);
-
-    if (shortfall > 0) {
-      const connection = await provider.validateConnection();
-      if (!connection.ok && !providerOverride) {
-        throw new Error(connection.message);
-      }
-
-      // 2. Search, skipping people already saved or already scored for this campaign.
-      const [existing, seen] = await Promise.all([
-        prisma.prospect.findMany({
-          where: { userId },
-          select: { externalId: true, linkedinUrl: true },
-        }),
-        prisma.prospectEvaluation.findMany({
-          // This campaign's evaluations, plus people the user discarded anywhere.
-          where: {
-            OR: [
-              { campaignId },
-              { userId, decision: EVALUATION_DECISION.discarded },
-            ],
-          },
-          select: { externalId: true },
-        }),
-      ]);
-      const skipIds = new Set([
-        ...existing.map((row) => row.externalId),
-        ...seen.map((row) => row.externalId),
-      ]);
-      const skipUrls = new Set(existing.map((row) => row.linkedinUrl.toLowerCase()));
-
-      const search = await provider.searchProspects({
-        // Ask for 2x the shortfall: some candidates score below the minimum.
-        // The demo provider keeps its wider window.
-        ...criteriaFromIcp(icp, demo ? 50 : shortfall * 2, campaign.discoveryCursor ?? undefined),
-        excludeIds: [...skipIds],
-      });
-      searched = true;
-      nextCursor = search.nextCursor;
-      providerReturned = search.records.length;
-
-      const fresh = search.records.filter(
-        (record) =>
-          !skipIds.has(record.providerProspectId) &&
-          !skipUrls.has(record.profileUrl.toLowerCase()),
-      );
-
-      // 3. Hard exclusions are recorded without an AI call.
-      const toScore: ProviderProspectRecord[] = [];
-      for (const record of fresh) {
-        if (isExcluded(record, icp)) {
-          excluded += 1;
-          await saveEvaluation({
-            userId,
-            campaignId,
-            discoveryRunId: run.id,
-            record,
-            score: 0,
-            reasons: ["Matches a campaign exclusion."],
-            minScore,
-            decision: EVALUATION_DECISION.excluded,
-          });
-        } else {
-          toScore.push(record);
-        }
-      }
-
-      // 4. Recent LinkedIn posts: people who haven't posted in 90 days score low.
-      if (toScore.length > 0) {
-        const activity = await attachRecentPosts(userId, toScore);
-        postsChecked = activity.checked;
-        inactive = activity.inactive;
-      }
-
-      // 5. AI fit scores, in bulk. Each batch is written as it finishes, so a
-      //    failure later in the run never charges for the same person twice.
-      if (toScore.length > 0) {
-        const scoring = await scoreCandidates({
-          ai,
-          userId,
-          campaignId,
-          discoveryRunId: run.id,
-          campaign: fitCampaign(campaign, icp),
-          records: toScore,
-          onScored: async (items) => {
-            for (const item of items) {
-              evaluated += 1;
-              const passed = item.score >= minScore;
-              if (!passed) {
-                belowThreshold += 1;
-              }
-              await saveEvaluation({
-                userId,
-                campaignId,
-                discoveryRunId: run.id,
-                batchId: item.batchId,
-                record: item.record,
-                score: item.score,
-                reasons: item.reasons,
-                minScore,
-                decision: passed ? EVALUATION_DECISION.qualified : EVALUATION_DECISION.belowThreshold,
-              });
-            }
-          },
-        });
-        aiBatches = scoring.batches;
-      }
-    }
+    return await work();
   } catch (error) {
     await prisma.discoveryRun.update({
-      where: { id: run.id },
+      where: { id: runId },
       data: {
         status: "failed",
         errorMessage: (error instanceof Error ? error.message : String(error)).slice(0, 1000),
@@ -620,31 +556,389 @@ export async function discoverForCampaign(
     });
     throw error;
   }
+}
 
-  // 6. Add the best qualified candidates (backlog and new) up to today's quota.
-  const added: Array<{
-    id: string;
-    fullName: string;
-    matchScore: number;
-    matchReasons: string[];
-  }> = [];
+function recordFromCandidate(candidate: { rawProfile: Prisma.JsonValue }): ProviderProspectRecord {
+  return candidate.rawProfile as unknown as ProviderProspectRecord;
+}
+
+/** Pending candidates among `ids`, in the order given (search order). */
+async function pendingCandidates(campaignId: string, ids: string[]) {
+  const rows = await prisma.discoveryCandidate.findMany({
+    where: { id: { in: ids }, campaignId, status: CANDIDATE_STATUS.pending },
+  });
+  const order = new Map(ids.map((id, index) => [id, index]));
+  return rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+}
+
+/** Saves the evaluation and links the candidate to it. */
+async function settleCandidate(
+  candidateId: string,
+  status: string,
+  evaluation: Parameters<typeof saveEvaluation>[0],
+) {
+  const evaluationId = await saveEvaluation(evaluation);
+  await prisma.discoveryCandidate.update({
+    where: { id: candidateId },
+    data: { status, evaluationId },
+  });
+}
+
+/**
+ * Pass step 1: checks the campaign and today's quota, starts (or resumes)
+ * today's DiscoveryRun and works out how many new candidates are needed after
+ * the qualified backlog. Makes no provider or AI call.
+ */
+export async function prepareDiscovery(
+  userId: string,
+  campaignId: string,
+  overrides: DiscoveryOverrides = {},
+): Promise<{ quotaReached: true; result: DiscoveryResult } | { quotaReached: false; plan: DiscoveryPlan }> {
+  const campaign = await loadActiveCampaign(userId, campaignId);
+  const limit = Math.min(campaign.dailyDiscoverLimit, DAILY_PROSPECT_LIMIT);
+  const provider = overrides.provider ?? (await getProspectProvider(userId));
+  const demo = provider.id === "demo";
+  const base = {
+    dailyLimit: limit,
+    minMatchScore: campaign.minMatchScore,
+    provider: provider.id,
+    demo,
+    aiProvider: aiFor(demo, overrides.ai).id,
+  };
+
+  // Searches and AI calls cost money, so skip both when today's quota is used up.
+  // The last step re-checks the quota under the lock.
+  const quotaBefore = await getDiscoveryQuota(userId, campaignId);
+  if (quotaBefore.remaining === 0) {
+    return {
+      quotaReached: true,
+      result: {
+        ...base,
+        ...passCounters(emptyPassStats()),
+        added: 0,
+        prospects: [],
+        skippedDuplicates: 0,
+        remainingAfter: 0,
+        usedToday: quotaBefore.used,
+        emptyProvider: false,
+        quotaReached: true,
+        backlogUsed: 0,
+        pass: 0,
+        stopReason: DISCOVERY_STOP_REASON.quotaMet,
+      },
+    };
+  }
+
+  const run = await prisma.discoveryRun.upsert({
+    where: { campaignId_runDate: { campaignId, runDate: utcDateOnly() } },
+    update: { status: "running", errorMessage: null, stopReason: null, passes: { increment: 1 } },
+    create: { campaignId, runDate: utcDateOnly(), discoveredCount: 0, status: "running", passes: 1 },
+  });
+
+  // Qualified candidates from earlier runs come first and cost nothing.
+  const backlog = await failRunOnError(run.id, () =>
+    prisma.prospectEvaluation.count({
+      where: {
+        campaignId,
+        decision: EVALUATION_DECISION.qualified,
+        score: { gte: campaign.minMatchScore },
+      },
+    }),
+  );
+
+  return {
+    quotaReached: false,
+    plan: {
+      ...base,
+      runId: run.id,
+      pass: run.passes,
+      shortfall: Math.max(quotaBefore.remaining - backlog, 0),
+    },
+  };
+}
+
+/**
+ * Pass step 2: one provider search, resuming from the campaign's cursor. Every
+ * new person is saved as a pending DiscoveryCandidate, and the cursor moves on,
+ * in one transaction, so a retry or a later step never pays for this search
+ * again. Pending candidates left by an earlier failed pass are carried in first.
+ * Returns the candidate row ids for the next steps.
+ */
+export async function searchDiscoveryCandidates(
+  userId: string,
+  campaignId: string,
+  plan: DiscoveryPlan,
+  overrides: DiscoveryOverrides = {},
+): Promise<{ candidateIds: string[]; searched: boolean; exhausted: boolean; providerReturned: number }> {
+  return failRunOnError(plan.runId, async () => {
+    const campaign = await loadActiveCampaign(userId, campaignId);
+    const icp = parseIcp(campaign.icp);
+    const provider = overrides.provider ?? (await getProspectProvider(userId));
+
+    // Skip people already saved, already scored for this campaign, or discarded anywhere.
+    const [existing, seen, leftovers] = await Promise.all([
+      prisma.prospect.findMany({
+        where: { userId },
+        select: { externalId: true, linkedinUrl: true },
+      }),
+      prisma.prospectEvaluation.findMany({
+        where: {
+          OR: [{ campaignId }, { userId, decision: EVALUATION_DECISION.discarded }],
+        },
+        select: { externalId: true },
+      }),
+      prisma.discoveryCandidate.findMany({
+        where: { campaignId, status: CANDIDATE_STATUS.pending },
+        select: { id: true, externalId: true, linkedinUrl: true },
+        orderBy: { createdAt: "asc" },
+      }),
+    ]);
+    const skipIds = new Set([
+      ...existing.map((row) => row.externalId),
+      ...seen.map((row) => row.externalId),
+    ]);
+    const skipUrls = new Set(existing.map((row) => row.linkedinUrl.toLowerCase()));
+    const carried = leftovers.filter(
+      (row) => !skipIds.has(row.externalId) && !skipUrls.has(row.linkedinUrl.toLowerCase()),
+    );
+
+    // Ask for 2x the shortfall: some candidates score below the minimum.
+    // The demo provider keeps its wider window.
+    const wanted = plan.demo ? 50 : plan.shortfall * 2 - carried.length;
+    if (wanted <= 0) {
+      return {
+        candidateIds: carried.map((row) => row.id),
+        searched: false,
+        exhausted: false,
+        providerReturned: 0,
+      };
+    }
+
+    const connection = await provider.validateConnection();
+    if (!connection.ok && !overrides.provider) {
+      throw new Error(connection.message);
+    }
+
+    const carriedIds = new Set(carried.map((row) => row.externalId));
+    const search = await provider.searchProspects({
+      ...criteriaFromIcp(icp, wanted, campaign.discoveryCursor ?? undefined),
+      excludeIds: [...skipIds, ...carriedIds],
+    });
+
+    const fresh = new Map<string, ProviderProspectRecord>();
+    for (const record of search.records) {
+      if (
+        !skipIds.has(record.providerProspectId) &&
+        !carriedIds.has(record.providerProspectId) &&
+        !skipUrls.has(record.profileUrl.toLowerCase())
+      ) {
+        fresh.set(record.providerProspectId, record);
+      }
+    }
+
+    await prisma.$transaction([
+      prisma.discoveryCandidate.createMany({
+        data: [...fresh.values()].map((record) => ({
+          userId,
+          campaignId,
+          discoveryRunId: plan.runId,
+          pass: plan.pass,
+          source: record.provider,
+          externalId: record.providerProspectId,
+          linkedinUrl: record.profileUrl,
+          fullName: `${record.firstName} ${record.lastName}`.trim(),
+          rawProfile: evaluationProfile(record),
+        })),
+        // A concurrent pass may have saved the same person first.
+        skipDuplicates: true,
+      }),
+      prisma.campaign.update({
+        where: { id: campaignId },
+        data: { discoveryCursor: search.nextCursor ?? null },
+      }),
+    ]);
+
+    const saved = await prisma.discoveryCandidate.findMany({
+      where: { campaignId, status: CANDIDATE_STATUS.pending, externalId: { in: [...fresh.keys()] } },
+      select: { id: true, externalId: true },
+    });
+    const order = new Map([...fresh.keys()].map((id, index) => [id, index]));
+    saved.sort((a, b) => (order.get(a.externalId) ?? 0) - (order.get(b.externalId) ?? 0));
+
+    return {
+      candidateIds: [...carried.map((row) => row.id), ...saved.map((row) => row.id)],
+      searched: true,
+      exhausted: !search.nextCursor || search.records.length === 0,
+      providerReturned: search.records.length,
+    };
+  });
+}
+
+/**
+ * Pass step 3: candidates matching a campaign exclusion are recorded as
+ * excluded with no AI call. This only rules people out; nobody becomes a
+ * prospect here. Returns the candidate ids left to score.
+ */
+export async function excludeDiscoveryCandidates(
+  userId: string,
+  campaignId: string,
+  plan: DiscoveryPlan,
+  candidateIds: string[],
+): Promise<{ toScore: string[]; excluded: number }> {
+  return failRunOnError(plan.runId, async () => {
+    const campaign = await loadActiveCampaign(userId, campaignId);
+    const icp = parseIcp(campaign.icp);
+    const toScore: string[] = [];
+    let excluded = 0;
+    for (const candidate of await pendingCandidates(campaignId, candidateIds)) {
+      const record = recordFromCandidate(candidate);
+      if (!isExcluded(record, icp)) {
+        toScore.push(candidate.id);
+        continue;
+      }
+      excluded += 1;
+      await settleCandidate(candidate.id, CANDIDATE_STATUS.excluded, {
+        userId,
+        campaignId,
+        discoveryRunId: plan.runId,
+        record,
+        score: 0,
+        reasons: ["Matches a campaign exclusion."],
+        minScore: plan.minMatchScore,
+        decision: EVALUATION_DECISION.excluded,
+      });
+    }
+    return { toScore, excluded };
+  });
+}
+
+/**
+ * Pass step 4: reads recent LinkedIn posts for candidates not checked yet and
+ * saves them on the candidate, so people who haven't posted in 90 days score low.
+ */
+export async function checkCandidatePosts(
+  userId: string,
+  campaignId: string,
+  plan: DiscoveryPlan,
+  candidateIds: string[],
+): Promise<{ checked: number; inactive: number }> {
+  return failRunOnError(plan.runId, async () => {
+    const candidates = (await pendingCandidates(campaignId, candidateIds)).filter(
+      (candidate) => !candidate.postsCheckedAt,
+    );
+    const records = candidates.map(recordFromCandidate);
+    const activity = await attachRecentPosts(userId, records);
+    const updates = candidates.flatMap((candidate, index) => {
+      const record = records[index];
+      return record.recentPostsFetchedAt
+        ? [
+            prisma.discoveryCandidate.update({
+              where: { id: candidate.id },
+              data: {
+                rawProfile: evaluationProfile(record),
+                postsCheckedAt: new Date(record.recentPostsFetchedAt),
+              },
+            }),
+          ]
+        : [];
+    });
+    if (updates.length > 0) {
+      await prisma.$transaction(updates);
+    }
+    return activity;
+  });
+}
+
+/**
+ * Pass step 5: AI fit scores for pending candidates, one AI call per
+ * FIT_BATCH_SIZE. Each batch is saved as it returns, so a failure later never
+ * charges for the same person twice; a retry scores only those still pending.
+ */
+export async function scoreDiscoveryCandidates(
+  userId: string,
+  campaignId: string,
+  plan: DiscoveryPlan,
+  candidateIds: string[],
+  overrides: DiscoveryOverrides = {},
+): Promise<{ evaluated: number; belowThreshold: number; aiBatches: number }> {
+  return failRunOnError(plan.runId, async () => {
+    const candidates = await pendingCandidates(campaignId, candidateIds);
+    if (candidates.length === 0) {
+      return { evaluated: 0, belowThreshold: 0, aiBatches: 0 };
+    }
+    const campaign = await loadActiveCampaign(userId, campaignId);
+    const icp = parseIcp(campaign.icp);
+    const idByKey = new Map(candidates.map((candidate) => [candidate.externalId, candidate.id]));
+    let evaluated = 0;
+    let belowThreshold = 0;
+
+    const scoring = await scoreCandidates({
+      ai: aiFor(plan.demo, overrides.ai),
+      userId,
+      campaignId,
+      discoveryRunId: plan.runId,
+      campaign: fitCampaign(campaign, icp),
+      records: candidates.map(recordFromCandidate),
+      onScored: async (items) => {
+        for (const item of items) {
+          const candidateId = idByKey.get(item.record.providerProspectId);
+          if (!candidateId) {
+            continue;
+          }
+          evaluated += 1;
+          const passed = item.score >= plan.minMatchScore;
+          if (!passed) {
+            belowThreshold += 1;
+          }
+          await settleCandidate(candidateId, CANDIDATE_STATUS.scored, {
+            userId,
+            campaignId,
+            discoveryRunId: plan.runId,
+            batchId: item.batchId,
+            record: item.record,
+            score: item.score,
+            reasons: item.reasons,
+            minScore: plan.minMatchScore,
+            decision: passed ? EVALUATION_DECISION.qualified : EVALUATION_DECISION.belowThreshold,
+          });
+        }
+      },
+    });
+
+    // Skipped by the AI twice: keep them out of later passes' carried candidates.
+    await prisma.discoveryCandidate.updateMany({
+      where: { id: { in: candidateIds }, status: CANDIDATE_STATUS.pending },
+      data: { status: CANDIDATE_STATUS.unscored },
+    });
+    return { evaluated, belowThreshold, aiBatches: scoring.batches };
+  });
+}
+
+/**
+ * Pass step 6: adds the best qualified candidates (backlog and new) up to
+ * today's quota, then decides whether another pass should run: null
+ * stopReason means short of the quota, more search pages exist and
+ * `chain.pass` is below `chain.maxPasses`.
+ */
+export async function finishDiscoveryPass(
+  userId: string,
+  campaignId: string,
+  plan: DiscoveryPlan,
+  stats: DiscoveryPassStats,
+  chain: { pass: number; maxPasses: number },
+): Promise<DiscoveryResult> {
+  const added: DiscoveryResult["prospects"] = [];
   let skippedDuplicates = 0;
   let backlogUsed = 0;
+  let stopReason: string | null = null;
 
   await runInteractiveTransaction(async (tx) => {
     await tx.$executeRaw`
       SELECT pg_advisory_xact_lock(hashtext(${campaignId}))
     `;
 
-    const current = await tx.discoveryRun.findUniqueOrThrow({ where: { id: run.id } });
-    const remaining = Math.max(limit - current.discoveredCount, 0);
-
-    if (searched) {
-      await tx.campaign.update({
-        where: { id: campaignId },
-        data: { discoveryCursor: nextCursor ?? null },
-      });
-    }
+    const current = await tx.discoveryRun.findUniqueOrThrow({ where: { id: plan.runId } });
+    const remaining = Math.max(plan.dailyLimit - current.discoveredCount, 0);
 
     const candidates =
       remaining === 0
@@ -653,7 +947,7 @@ export async function discoverForCampaign(
             where: {
               campaignId,
               decision: EVALUATION_DECISION.qualified,
-              score: { gte: minScore },
+              score: { gte: plan.minMatchScore },
             },
             orderBy: [{ score: "desc" }, { createdAt: "asc" }],
             // Extra rows cover duplicates found below.
@@ -733,7 +1027,7 @@ export async function discoverForCampaign(
         where: { id: evaluation.id },
         data: { decision: EVALUATION_DECISION.added, prospectId: created.id },
       });
-      if (evaluation.discoveryRunId !== run.id) {
+      if (evaluation.discoveryRunId !== plan.runId) {
         backlogUsed += 1;
       }
       added.push({
@@ -744,11 +1038,22 @@ export async function discoverForCampaign(
       });
     }
 
+    stopReason =
+      remaining - added.length <= 0
+        ? DISCOVERY_STOP_REASON.quotaMet
+        : stats.exhausted
+          ? DISCOVERY_STOP_REASON.providerExhausted
+          : chain.pass >= chain.maxPasses
+            ? DISCOVERY_STOP_REASON.passCap
+            : null;
+
     await tx.discoveryRun.update({
-      where: { id: run.id },
+      where: { id: plan.runId },
       data: {
         discoveredCount: { increment: added.length },
         status: "completed",
+        errorMessage: null,
+        stopReason,
       },
     });
   });
@@ -756,23 +1061,79 @@ export async function discoverForCampaign(
   const quota = await getDiscoveryQuota(userId, campaignId);
 
   return {
-    ...baseResult,
+    dailyLimit: plan.dailyLimit,
+    minMatchScore: plan.minMatchScore,
+    provider: plan.provider,
+    demo: plan.demo,
+    aiProvider: plan.aiProvider,
+    ...passCounters(stats),
     added: added.length,
     prospects: added,
     skippedDuplicates,
     remainingAfter: quota.remaining,
     usedToday: quota.used,
-    providerReturned,
-    emptyProvider: searched && providerReturned === 0,
+    emptyProvider: stats.searched && stats.providerReturned === 0,
     quotaReached: false,
-    evaluated,
-    belowThreshold,
-    excluded,
     backlogUsed,
-    aiBatches,
-    postsChecked,
-    inactive,
+    pass: plan.pass,
+    stopReason,
   };
+}
+
+/**
+ * Runs steps 2-5 of one pass in this process and returns their counters. The
+ * background job runs the same steps as separate Inngest steps instead.
+ */
+async function runPassSteps(
+  userId: string,
+  campaignId: string,
+  plan: DiscoveryPlan,
+  overrides: DiscoveryOverrides,
+): Promise<DiscoveryPassStats> {
+  const stats = emptyPassStats();
+  if (plan.shortfall === 0) {
+    return stats;
+  }
+  const search = await searchDiscoveryCandidates(userId, campaignId, plan, overrides);
+  stats.searched = search.searched;
+  stats.exhausted = search.exhausted;
+  stats.providerReturned = search.providerReturned;
+
+  const exclusion = await excludeDiscoveryCandidates(userId, campaignId, plan, search.candidateIds);
+  stats.excluded = exclusion.excluded;
+  if (exclusion.toScore.length === 0) {
+    return stats;
+  }
+
+  const posts = await checkCandidatePosts(userId, campaignId, plan, exclusion.toScore);
+  stats.postsChecked = posts.checked;
+  stats.inactive = posts.inactive;
+
+  const scoring = await scoreDiscoveryCandidates(userId, campaignId, plan, exclusion.toScore, overrides);
+  stats.evaluated = scoring.evaluated;
+  stats.belowThreshold = scoring.belowThreshold;
+  stats.aiBatches = scoring.aiBatches;
+  return stats;
+}
+
+/**
+ * One discovery pass for a campaign, run inline (cron route, tests, or when
+ * the queue can't be reached). It never chains further passes; the background
+ * job does that.
+ */
+export async function discoverForCampaign(
+  userId: string,
+  campaignId: string,
+  providerOverride?: ProspectProvider,
+  aiOverride?: AiProvider,
+): Promise<DiscoveryResult> {
+  const overrides = { provider: providerOverride, ai: aiOverride };
+  const prepared = await prepareDiscovery(userId, campaignId, overrides);
+  if (prepared.quotaReached) {
+    return prepared.result;
+  }
+  const stats = await runPassSteps(userId, campaignId, prepared.plan, overrides);
+  return finishDiscoveryPass(userId, campaignId, prepared.plan, stats, { pass: 1, maxPasses: 1 });
 }
 
 /** Posts read during scoring become the prospect's post cache, so drafting skips a lookup. */
@@ -800,7 +1161,7 @@ async function saveEvaluation(input: {
   reasons: string[];
   minScore: number;
   decision: string;
-}) {
+}): Promise<string> {
   const { record } = input;
   const data = {
     discoveryRunId: input.discoveryRunId,
@@ -818,7 +1179,7 @@ async function saveEvaluation(input: {
     minScoreAtEval: input.minScore,
     decision: input.decision,
   };
-  await prisma.prospectEvaluation.upsert({
+  const saved = await prisma.prospectEvaluation.upsert({
     where: {
       campaignId_externalId: {
         campaignId: input.campaignId,
@@ -832,7 +1193,9 @@ async function saveEvaluation(input: {
       campaignId: input.campaignId,
       externalId: record.providerProspectId,
     },
+    select: { id: true },
   });
+  return saved.id;
 }
 
 /** Summary of AI evaluations for a campaign: today's run and the waiting backlog. */
