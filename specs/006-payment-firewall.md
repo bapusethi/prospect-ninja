@@ -161,7 +161,7 @@ Admins impersonating a held user get exactly the same responses (no bypass). To 
 
 **Acceptance criteria**
 
-- [x] Given an `on_hold` user with 2 active campaigns, when the 08:00 UTC discovery runs, then no `DiscoveryRun` is created for them and no Unipile or AI call is made.
+- [x] Given an `on_hold` user with 2 active campaigns, when the scheduled daily discovery runs, then no `DiscoveryRun` is created for them and no Unipile or AI call is made.
 - [x] Given an `on_hold` user, `GET /api/v1/leads`, `GET /api/v1/leads/export`, `POST /api/v1/messages/:id/approve` and `POST /api/v1/campaigns/:id/discover` each return 402 `billing_required` and write nothing (no audit event, no approval usage).
 - [x] Given a `prospect/draft.requested` event queued before the hold, when it runs after the hold starts, then it exits with no AI call.
 - [x] Given an admin impersonating an `on_hold` user, when they call any blocked route, then they get 402 too.
