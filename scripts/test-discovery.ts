@@ -342,7 +342,7 @@ async function searchBudgetTests() {
   const realLookup = unipileClient.searchParameters;
   unipileClient.searchParameters = async (_account, type, text) => {
     lookups.push(`${type}:${text}`);
-    return text === "Nowhere" ? [] : [{ id: `id-${text}`, title: text }] as Awaited<ReturnType<typeof realLookup>>;
+    return text === "Nowhere" ? [] : [{ id: `id-${text}`, name: text }];
   };
   try {
     const lookupAccount = `${accountId}-lookups`;
