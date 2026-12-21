@@ -34,18 +34,24 @@ export function LeadOutreachReview({
     setPending(true);
     setError(null);
     setInfo(null);
-    const response = await fetch(path, {
-      method,
-      headers: payload ? { "Content-Type": "application/json" } : undefined,
-      body: payload ? JSON.stringify(payload) : undefined,
-    });
-    const data = (await response.json()) as {
-      error?: string;
-      outreach?: { status: string; body?: string };
-    };
+    let response: Response;
+    let data: { error?: string; outreach?: { status: string; body?: string } };
+    try {
+      response = await fetch(path, {
+        method,
+        headers: payload ? { "Content-Type": "application/json" } : undefined,
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
+      // A crash or timeout can return a non-JSON page; don't let that leave the buttons stuck.
+      data = await response.json().catch(() => ({}));
+    } catch {
+      setPending(false);
+      setError("Couldn't reach the server. Try again.");
+      return;
+    }
     setPending(false);
     if (!response.ok) {
-      setError(data.error ?? "Request failed.");
+      setError(data.error ?? `Request failed (${response.status}).`);
       return;
     }
     if (data.outreach?.body) {

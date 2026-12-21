@@ -35,25 +35,31 @@ export function GenerateLeadOutreachButton({
     }
     setPending(true);
     setError(null);
-    const response = await fetch(`/api/v1/leads/${leadId}/outreach`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        messageType,
-        campaignContext,
-        replaceExisting: hasDraft,
-      }),
-    });
-    const data = (await response.json()) as {
-      error?: string;
-      outreach?: { id: string };
-    };
-    setPending(false);
-    if (!response.ok) {
-      setError(data.error ?? "Generation failed.");
+    let response: Response;
+    let data: { error?: string; outreach?: { id: string } };
+    try {
+      response = await fetch(`/api/v1/leads/${leadId}/outreach`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messageType,
+          campaignContext,
+          replaceExisting: hasDraft,
+        }),
+      });
+      // A crash or timeout can return a non-JSON page; don't let that leave the button stuck.
+      data = await response.json().catch(() => ({}));
+    } catch {
+      setPending(false);
+      setError("Couldn't reach the server. Try again.");
       return;
     }
-    router.push(`/outreach/${data.outreach!.id}`);
+    setPending(false);
+    if (!response.ok || !data.outreach) {
+      setError(data.error ?? `Generation failed (${response.status}).`);
+      return;
+    }
+    router.push(`/outreach/${data.outreach.id}`);
     router.refresh();
   }
 

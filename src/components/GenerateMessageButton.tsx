@@ -26,15 +26,24 @@ export function GenerateMessageButton({
     }
     setPending(true);
     setError(null);
-    const response = await fetch(`/api/v1/prospects/${prospectId}/generate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ replaceExisting: hasDraft }),
-    });
-    const data = (await response.json()) as { error?: string };
+    let response: Response;
+    let data: { error?: string };
+    try {
+      response = await fetch(`/api/v1/prospects/${prospectId}/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ replaceExisting: hasDraft }),
+      });
+      // A crash or timeout can return a non-JSON page; don't let that leave the button stuck.
+      data = await response.json().catch(() => ({}));
+    } catch {
+      setPending(false);
+      setError("Couldn't reach the server. Try again.");
+      return;
+    }
     setPending(false);
     if (!response.ok) {
-      setError(data.error ?? "Generation failed.");
+      setError(data.error ?? `Generation failed (${response.status}).`);
       return;
     }
     router.refresh();

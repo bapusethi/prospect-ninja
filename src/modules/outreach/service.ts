@@ -187,7 +187,10 @@ async function draftProspect(
 
   assertCampaignCanDraft(prospect.campaign);
   // Recent LinkedIn posts personalise the draft; empty when LinkedIn isn't linked.
-  const activity = await getRecentPostsForProspect(userId, prospect);
+  // Regenerating reuses cached posts of any age, so it doesn't wait on LinkedIn.
+  const activity = await getRecentPostsForProspect(userId, prospect, {
+    anyCacheAge: Boolean(existing),
+  });
 
   // Spec 008: write several drafts and keep the one the judge scores best.
   const provider = getAiProvider();
