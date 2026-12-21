@@ -13,6 +13,12 @@ export type ProspectSearchCriteria = {
   cursor?: string;
   /** Provider ids this user already has; paid providers skip them. */
   excludeIds?: string[];
+  /**
+   * Epoch ms after which no new result page is requested; the search returns
+   * what it has, with a cursor to resume. Keeps one discovery step inside the
+   * request timeout when the provider is slow.
+   */
+  deadline?: number;
 };
 
 export type ProviderProspectRecord = {

@@ -11,6 +11,8 @@ import { env } from "@/lib/env";
 const BASE_URL = "https://api.unipile.com/v2";
 const TIMEOUT_MS = 30_000;
 const MAX_RETRIES = 2;
+/** Longest wait between retries, even when Unipile's Retry-After asks for more. */
+const MAX_RETRY_WAIT_MS = 10_000;
 
 /** LinkedIn Classic's primary inbox; the only inbox allowed to start chats. */
 const LINKEDIN_INBOX = "CLASSIC_PRIMARY";
@@ -194,7 +196,10 @@ async function request<T>(
     if (retryable && attempt < MAX_RETRIES) {
       const retryAfter = Number.parseInt(res.headers.get("Retry-After") ?? "", 10);
       await sleep(
-        Number.isFinite(retryAfter) ? retryAfter * 1000 : 1000 * 2 ** attempt,
+        Math.min(
+          Number.isFinite(retryAfter) ? retryAfter * 1000 : 1000 * 2 ** attempt,
+          MAX_RETRY_WAIT_MS,
+        ),
       );
       continue;
     }
