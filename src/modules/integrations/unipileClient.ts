@@ -11,6 +11,27 @@ import { env } from "@/lib/env";
 const BASE_URL = "https://api.unipile.com/v2";
 const TIMEOUT_MS = 30_000;
 const MAX_RETRIES = 2;
+/** Longest wait between retries, even when Unipile's Retry-After asks for more. */
+const MAX_RETRY_WAIT_MS = 10_000;
+
+/**
+ * How long a 429 asks us to wait: the Retry-After header (seconds), or the
+ * error title ("We only allow 100 requests. Retry in 4 hours.").
+ */
+export function retryAfterMs(header: string | null, body: string): number | undefined {
+  const seconds = Number.parseInt(header ?? "", 10);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return seconds * 1000;
+  }
+  const match = body.match(/retry in (\d+)\s*(second|minute|hour|day)s?/i);
+  if (!match) {
+    return undefined;
+  }
+  const unit = { second: 1_000, minute: 60_000, hour: 3_600_000, day: 86_400_000 }[
+    match[2].toLowerCase() as "second" | "minute" | "hour" | "day"
+  ];
+  return Number(match[1]) * unit;
+}
 
 /** LinkedIn Classic's primary inbox; the only inbox allowed to start chats. */
 const LINKEDIN_INBOX = "CLASSIC_PRIMARY";
@@ -20,9 +41,16 @@ export class UnipileError extends Error {
     message: string,
     readonly status?: number,
     readonly body?: string,
+    /** For a 429: how long Unipile asked us to wait, when it said. */
+    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = "UnipileError";
+  }
+
+  /** LinkedIn's request limit for this account is used up for now. */
+  get isRateLimited(): boolean {
+    return this.status === 429;
   }
 
   /** The LinkedIn session behind the account is gone and must be re-authenticated. */
@@ -183,19 +211,21 @@ async function request<T>(
       return (text ? JSON.parse(text) : {}) as T;
     }
 
+    const wait = res.status === 429 ? retryAfterMs(res.headers.get("Retry-After"), text) : undefined;
     lastError = new UnipileError(
       `Unipile ${method} ${path.split("?")[0]} failed with ${res.status}: ${text.slice(0, 300)}`,
       res.status,
       text,
+      wait,
     );
-    // 429 means the request was not processed, so a retry is safe for any method.
+    // 429 means the request was not processed, so a retry is safe for any method,
+    // unless Unipile asks for a long wait (an account limit): retrying now only
+    // spends more of the limit, so fail and let the caller reschedule.
     const retryable =
-      res.status === 429 || (safeToRetry && res.status >= 500);
+      (res.status === 429 && (wait === undefined || wait <= MAX_RETRY_WAIT_MS)) ||
+      (safeToRetry && res.status >= 500);
     if (retryable && attempt < MAX_RETRIES) {
-      const retryAfter = Number.parseInt(res.headers.get("Retry-After") ?? "", 10);
-      await sleep(
-        Number.isFinite(retryAfter) ? retryAfter * 1000 : 1000 * 2 ** attempt,
-      );
+      await sleep(wait ?? 1000 * 2 ** attempt);
       continue;
     }
     throw lastError;

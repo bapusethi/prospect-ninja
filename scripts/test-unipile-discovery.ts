@@ -227,6 +227,37 @@ async function main() {
   assert(calls.filter((c) => c.url.includes("/search/people")).length === MAX_PAGES_PER_RUN, "page cap");
   assert(capped.nextCursor === one(`x${MAX_PAGES_PER_RUN}`), "capped run keeps the cursor");
 
+  // A passed deadline stops after the first page and keeps the cursor to resume.
+  calls.length = 0;
+  replies = [
+    { status: 200, body: { data: [] } },
+    page(200, 2, "d1"),
+    page(202, 2, "d2"),
+  ];
+  const late = await provider.searchProspects({ ...single, limit: 1000, deadline: Date.now() - 1 });
+  assert(calls.filter((c) => c.url.includes("/search/people")).length === 1, "deadline: one page only");
+  assert(late.records.length === 2 && late.nextCursor === one("d1"), "deadline keeps results and cursor");
+
+  // An account limit ("Retry in 4 hours") fails at once, without spending more requests.
+  const { UnipileError, retryAfterMs } = await import("../src/modules/integrations/unipileClient");
+  calls.length = 0;
+  replies = [
+    { status: 200, body: { data: [] } },
+    { status: 429, body: { status: 429, type: "api/too_many_requests", title: "We only allow 100 requests. Retry in 4 hours." } },
+  ];
+  let limited: unknown;
+  try {
+    await provider.searchProspects({ ...single, limit: 1000 });
+  } catch (error) {
+    limited = error;
+  }
+  assert(limited instanceof UnipileError && limited.isRateLimited, "account limit surfaces as a 429 UnipileError");
+  assert(limited.retryAfterMs === 4 * 3_600_000, `retry after 4 hours, got ${limited.retryAfterMs}`);
+  assert(calls.filter((c) => c.url.includes("/search/people")).length === 1, "no retries on an account limit");
+  assert(retryAfterMs("30", "") === 30_000, "Retry-After header in seconds");
+  assert(retryAfterMs(null, "Retry in 15 minutes.") === 900_000, "minutes from the title");
+  assert(retryAfterMs(null, "slow down") === undefined, "no hint → undefined");
+
   // A rejected saved cursor restarts that search once.
   calls.length = 0;
   replies = [

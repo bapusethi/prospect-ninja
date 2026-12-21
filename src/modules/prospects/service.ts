@@ -23,6 +23,12 @@ import {
   type Icp,
 } from "@/modules/campaigns/schema";
 import { getProspectProvider } from "@/modules/discovery";
+import { MAX_PAGES_PER_RUN } from "@/modules/discovery/unipileProvider";
+import {
+  releaseSearchRequests,
+  reserveSearchRequests,
+  searchRequestsLeft,
+} from "@/modules/discovery/unipileUsage";
 import { isExcluded } from "@/modules/discovery/match";
 import { isContactedStatus } from "@/modules/outreach/constants";
 import { criteriaFromIcp } from "@/modules/discovery/types";
@@ -286,12 +292,25 @@ function fitCandidate(record: ProviderProspectRecord): FitCandidate {
 const POST_FETCH_CONCURRENCY = 3;
 
 /**
+ * Time budgets for the slow discovery steps. Each step runs in its own request
+ * (maxDuration 300s on the Inngest route); a Unipile call can take ~95s with
+ * retries, so new calls stop well before the limit and the step returns what
+ * it has.
+ */
+const SEARCH_BUDGET_MS = 120_000;
+const POSTS_BUDGET_MS = 150_000;
+
+/**
  * Reads each candidate's recent LinkedIn posts through the user's linked
  * account and sets `recentPosts` on the record, so the AI can score down
  * people who don't post. A failed lookup leaves the record unchecked (it is
  * not penalised); once LinkedIn asks for a reconnect, the rest are skipped.
  */
-async function attachRecentPosts(userId: string, records: ProviderProspectRecord[]) {
+async function attachRecentPosts(
+  userId: string,
+  records: ProviderProspectRecord[],
+  deadline = Number.POSITIVE_INFINITY,
+) {
   const pending = records.filter((record) => !record.isDemo && record.linkedinProviderId);
   if (pending.length === 0) {
     return { checked: 0, inactive: 0 };
@@ -304,7 +323,8 @@ async function attachRecentPosts(userId: string, records: ProviderProspectRecord
   let checked = 0;
   let inactive = 0;
   await mapWithConcurrency(pending, POST_FETCH_CONCURRENCY, async (record) => {
-    if (stop) {
+    // Out of time: the rest stay unchecked, which is not penalised.
+    if (stop || Date.now() >= deadline) {
       return;
     }
     try {
@@ -321,7 +341,8 @@ async function attachRecentPosts(userId: string, records: ProviderProspectRecord
         `[discovery] could not read posts for ${record.providerProspectId}:`,
         error instanceof Error ? error.message : error,
       );
-      if (error instanceof UnipileError && error.needsReconnect) {
+      // Reconnect needed or the account's request limit hit: the rest would fail too.
+      if (error instanceof UnipileError && (error.needsReconnect || error.isRateLimited)) {
         stop = true;
       }
     }
@@ -432,6 +453,8 @@ export const DISCOVERY_STOP_REASON = {
   quotaMet: "quota_met",
   /** The search has no further pages for this ICP. */
   providerExhausted: "provider_exhausted",
+  /** The LinkedIn account's daily search budget is used up. */
+  searchBudget: "search_budget",
   /** Still short of the quota after the last allowed pass. */
   passCap: "pass_cap",
 } as const;
@@ -467,6 +490,8 @@ export type DiscoveryPassStats = {
   searched: boolean;
   /** The search returned no next page. */
   exhausted: boolean;
+  /** The LinkedIn account has no search requests left today. */
+  budgetExhausted: boolean;
   providerReturned: number;
   excluded: number;
   postsChecked: number;
@@ -480,6 +505,7 @@ export function emptyPassStats(): DiscoveryPassStats {
   return {
     searched: false,
     exhausted: false,
+    budgetExhausted: false,
     providerReturned: 0,
     excluded: 0,
     postsChecked: 0,
@@ -490,7 +516,7 @@ export function emptyPassStats(): DiscoveryPassStats {
   };
 }
 
-type PassCounters = Omit<DiscoveryPassStats, "searched" | "exhausted">;
+type PassCounters = Omit<DiscoveryPassStats, "searched" | "exhausted" | "budgetExhausted">;
 
 function passCounters(stats: DiscoveryPassStats): PassCounters {
   return {
@@ -669,7 +695,13 @@ export async function searchDiscoveryCandidates(
   campaignId: string,
   plan: DiscoveryPlan,
   overrides: DiscoveryOverrides = {},
-): Promise<{ candidateIds: string[]; searched: boolean; exhausted: boolean; providerReturned: number }> {
+): Promise<{
+  candidateIds: string[];
+  searched: boolean;
+  exhausted: boolean;
+  budgetExhausted: boolean;
+  providerReturned: number;
+}> {
   return failRunOnError(plan.runId, async () => {
     const campaign = await loadActiveCampaign(userId, campaignId);
     const icp = parseIcp(campaign.icp);
@@ -710,6 +742,23 @@ export async function searchDiscoveryCandidates(
         candidateIds: carried.map((row) => row.id),
         searched: false,
         exhausted: false,
+        budgetExhausted: false,
+        providerReturned: 0,
+      };
+    }
+
+    // Reserve result pages from the LinkedIn account's daily budget first.
+    const budgetAccount = provider.searchAccountId;
+    const grantedPages = budgetAccount
+      ? await reserveSearchRequests(budgetAccount, MAX_PAGES_PER_RUN)
+      : undefined;
+    if (grantedPages === 0) {
+      console.warn(`[discovery] campaign ${campaignId}: LinkedIn search budget used up for today`);
+      return {
+        candidateIds: carried.map((row) => row.id),
+        searched: false,
+        exhausted: false,
+        budgetExhausted: true,
         providerReturned: 0,
       };
     }
@@ -720,10 +769,22 @@ export async function searchDiscoveryCandidates(
     }
 
     const carriedIds = new Set(carried.map((row) => row.externalId));
+    const startedAt = Date.now();
     const search = await provider.searchProspects({
       ...criteriaFromIcp(icp, wanted, campaign.discoveryCursor ?? undefined),
       excludeIds: [...skipIds, ...carriedIds],
+      deadline: startedAt + SEARCH_BUDGET_MS,
+      maxPages: grantedPages,
     });
+    // A failed search keeps its whole reservation: the requests may have been made.
+    let budgetExhausted = false;
+    if (budgetAccount && grantedPages !== undefined) {
+      await releaseSearchRequests(budgetAccount, grantedPages - (search.pageRequests ?? grantedPages));
+      budgetExhausted = (await searchRequestsLeft(budgetAccount)) === 0;
+    }
+    console.info(
+      `[discovery] campaign ${campaignId} pass ${plan.pass}: search returned ${search.records.length} in ${Date.now() - startedAt}ms`,
+    );
 
     const fresh = new Map<string, ProviderProspectRecord>();
     for (const record of search.records) {
@@ -769,6 +830,7 @@ export async function searchDiscoveryCandidates(
       candidateIds: [...carried.map((row) => row.id), ...saved.map((row) => row.id)],
       searched: true,
       exhausted: !search.nextCursor || search.records.length === 0,
+      budgetExhausted,
       providerReturned: search.records.length,
     };
   });
@@ -827,7 +889,11 @@ export async function checkCandidatePosts(
       (candidate) => !candidate.postsCheckedAt,
     );
     const records = candidates.map(recordFromCandidate);
-    const activity = await attachRecentPosts(userId, records);
+    const startedAt = Date.now();
+    const activity = await attachRecentPosts(userId, records, startedAt + POSTS_BUDGET_MS);
+    console.info(
+      `[discovery] campaign ${campaignId} pass ${plan.pass}: posts checked ${activity.checked}/${records.length} in ${Date.now() - startedAt}ms`,
+    );
     const updates = candidates.flatMap((candidate, index) => {
       const record = records[index];
       return record.recentPostsFetchedAt
@@ -1043,9 +1109,11 @@ export async function finishDiscoveryPass(
         ? DISCOVERY_STOP_REASON.quotaMet
         : stats.exhausted
           ? DISCOVERY_STOP_REASON.providerExhausted
-          : chain.pass >= chain.maxPasses
-            ? DISCOVERY_STOP_REASON.passCap
-            : null;
+          : stats.budgetExhausted
+            ? DISCOVERY_STOP_REASON.searchBudget
+            : chain.pass >= chain.maxPasses
+              ? DISCOVERY_STOP_REASON.passCap
+              : null;
 
     await tx.discoveryRun.update({
       where: { id: plan.runId },
@@ -1097,6 +1165,7 @@ async function runPassSteps(
   const search = await searchDiscoveryCandidates(userId, campaignId, plan, overrides);
   stats.searched = search.searched;
   stats.exhausted = search.exhausted;
+  stats.budgetExhausted = search.budgetExhausted;
   stats.providerReturned = search.providerReturned;
 
   const exclusion = await excludeDiscoveryCandidates(userId, campaignId, plan, search.candidateIds);

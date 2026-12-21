@@ -50,7 +50,7 @@ A separate, lighter **Leads CRM** lets users manage their own lead list (manual 
 | AI | Vercel AI SDK (OpenAI or Anthropic), legacy OpenAI SDK, or local demo templates |
 | Discovery | LinkedIn Classic people search via the user's Unipile account, scored by the AI provider; or demo catalog |
 | LinkedIn send / inbox | Unipile (linked account, webhooks), HeyReach (stub), or demo |
-| Background jobs | Inngest (cron fan-out, per-prospect draft generation); Vercel Cron fallback |
+| Background jobs | Inngest (cron fan-out, discovery passes, per-prospect draft generation) |
 | Hosting | Vercel + Supabase Postgres |
 
 Code layout: business logic in `src/modules/<domain>/service.ts`; HTTP in `src/app/api/v1/**`; pages in `src/app/(main)/(app)/**` (all but `/billing` and `/settings` in the `(active)` group); jobs in `src/inngest/**` and `src/jobs/**`.
@@ -104,11 +104,12 @@ These hold everywhere. Changing one requires its own approved spec.
 - **DISC-4** A result matching any exclusion term is recorded as `excluded` without an AI call. The rest are scored 1–100 by the AI provider in batches (one call per 15 candidates; demo data uses local rules). Only candidates scoring at or above the campaign's `minMatchScore` (default 50) become prospects, highest score first. Every evaluation and every AI call (tokens, model, latency) is stored (spec 003).
 - **DISC-5** Results are inserted in a transaction holding `pg_advisory_xact_lock(campaignId)`; the `DiscoveryRun` for (campaign, UTC date) tracks the count and status. Insertion stops at the remaining quota (INV-5). Duplicates are counted as `skippedDuplicates` (INV-6).
 - **DISC-6** The response reports: added, skipped duplicates, remaining, daily limit, used today, provider, demo flag, provider-returned count, whether the provider returned nothing, and the AI scoring counts (evaluated, below threshold, excluded, backlog used, AI calls).
-- **DISC-7** Scheduled discovery runs daily at 08:00 UTC: Inngest fans out one `campaign/discover.requested` event per active campaign (deduped by campaign + day; retries 3; concurrency 2). Vercel Cron `GET /api/jobs/discover` with `Bearer $CRON_SECRET` is the fallback.
+- **DISC-7** Scheduled discovery runs daily at 08:00 UTC: Inngest fans out one `campaign/discover.requested` event per active campaign (deduped by campaign + day; retries 3; concurrency 2). `GET /api/jobs/discover` with `Bearer $CRON_SECRET` runs discovery inline on demand (no longer scheduled by Vercel Cron, so the LinkedIn account is searched once a day).
 - **DISC-8** Newly added prospects trigger `prospect/draft.requested` events (deduped by prospect). If Inngest is unreachable, discovery still succeeds and drafts can be generated manually.
 - **DISC-9** Users can trigger discovery manually per campaign and see the quota.
 - **DISC-10** A queued discovery runs as one pass of separate Inngest steps: prepare → search → exclude → posts → one step per AI batch → add prospects. The search step saves every new person as a `DiscoveryCandidate` and moves the cursor in one transaction, so retries and later steps never pay for the search again; pending candidates from a failed pass are scored by the next pass before any new search. Candidates are kept after scoring (profile, posts, evaluation link) for later re-scoring.
-- **DISC-11** A queued pass that ends short of the quota while the search has more pages queues another pass, up to 3 per chain (a manual Discover starts a new chain). `DiscoveryRun.passes` counts today's passes and `stopReason` records why the last one stopped: `quota_met`, `provider_exhausted` or `pass_cap`. Inline discovery (cron fallback, queue unreachable) runs a single pass.
+- **DISC-11** A queued pass that ends short of the quota while the search has more pages queues another pass, up to 3 per chain (a manual Discover starts a new chain). `DiscoveryRun.passes` counts today's passes and `stopReason` records why the last one stopped: `quota_met`, `provider_exhausted`, `search_budget` or `pass_cap`.
+- **DISC-12** LinkedIn search requests are budgeted per Unipile account per UTC day (`UNIPILE_DAILY_SEARCH_BUDGET`, default 60; LinkedIn allows about 100). Each search step reserves its pages from the budget first; when none are left the pass skips the search and the chain stops with `search_budget`. Location and industry filter ids are cached in `LinkedinSearchParameter`, so only the first lookup of a value spends a request. A 429 from Unipile reschedules the step after the reset it names. Inline discovery (cron fallback, queue unreachable) runs a single pass.
 
 ### 4.4 Prospects — `PROS`
 

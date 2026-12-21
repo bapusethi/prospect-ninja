@@ -1,7 +1,8 @@
-import { cron, NonRetriableError } from "inngest";
+import { cron, NonRetriableError, RetryAfterError } from "inngest";
 import { prisma } from "@/lib/db";
 import { activeBillingUserWhere, isOnHold } from "@/modules/billing/state";
 import { chunk, FIT_BATCH_SIZE } from "@/modules/ai/fit";
+import { UnipileError } from "@/modules/integrations/unipileClient";
 import {
   checkCandidatePosts,
   emptyPassStats,
@@ -63,6 +64,14 @@ export const scheduleCampaignDiscovery = inngest.createFunction(
 // or paused after this pass was queued.
 const PERMANENT_ERRORS = ["Campaign not found.", "Campaign is paused."];
 
+/** Retry wait when LinkedIn rate-limits the account without saying for how long. */
+const DEFAULT_RATE_LIMIT_WAIT_MS = 60 * 60 * 1000;
+
+/**
+ * Maps step errors to Inngest retry behaviour: permanent errors stop the run;
+ * a LinkedIn rate limit retries the step once the limit resets, instead of
+ * spending the step's retries (and more requests) straight away.
+ */
 async function failFastOnPermanent<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
@@ -70,6 +79,13 @@ async function failFastOnPermanent<T>(work: () => Promise<T>): Promise<T> {
     const message = error instanceof Error ? error.message : "";
     if (PERMANENT_ERRORS.includes(message)) {
       throw new NonRetriableError(message);
+    }
+    if (error instanceof UnipileError && error.isRateLimited) {
+      // A minute's margin past the reset.
+      const wait = (error.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS) + 60_000;
+      throw new RetryAfterError("LinkedIn request limit reached for this account.", wait, {
+        cause: error,
+      });
     }
     throw error;
   }
@@ -134,6 +150,7 @@ export const discoverCampaign = inngest.createFunction(
       );
       stats.searched = search.searched;
       stats.exhausted = search.exhausted;
+      stats.budgetExhausted = search.budgetExhausted;
       stats.providerReturned = search.providerReturned;
 
       const exclusion = await step.run("exclude", () =>
