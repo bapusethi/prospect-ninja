@@ -212,6 +212,7 @@ model ProspectEvaluation {
 /// The ids are LinkedIn's, the same for every account, so one cache serves all
 /// campaigns and discovery passes spend no requests re-resolving them.
 model LinkedinSearchParameter {
+  id        String   @id @default(cuid())
   type      String
   /// Lowercased filter text, e.g. "sydney, australia".
   text      String
@@ -219,18 +220,19 @@ model LinkedinSearchParameter {
   value     String?
   createdAt DateTime @default(now())
 
-  @@id([type, text])
+  @@unique([type, text])
 }
 
 /// LinkedIn search requests discovery made per Unipile account per UTC day,
 /// kept under a daily budget so discovery never uses up the account's limit.
 model UnipileSearchUsage {
+  id        String   @id @default(cuid())
   accountId String
   day       DateTime @db.Date
   requests  Int      @default(0)
   updatedAt DateTime @updatedAt
 
-  @@id([accountId, day])
+  @@unique([accountId, day])
 }
 
 /// One person returned by a discovery search, saved before any exclusion check
