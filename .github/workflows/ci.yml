@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, add_workflow]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint and type-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: ESLint
+        run: npm run lint
+      - name: TypeScript
+        run: npx tsc --noEmit
+
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: outreach
+          POSTGRES_PASSWORD: outreach
+          POSTGRES_DB: outreach
+          # Some tests compare date columns with UTC midnight; keep the DB on UTC.
+          TZ: UTC
+          PGTZ: UTC
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U outreach"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Throwaway database and settings: no real keys, so every external call
+      # is a demo provider or a stub (AI, Unipile, Stripe, RocketReach, email).
+      DATABASE_URL: postgresql://outreach:outreach@localhost:5432/outreach?schema=public
+      DIRECT_URL: postgresql://outreach:outreach@localhost:5432/outreach?schema=public
+      AUTH_SECRET: ci-test-secret-not-used-in-production
+      AUTH_URL: http://localhost:3000
+      AUTH_TRUST_HOST: "true"
+      AI_PROVIDER: demo
+      CRON_SECRET: ci-cron-secret
+      BILLING_ENFORCED: "false"
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # The test scripts read .env.local; the values above take precedence.
+      - name: Create empty .env.local
+        run: touch .env.local
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      # Vitest (tests/): covers best of three, the judge, Unipile discovery,
+      # campaigns, discovery, messages, approval limit, impersonation,
+      # password reset, system prompts and billing.
+      - name: Vitest
+        run: npm test
