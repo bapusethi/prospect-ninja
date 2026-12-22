@@ -72,21 +72,8 @@ jobs:
       - name: Apply migrations
         run: npx prisma migrate deploy
 
-      # Offline: stubs only, no database.
-      - run: npm run test:best-of-three
-      - run: npm run test:connection-judge
-      - run: npm run test:rocketreach
-      - run: npm run test:unipile-discovery
-
-      # Against the Postgres service above.
-      - run: npm run test:foundation
-      - run: npm run test:campaigns
-      - run: npm run test:discovery
-      - run: npm run test:messages
-      - run: npm run test:leads
-      - run: npm run test:lead-outreach
-      - run: npm run test:approval-limit
-      - run: npm run test:impersonation
-      - run: npm run test:password-reset
-      - run: npm run test:system-prompts
-      - run: npm run test:billing
+      # Vitest (tests/): covers best of three, the judge, Unipile discovery,
+      # campaigns, discovery, messages, approval limit, impersonation,
+      # password reset, system prompts and billing.
+      - name: Vitest
+        run: npm test
