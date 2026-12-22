@@ -7,6 +7,12 @@ import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/Badge";
 import { ProspectDeleteButton } from "@/components/ProspectDeleteButton";
 import { ProspectDiscoveryBar } from "@/components/ProspectDiscoveryBar";
+import {
+  ProspectBulkDeleteBar,
+  ProspectSelectAll,
+  ProspectSelectRow,
+  ProspectSelectionProvider,
+} from "@/components/ProspectSelection";
 import { formatDateShort } from "@/lib/dates";
 import { requireUser } from "@/lib/session";
 import { listCampaigns } from "@/modules/campaigns/service";
@@ -82,9 +88,12 @@ export default async function ProspectsPage({
       page,
     }),
   ]);
+  const deletableIds = listed.prospects
+    .filter((prospect) => !isContactedStatus(prospect.messages[0]?.status))
+    .map((prospect) => prospect.id);
 
   return (
-    <>
+    <ProspectSelectionProvider selectableIds={deletableIds}>
       <PageHeader
         kicker="Discovery"
         title="Prospects"
@@ -131,6 +140,7 @@ export default async function ProspectsPage({
         <p>
           {listed.total} prospect{listed.total === 1 ? "" : "s"}
         </p>
+        <ProspectBulkDeleteBar className={styles.bulkBar} />
       </div>
       {listed.prospects.length === 0 ? (
         <Card>
@@ -151,6 +161,9 @@ export default async function ProspectsPage({
             <table className={styles.table}>
               <thead>
                 <tr>
+                  <th className={styles.checkCell}>
+                    <ProspectSelectAll />
+                  </th>
                   <th>Name</th>
                   <th>Company</th>
                   <th>Industry</th>
@@ -163,8 +176,14 @@ export default async function ProspectsPage({
               <tbody>
                 {listed.prospects.map((prospect) => {
                   const status = prospectStatus(prospect.messages[0]);
+                  const contacted = isContactedStatus(prospect.messages[0]?.status);
                   return (
                     <tr key={prospect.id}>
+                      <td className={styles.checkCell}>
+                        {contacted ? null : (
+                          <ProspectSelectRow id={prospect.id} name={prospect.fullName} />
+                        )}
+                      </td>
                       <td>
                         <div className={styles.person}>
                           <span className={styles.avatar}>{initials(prospect.fullName)}</span>
@@ -209,7 +228,7 @@ export default async function ProspectsPage({
                         <Badge status={status.key}>{status.label}</Badge>
                       </td>
                       <td className={styles.actionCell}>
-                        {isContactedStatus(prospect.messages[0]?.status) ? null : (
+                        {contacted ? null : (
                           <ProspectDeleteButton prospectId={prospect.id} iconOnly />
                         )}
                       </td>
@@ -232,6 +251,6 @@ export default async function ProspectsPage({
           ) : null}
         </div>
       )}
-    </>
+    </ProspectSelectionProvider>
   );
 }

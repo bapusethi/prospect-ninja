@@ -237,3 +237,24 @@
     flex: 1 1 140px;
   }
 }
+
+.bulkBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+}
+
+.table th.checkCell,
+.table td.checkCell {
+  width: 1%;
+  padding-right: 0;
+}
+
+.checkCell input {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  accent-color: var(--brand);
+}

@@ -195,6 +195,44 @@ export const EVALUATION_DECISION = {
  * The person is remembered as discarded and is not discovered again.
  */
 export async function deleteProspect(userId: string, id: string) {
+  const { campaignId, refunded } = await discardProspect(userId, id);
+  const quota = await getDiscoveryQuota(userId, campaignId);
+  return { deleted: true, refunded, quota };
+}
+
+/** Most prospects one bulk delete takes (the list shows at most 50 a page). */
+export const BULK_DELETE_MAX = 100;
+
+/**
+ * Deletes several prospects one at a time, each exactly like deleteProspect.
+ * Contacted or missing prospects are skipped rather than failing the batch.
+ */
+export async function deleteProspects(userId: string, ids: string[]) {
+  const unique = [...new Set(ids.filter((id) => typeof id === "string" && id.length > 0))];
+  if (unique.length === 0) {
+    throw new Error("Select at least one prospect.");
+  }
+  if (unique.length > BULK_DELETE_MAX) {
+    throw new Error(`You can delete up to ${BULK_DELETE_MAX} prospects at a time.`);
+  }
+  let deleted = 0;
+  let refunded = 0;
+  const skipped: { id: string; reason: string }[] = [];
+  for (const id of unique) {
+    try {
+      const result = await discardProspect(userId, id);
+      deleted++;
+      if (result.refunded) {
+        refunded++;
+      }
+    } catch (error) {
+      skipped.push({ id, reason: error instanceof Error ? error.message : "Delete failed." });
+    }
+  }
+  return { deleted, refunded, skipped };
+}
+
+async function discardProspect(userId: string, id: string) {
   const prospect = await prisma.prospect.findFirst({
     where: { id, userId },
     select: {
@@ -247,8 +285,7 @@ export async function deleteProspect(userId: string, id: string) {
     }
   });
 
-  const quota = await getDiscoveryQuota(userId, prospect.campaignId);
-  return { deleted: true, refunded, quota };
+  return { campaignId: prospect.campaignId, refunded };
 }
 
 function fitCampaign(campaign: { name: string; description: string }, icp: Icp): FitCampaign {
