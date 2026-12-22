@@ -23,7 +23,8 @@ Spec 006 has one Stripe price and nowhere to record what a user bought. The dail
 
 - More than two plans, annual prices, coupons, seats, add-ons or usage-based billing.
 - Different features per plan. Only the limits in PLN-1 differ.
-- A plan builder in the admin UI. Limits live in code.
+- A plan builder in the admin UI. Limits live in a configuration file (PLN-1).
+- **Limiting users to 3 active campaigns** (both plans). Decided, but it ships in its own PR with its own spec. Until then, the number of active campaigns is unlimited, as today.
 - Sending without approval. INV-2 stands: Growth raises how many requests may go out, not who decides.
 - Connection requests without a note (see Q3).
 - Changing the free period's length, the hold or the failed-payment grace (spec 006).
@@ -40,24 +41,43 @@ Spec 006 has one Stripe price and nowhere to record what a user bought. The dail
 
 Prefix: `PLN` (plans).
 
-### PLN-1 — The plans
+### PLN-1 — The plans and their configuration file
 
-| | Starter | Growth |
-| --- | --- | --- |
-| New prospects per user per UTC day | **15** | **30** |
-| Message approvals per user per UTC day | **15** | **30** |
-| Connection requests per LinkedIn account per UTC day | **15** | **30** |
-| Connection requests per LinkedIn account in any 7 UTC days | **150** | **150** |
-| Price | AUD $99/month | Q1 |
+| | Config key | Starter | Growth |
+| --- | --- | --- | --- |
+| New prospects per **campaign** per UTC day | `prospectsPerCampaignPerDay` | **15** | **30** |
+| Connection requests per **user** per UTC day | `connectionRequestsPerDay` | **15** | **30** |
+| Connection requests per user in any 7 UTC days | `connectionRequestsPerWeek` | **150** | **150** |
+| Price | read from Stripe | AUD $99/month | set in Stripe |
 
-- The plans MUST be defined once, in `src/modules/billing/plans.ts`. No other code or UI text may hard-code 15 or 30.
-- The approval limit rises with the plan because every connection request needs an approval (INV-2). With 15 approvals, 30 requests a day would be impossible.
+- All limits MUST live in one configuration file, `src/config/plans.ts`, and nowhere else. Changing a number there and deploying is all it takes to change a limit. No other code or UI text may hard-code 15 or 30.
+
+```ts
+export const PLANS = {
+  starter: {
+    name: "Starter",
+    prospectsPerCampaignPerDay: 15,
+    connectionRequestsPerDay: 15,
+    connectionRequestsPerWeek: 150,
+  },
+  growth: {
+    name: "Growth",
+    prospectsPerCampaignPerDay: 30,
+    connectionRequestsPerDay: 30, // Unipile refuses more than 50 a day by default
+    connectionRequestsPerWeek: 150, // LinkedIn: ~200 a week on a paid account, ~150 on a free one
+  },
+} as const;
+```
+
+- The daily **approval** limit (INV-10) equals `connectionRequestsPerDay`; it has no key of its own. Every connection request needs an approval (INV-2), so two separate numbers could contradict each other.
+- A unit test MUST fail if a limit isn't a whole number of at least 1, if a weekly limit is below its daily one, or if a daily connection request limit is above 50.
 - Limits MUST be read when they are checked, so a plan change applies to the next check. Usage already counted today stays counted: a user who used 20 and drops to Starter has 0 left, not −5.
 
 **Acceptance criteria**
 
 - [ ] Given a Growth user with 15 approvals today, when they approve a 16th message, then it succeeds; the 31st returns 429 `daily_approval_limit`.
 - [ ] Given a Starter user, then the 16th approval returns 429, as today.
+- [ ] Given `growth.connectionRequestsPerDay` is changed to 25 in the file, then the approval limit, the connection request limit and the plan form all show and apply 25, with no other change.
 - [ ] Given a user with 20 approvals today who moves from Growth to Starter, then `GET /api/v1/limits/approvals` returns limit 15, remaining 0.
 
 ### PLN-2 — Where the plan is stored
@@ -79,9 +99,10 @@ The plan never decides access. That stays with the billing state (spec 006): an 
 
 ### PLN-3 — The Stripe product decides the plan
 
-Each plan has its own Stripe **product**. When a webhook links or changes a subscription, the app MUST set `plan` from the subscription item's product (`items.data[0].price.product`).
+Each plan has its own Stripe **product**, found from the plan's configured price (§7, *Configuration*). When a webhook links or changes a subscription, the app MUST set `plan` from the subscription item's product (`items.data[0].price.product`).
 
 - It matches on the product, not the price, so a price change in Stripe doesn't orphan existing subscribers.
+- If the app can't read the configured prices from Stripe, the webhook MUST return 500, so Stripe delivers it again.
 - An unknown product MUST leave `plan` as it is and log an error. It MUST NOT fail the webhook.
 - Stripe doesn't guarantee event order. For `customer.subscription.created` and `.updated`, the handler MUST read the current subscription from Stripe instead of trusting the event's copy, so a late event can't restore an old plan.
 - When a subscription ends, `plan` is kept, so the plan form can preselect it (PLN-5).
@@ -104,17 +125,18 @@ Each plan has its own Stripe **product**. When a webhook links or changes a subs
 
 **Acceptance criteria**
 
-- [ ] Given a sign-up that picks Growth, then `plan` is `growth`, the state is `free`, and they can discover 30 prospects that day.
+- [ ] Given a sign-up that picks Growth, then `plan` is `growth`, the state is `free`, and each campaign can discover 30 prospects that day.
 - [ ] Given a `free` user on day 5 who switches to Growth, then the limits change at once and the end date doesn't.
 - [ ] Given a `paid` or `on_hold` user, when they call the switch route, then 409 `plan_change_not_allowed` and nothing changes.
 - [ ] Given an invalid plan at sign-up, then 400 and no user is created.
 
 ### PLN-5 — The plan form, and paying
 
-The hold screen (PAY-5) and `/billing` MUST show a **plan form** to any user who can subscribe: both plans side by side, with price and limits, and one button each. The plan they last had is preselected and labelled *"Your trial plan"* or *"Your previous plan"*.
+The hold screen (PAY-5) and `/billing` MUST show a **plan form** to any user who can subscribe: both plans side by side, with the price (read from Stripe, cached) and limits (from the configuration file), and one button each. The plan they last had is preselected and labelled *"Your trial plan"* or *"Your previous plan"*.
 
 - Choosing a plan opens Stripe Checkout for that plan's price. `POST /api/v1/billing/checkout` takes `{ plan }`; a missing or unknown plan is 400.
 - A `free` user may subscribe early to either plan. As in PAY-3, the first charge is at `freePeriodEndsAt`.
+- If Stripe can't be reached for the price, the form shows the plans without prices rather than failing.
 - An `on_hold` user is charged at once. There is no second free period, even on the other plan.
 - Opening Checkout MUST NOT change `plan`. Only the webhook does (PLN-3), so abandoning it changes nothing.
 - An `on_hold` user with an override still picks and pays for either plan. The override only affects limits.
@@ -142,27 +164,28 @@ The app only reacts to the webhook (PLN-3). Stripe's docs don't say how a schedu
 - [ ] Given a paid Growth user who downgrades mid-month, then they keep Growth until the period ends, then get Starter.
 - [ ] Manual: a downgrade during `trialing` was tried in Stripe test mode and the behaviour recorded.
 
-### PLN-7 — Prospects per day: per user, by plan
+### PLN-7 — Prospects per day: per campaign, by plan
 
-The daily prospect limit MUST apply to the **user**, across all their campaigns. Today it is per campaign, so three campaigns already get 45 a day. With a per-campaign limit, a Starter user could match Growth just by adding a campaign.
+The daily prospect limit stays **per campaign**, as today, but comes from the owner's plan: 15 on Starter, 30 on Growth.
 
-- Usage is the sum of today's `DiscoveryRun.discoveredCount` over the user's campaigns. It is checked before any paid search (DISC-2) and again when prospects are inserted, under a **per-user** advisory lock taken before the per-campaign one.
-- `Campaign.dailyDiscoverLimit` becomes an optional lower cap for one campaign. Empty means "whatever the plan allows". Existing values of 15 (the old maximum, which the form always saves) MUST be migrated to empty; otherwise a Growth user's old campaigns would stay at 15.
-- **Scheduled discovery** MUST share the limit between the user's active campaigns: `floor(limit / campaigns)` each, with the remainder going to the oldest first. Otherwise the first campaign to run takes everything. With more campaigns than the limit, the oldest get 1 each and the rest are skipped that day.
-- **Manual discovery** may use all the user has left.
+- `Campaign.dailyDiscoverLimit` becomes an optional lower cap for one campaign. Empty means "whatever the plan allows". The campaign's limit is the smaller of the two.
+- Existing values of 15 (the old maximum, which the form always saves) MUST be migrated to empty; otherwise a Growth user's old campaigns would stay at 15. The form no longer sends the field.
+- The limit is checked before any paid search (DISC-2) and again when prospects are inserted, under the existing per-campaign lock. The second check reads the plan again, so a downgrade during a run applies.
 - Deleting a prospect found today still gives its slot back.
 
 **Acceptance criteria**
 
-- [ ] Given a Growth user with one campaign, then discovery adds up to 30 prospects in a day.
-- [ ] Given a Starter user with 3 active campaigns, when scheduled discovery runs, then each adds at most 5.
-- [ ] Given a Starter user with 15 prospects from campaign A today, when they discover for campaign B, then `quotaReached` and no Unipile or AI call.
-- [ ] Given two campaigns of one user finishing at the same moment, then the total never exceeds the limit.
+- [ ] Given a Growth user with 2 active campaigns, then each can add up to 30 prospects in a day.
+- [ ] Given a Starter user with 2 active campaigns, then each can add up to 15.
 - [ ] Given a campaign saved with 15 before the migration, when its owner moves to Growth, then it can find 30.
+- [ ] Given a campaign with a cap of 5, then it finds at most 5 on either plan.
+- [ ] Given a campaign that found 20 today, when its owner drops to Starter, then discovery returns `quotaReached` with no Unipile or AI call.
 
 ### PLN-8 — Connection request limits
 
-Connection requests MUST be counted per **LinkedIn account** (Unipile `account_id`), because that is what LinkedIn limits, and unlinking and relinking must not reset the count. Both limits in PLN-1 apply: the plan's daily limit, and 150 over the current and previous 6 UTC days.
+Each user gets the daily and weekly connection request limits of their plan (PLN-1), across all their campaigns. The week is the current UTC day and the 6 before it.
+
+A user has one linked LinkedIn account, and requests MUST be counted against that **account** (Unipile `account_id`), because that is what LinkedIn limits.
 
 **Why 150 a week:** 30 a day for 7 days is 210, over every weekly figure Unipile gives (see §7, *External providers*). 150 allows 30 a day on 5 days out of 7.
 
@@ -219,10 +242,10 @@ The Billing panel on `/admin/user/{id}` MUST show the effective plan and where i
 ## 6. Invariants touched
 
 - **INV-2 Approval before send.** Unchanged; checked again when a queued message is sent.
-- **INV-5 Daily cap. Changes** from 15 per campaign to the plan's limit **per user** per UTC day, under a per-user lock.
+- **INV-5 Daily cap. Changes** from 15 to the plan's limit. Still per campaign per UTC day, under the per-campaign lock.
 - **INV-10 Daily approval cap. Changes** from 15 to the plan's limit. Still atomic.
 - **INV-11 Pay to use.** Unchanged. The plan sets limits, never access.
-- **New: INV-12 Connection request cap.** No LinkedIn account sends more connection requests through the app than its owner's plan allows per UTC day, or more than 150 in 7 UTC days.
+- **New: INV-12 Connection request cap.** No LinkedIn account sends more connection requests through the app than its owner's plan allows per UTC day, or more than its weekly limit in 7 UTC days.
 
 ## 7. Design
 
@@ -250,7 +273,7 @@ model OutreachMessage {
 }
 
 /// Connection requests per LinkedIn account per UTC day. No foreign key, so
-/// unlinking and relinking the account doesn't reset the count.
+/// rows survive the account being unlinked.
 model InvitationUsage {
   id           String    @id @default(cuid())
   accountId    String
@@ -270,12 +293,14 @@ model InvitationUsage {
 
 ### Configuration
 
-| Variable | Notes |
-| --- | --- |
-| `STRIPE_PRICE_ID_STARTER` | Falls back to the existing `STRIPE_PRICE_ID`, so deploying doesn't switch billing off |
-| `STRIPE_PRICE_ID_GROWTH` | Without it (or its product), Growth isn't offered in the forms |
-| `STRIPE_PRODUCT_ID_STARTER` | The **existing** `Prospect Ninja` product, so current subscribers map to Starter |
-| `STRIPE_PRODUCT_ID_GROWTH` | New product |
+Limits are in `src/config/plans.ts` (PLN-1). Prices are in Stripe. There is **one new environment variable**:
+
+| Variable | Status | Value |
+| --- | --- | --- |
+| `STRIPE_PRICE_ID` | Existing, unchanged | The **Starter** price (today's AUD $99/month) |
+| `STRIPE_PRICE_ID_GROWTH` | **New** | The **Growth** price (`price_…`), on its own Stripe product. Without it, Growth isn't offered in the forms |
+
+As with the other Stripe variables, test mode and live mode have different IDs. No product IDs are configured: the app reads both prices from Stripe (`GET /v1/prices/{id}`, cached), which gives each plan's product (PLN-3) and the amount to show (PLN-5).
 
 Billing counts as configured (PAY-11) with the secret key, the webhook secret and the Starter price.
 
@@ -295,10 +320,11 @@ Billing counts as configured (PAY-11) with the secret key, the webhook secret an
 
 ### Modules and UI
 
-- `modules/billing/plans.ts` (new): plan definitions, `getUserPlan`, product ↔ plan mapping.
+- `config/plans.ts` (new): the limits. No server-only imports, so the UI can use it.
+- `modules/billing/plans.ts` (new): `getUserPlan`, prices from Stripe, product ↔ plan mapping.
 - `modules/billing/stripe.ts`: checkout by plan; webhooks set `plan`. `admin.ts`: override. `emails.ts`, `banner.ts`: wording.
 - `modules/limits/approvals.ts`: limit from the plan. `modules/limits/invitations.ts` (new): reserve, release, block.
-- `modules/prospects/service.ts`, `modules/campaigns/schema.ts`: per-user quota and lock, optional campaign cap, clamp to the plan.
+- `modules/prospects/service.ts`, `modules/campaigns/schema.ts`: campaign limit from the plan, optional campaign cap.
 - `modules/integrations/unipileProvider.ts`: reserve before `sendRelationRequest`; map 403 and 429 to "keep approved".
 - `modules/outreach/service.ts`: `approveAndSendDrafts` approves, then queues.
 - UI: `PlanForm` (new; hold screen, `/billing`), plan choice in `RegisterForm`, `BillingPanel`, `ApprovalUsage`, `DraftQueue`, `SendQueue`. The copy that says "15" in `CampaignForm`, `ProspectDiscoveryBar`, `CampaignOverview`, `/prospects` and `/targeting` reads the plan's limit.
@@ -306,7 +332,7 @@ Billing counts as configured (PAY-11) with the secret key, the webhook secret an
 ### Background jobs
 
 - New `outreach/send.requested`: concurrency 1 per LinkedIn account; one step per message, with a random `step.sleep` between them. The send step isn't retried after an unclear failure (timeout, 5xx).
-- `schedule-campaign-discovery` includes each campaign's share (PLN-7) in its event.
+- Discovery jobs don't change, apart from reading the limit from the plan.
 
 ### External providers
 
@@ -323,7 +349,8 @@ Billing counts as configured (PAY-11) with the secret key, the webhook secret an
 - **LinkedIn's rules.** LinkedIn's help pages are reported to prohibit third-party software that automates activity, and accounts can be restricted for it. We couldn't open those pages from the development environment to confirm the wording. This risk exists today; Growth doubles the volume. Spacing and the weekly cap reduce it but don't remove it.
 - **Free LinkedIn accounts.** The app always sends a note, so a user without LinkedIn Premium can send only about 5 requests a month on any plan. The plan form MUST say that connection requests with a note need a paid LinkedIn account (Q3).
 - **New accounts.** Unipile advises starting low for recent accounts or those with under ~150 connections (Q5).
-- **Discovery at 30 a day.** Unipile's default is 100 calls per route per day. Discovery reads posts for each candidate, about 2 per prospect needed: ~60 calls on the first pass, and more on later passes. Growth can reach 100 on a day with many poor matches; remaining candidates are then scored without the activity check, as today. Search needs at most 15 pages a day in one 3-pass chain, within the budget of 60.
+- **Discovery volume.** Unipile's default is 100 calls per route per day **per LinkedIn account**, shared by all the user's campaigns. Discovery reads posts for about 2 candidates per prospect needed. One Growth campaign makes ~60 calls on its first pass, so **a second Growth campaign already goes over**, and three need ~180. Three Starter campaigns need ~90. Past 100, the remaining candidates are scored without the activity check, as today, so match quality drops but discovery still works. The search budget (60 pages a day) covers three campaigns at one 3-pass chain each (45 pages).
+- **More prospects than requests.** Three Growth campaigns can find 90 prospects a day, but the user can send 30 connection requests. The rest wait in the draft queue, and each has already cost AI scoring and drafting.
 
 **Demo mode:** nothing is sent, so `InvitationUsage` isn't touched. Without Stripe there is no plan form, and everyone is on Starter limits unless overridden.
 
@@ -332,28 +359,34 @@ Billing counts as configured (PAY-11) with the secret key, the webhook secret an
 One PR each, in this order. Growth must not go on sale before step 3 ships.
 
 1. **Plans and limits**
-   - [ ] Migration `0019_payment_plans`, `plans.ts`, `getUserPlan`
-   - [ ] Approval limit by plan (PLN-1); per-user prospect limit and sharing (PLN-7)
+   - [ ] Migration `0019_payment_plans`, `src/config/plans.ts` and its test, `getUserPlan`
+   - [ ] Approval limit (PLN-1) and prospects per campaign (PLN-7) by plan
    - [ ] Admin override, column and filter (PLN-10)
    - [ ] Replace hard-coded "15" in the UI
 2. **Stripe and the forms**
    - [ ] Checkout by plan and product mapping (PLN-3, PLN-5)
    - [ ] Sign-up choice and switching (PLN-4); plan form; emails and banner
-   - [ ] `docs/stripe-setup.md`: second product, new variables, portal plan switching; try a downgrade while `trialing` (PLN-6)
+   - [ ] `docs/stripe-setup.md`: Growth product and price, `STRIPE_PRICE_ID_GROWTH`, portal plan switching; try a downgrade while `trialing` (PLN-6)
 3. **Sending**
    - [ ] `InvitationUsage`, limits and block (PLN-8)
    - [ ] Background bulk send (PLN-9)
-4. **Verify and fold back**
+4. **Follow-up, own spec and PR:** at most 3 active campaigns per user, on both plans
+5. **Verify and fold back** (with each PR)
    - [ ] New `scripts/test-plans.ts`; extend `test-billing.ts`, `test-approval-limit.ts`, `test-discovery.ts`, `test-messages.ts`, `test-campaigns.ts`
    - [ ] Update `product.md` (INV-5, INV-10, INV-12, CAMP-3, DISC, SEND, PAY) and README
 
 ## 9. Open questions
 
-- **Q1. What does Growth cost?** Blocks step 2. This spec assumes Starter keeps today's AUD $99/month.
-- **Q2. Is the prospect limit per user?** Proposed: yes (PLN-7). It is a **cut for current users with more than one campaign**: three campaigns get 45 a day now and would get 15 on Starter. If that isn't wanted, put those users on Growth by override at launch.
+Open, with a proposal that stands unless changed:
+
 - **Q3. What about users on a free LinkedIn account?** Proposed: warn them in the plan form. The alternative is sending requests **without a note** for them (~150 a week), but that drops the personalised note, so it needs its own spec.
-- **Q4. Does Starter keep sending connection requests?** Proposed: yes, 15 a day, as now. The alternative is making sending a Growth-only feature, which would take it away from current users.
 - **Q5. Should new LinkedIn accounts ramp up** (say 10 a day in week one)? Proposed: not in this version.
+
+Resolved (2026-12-22):
+
+- **Q1. Growth's price** is set in Stripe and read from there; the app only needs `STRIPE_PRICE_ID_GROWTH`. Starter stays at AUD $99/month.
+- **Q2. The prospect limit is per campaign**, not per user: 15 on Starter, 30 on Growth. A limit of 3 active campaigns on both plans follows in its own PR.
+- **Q4. Starter keeps sending** connection requests, 15 a day. Both plans' limits are configurable in one file.
 
 ## 10. Implementation notes
 
@@ -362,3 +395,4 @@ One PR each, in this order. Growth must not go on sale before step 3 ships.
 ## 11. Changelog
 
 - 2026-12-22 — Draft created.
+- 2026-12-22 — Q1, Q2 and Q4 resolved: prospects per campaign (not per user); limits in `src/config/plans.ts`; prices and products read from Stripe, so `STRIPE_PRICE_ID_GROWTH` is the only new variable; 3-active-campaign limit split into its own PR.
