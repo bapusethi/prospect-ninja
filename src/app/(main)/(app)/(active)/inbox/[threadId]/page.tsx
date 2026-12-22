@@ -8,7 +8,7 @@ import {
   isPrismaUnavailable,
 } from "@/lib/db-errors";
 import { requireUser } from "@/lib/session";
-import { INBOX_STATUS_LABELS } from "@/modules/inbox/constants";
+import { INBOX_STATUS_LABELS, NO_CAMPAIGN_LABEL } from "@/modules/inbox/constants";
 import { getInboxThread, type InboxThread } from "@/modules/inbox/service";
 import styles from "../inbox.module.css";
 
@@ -60,16 +60,16 @@ export default async function InboxThreadPage({
           <InboxProfileLink name={thread.name} profileUrl={thread.profileUrl} />
         </div>
 
-        {thread.campaignName || thread.status ? (
-          <div className={styles.meta}>
-            {thread.campaignName ? <span>{thread.campaignName}</span> : null}
-            {thread.status ? (
-              <span className={`${styles.pill} ${styles[`pill_${thread.status}`]}`}>
-                {INBOX_STATUS_LABELS[thread.status]}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
+        <div className={styles.meta}>
+          <span className={thread.campaignId ? undefined : styles.noCampaign}>
+            {thread.campaignName ?? NO_CAMPAIGN_LABEL}
+          </span>
+          {thread.status ? (
+            <span className={`${styles.pill} ${styles[`pill_${thread.status}`]}`}>
+              {INBOX_STATUS_LABELS[thread.status]}
+            </span>
+          ) : null}
+        </div>
 
         <ol className={styles.messages} aria-label={`Conversation with ${thread.name}`}>
           {thread.messages.map((message) =>

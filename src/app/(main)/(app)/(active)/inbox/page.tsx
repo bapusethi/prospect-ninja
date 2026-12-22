@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
+import { InboxCampaignFilter } from "@/components/InboxCampaignFilter";
 import { InboxProfileLink } from "@/components/InboxProfileLink";
 import { InboxReplyActions } from "@/components/InboxReplyActions";
 import { PageHeader } from "@/components/PageHeader";
@@ -15,6 +16,7 @@ import {
   INBOX_STATUS_LABELS,
   INBOX_STATUSES,
   isInboxStatus,
+  NO_CAMPAIGN_LABEL,
 } from "@/modules/inbox/constants";
 import {
   listInbox,
@@ -31,14 +33,26 @@ const dateFormat = new Intl.DateTimeFormat("en-US", {
 });
 
 const TABS = [
-  { key: "all", label: "All", href: "/inbox" },
+  { key: "all", label: "All" },
   ...INBOX_STATUSES.map((status) => ({
     key: status,
     label: INBOX_STATUS_LABELS[status],
-    href: `/inbox?status=${status}`,
   })),
-  { key: "connected", label: "Connected", href: "/inbox?status=connected" },
+  { key: "connected", label: "Connected" },
 ] as const;
+
+/** Inbox URL for a tab, keeping the campaign filter. */
+function inboxHref(tab: InboxTab | "all", campaign: string | null): string {
+  const query = new URLSearchParams();
+  if (tab !== "all") {
+    query.set("status", tab);
+  }
+  if (campaign) {
+    query.set("campaignId", campaign);
+  }
+  const search = query.toString();
+  return search ? `/inbox?${search}` : "/inbox";
+}
 
 function parseTab(value: string | undefined): InboxTab | undefined {
   if (value === "connected") {
@@ -50,7 +64,7 @@ function parseTab(value: string | undefined): InboxTab | undefined {
 export default async function InboxPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string }>;
+  searchParams: Promise<{ status?: string; campaignId?: string }>;
 }) {
   const user = await requireUser();
   const params = await searchParams;
@@ -58,7 +72,7 @@ export default async function InboxPage({
   const activeTab = tab ?? "all";
   let result: Awaited<ReturnType<typeof listInbox>> | null = null;
   try {
-    result = await listInbox(user.id, tab);
+    result = await listInbox(user.id, tab, params.campaignId);
   } catch (error) {
     if (!isPrismaUnavailable(error)) {
       throw error;
@@ -90,11 +104,14 @@ export default async function InboxPage({
 
       {result?.connected ? (
         <>
+          <div className={styles.filterBar}>
+            <InboxCampaignFilter campaigns={result.campaigns} value={result.campaign ?? ""} />
+          </div>
           <nav className={styles.tabs} aria-label="Inbox view">
             {TABS.map((item) => (
               <Link
                 key={item.key}
-                href={item.href}
+                href={inboxHref(item.key, result.campaign)}
                 className={`${styles.tab} ${item.key === activeTab ? styles.tabActive : ""}`}
                 aria-current={item.key === activeTab ? "page" : undefined}
               >
@@ -104,7 +121,19 @@ export default async function InboxPage({
             ))}
           </nav>
 
-          {tab === "connected" ? (
+          {result.campaign &&
+          (tab === "connected" ? result.connections : result.threads).length === 0 ? (
+            <EmptyState
+              icon={<IconInbox size={22} />}
+              title={tab === "connected" ? "No connections match" : "No conversations match"}
+              description="Nothing here for the selected campaign."
+              action={
+                <Link href={inboxHref(activeTab, null)} className={styles.inlineLink}>
+                  Clear campaign filter
+                </Link>
+              }
+            />
+          ) : tab === "connected" ? (
             <ConnectionList connections={result.connections} />
           ) : (
             <ThreadList threads={result.threads} tab={tab} />
@@ -155,6 +184,9 @@ function ThreadList({
                   {dateFormat.format(thread.lastAt)}
                 </time>
               </span>
+              <span className={`${styles.threadCampaign} ${thread.campaignId ? "" : styles.noCampaign}`}>
+                {thread.campaignName ?? NO_CAMPAIGN_LABEL}
+              </span>
               {thread.headline ? <span className={styles.threadHeadline}>{thread.headline}</span> : null}
               <span className={styles.threadPreview}>
                 {thread.lastFromMe ? <span className={styles.threadYou}>You: </span> : null}
@@ -189,7 +221,7 @@ function ConnectionList({ connections }: { connections: InboxConnection[] }) {
 
 function ConnectionCard({ connection }: { connection: InboxConnection }) {
   const meta = [
-    connection.campaignName,
+    connection.campaignName ?? NO_CAMPAIGN_LABEL,
     connection.sentAt ? `Sent ${dateFormat.format(connection.sentAt)}` : null,
     `Connected ${dateFormat.format(connection.connectedAt)}`,
   ].filter(Boolean);

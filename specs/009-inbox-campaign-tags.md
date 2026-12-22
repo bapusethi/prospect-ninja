@@ -1,6 +1,6 @@
 # 009 — Inbox: campaign tag, filter and backfill script
 
-- **Status:** Draft
+- **Status:** Implemented
 - **Owner:**
 - **Created:** 2026-12-22
 - **Related:** product.md §4.9 (INBX-1, INBX-2, INBX-4, INBX-5), §3 (INV-1, INV-6); `src/modules/inbox/service.ts`
@@ -50,11 +50,11 @@ A real match beats a stored tag, so a campaign filled in by the script never hid
 
 **Acceptance criteria**
 
-- [ ] Given a prospect in campaign A with the member's provider id, then the thread's campaign is A.
-- [ ] Given a prospect in campaign A with no provider id and URL `linkedin.com/in/Jane-Doe/`, when `linkedin.com/in/jane-doe` messages us, then the thread's campaign is A and its campaign message is shown.
-- [ ] Given two matching prospects, sent in A last week and in B yesterday, then the campaign is B.
-- [ ] Given a stored tag B and a prospect match A, then the campaign is A.
-- [ ] Given another user's prospect or tag for the same member, then it is ignored.
+- [x] Given a prospect in campaign A with the member's provider id, then the thread's campaign is A.
+- [x] Given a prospect in campaign A with no provider id and URL `linkedin.com/in/Jane-Doe/`, when `linkedin.com/in/jane-doe` messages us, then the thread's campaign is A and its campaign message is shown.
+- [x] Given two matching prospects, sent in A last week and in B yesterday, then the campaign is B.
+- [x] Given a stored tag B and a prospect match A, then the campaign is A.
+- [x] Given another user's prospect or tag for the same member, then it is ignored.
 
 ### ICT-2 — Campaign shown in the list
 
@@ -62,7 +62,7 @@ Each row in the thread list MUST show the campaign name, or a muted "No campaign
 
 **Acceptance criteria**
 
-- [ ] Given a thread with a campaign and one without, then the rows show the name and "No campaign".
+- [x] Given a thread with a campaign and one without, then the rows show the name and "No campaign".
 
 ### ICT-3 — Filter by campaign
 
@@ -76,10 +76,10 @@ The inbox MUST have a campaign select with "All campaigns", "No campaign" and ea
 
 **Acceptance criteria**
 
-- [ ] Given threads in A, B and none, when filtering by A, then only A's threads are listed and "All" counts only them.
-- [ ] Given `campaignId=A&status=interested`, then only interested threads in A are listed.
-- [ ] Given `campaignId=none`, then only threads with no campaign are listed.
-- [ ] Given another user's campaign id, then the inbox is unfiltered and that campaign's name is not shown.
+- [x] Given threads in A, B and none, when filtering by A, then only A's threads are listed and "All" counts only them.
+- [x] Given `campaignId=A&status=interested`, then only interested threads in A are listed.
+- [x] Given `campaignId=none`, then only threads with no campaign are listed.
+- [x] Given another user's campaign id, then the inbox is unfiltered and that campaign's name is not shown.
 
 ### ICT-4 — Script that fills in missing campaigns
 
@@ -96,11 +96,11 @@ npm run tag:inbox -- <user email> <campaign id> [--thread <threadId>]... [--appl
 
 **Acceptance criteria**
 
-- [ ] Given 3 threads, 1 with a campaign, when run without `--apply`, then 2 are printed and nothing is stored.
-- [ ] Given the same with `--apply`, then those 2 get the campaign and the third is unchanged; a second run reports 0.
-- [ ] Given `--thread X --apply`, then only X is tagged.
-- [ ] Given a campaign owned by another user, then it fails and stores nothing.
-- [ ] Given an untagged thread older than the latest 200 events, then it is tagged.
+- [x] Given 3 threads, 1 with a campaign, when run without `--apply`, then 2 are printed and nothing is stored.
+- [x] Given the same with `--apply`, then those 2 get the campaign and the third is unchanged; a second run reports 0.
+- [x] Given `--thread X --apply`, then only X is tagged.
+- [x] Given a campaign owned by another user, then it fails and stores nothing.
+- [x] Given an untagged thread older than the latest 200 events, then it is tagged.
 
 ### ICT-5 — Deleted campaigns
 
@@ -108,7 +108,7 @@ Deleting a campaign MUST remove its stored tags. Its threads stay in the inbox a
 
 **Acceptance criteria**
 
-- [ ] Given a thread tagged with A by the script, when A is deleted, then the thread is still listed, with no campaign.
+- [x] Given a thread tagged with A by the script, when A is deleted, then the thread is still listed, with no campaign.
 
 ## 6. Invariants touched
 
@@ -166,19 +166,23 @@ None. Rule 2 needs `profile_url` in the `message.new` sender. The code already r
 ## 8. Tasks
 
 - [ ] Check `sender.profile_url` in real stored `message.new` events
-- [ ] Migration
-- [ ] Campaign lookup (ICT-1) and `listInbox` filter
-- [ ] `fillMissingCampaigns` and `scripts/tag-inbox-campaign.ts`
-- [ ] Inbox UI: label, select, tab links, empty state
-- [ ] `tests/inbox-campaigns.test.ts` (Vitest, database): ICT-1, ICT-3, ICT-4, ICT-5
-- [ ] Manual check in the browser: ICT-2, and keeping the filter across tabs
-- [ ] Update `product.md` (§4.9, §6 entities) and README (script)
+- [x] Migration
+- [x] Campaign lookup (ICT-1) and `listInbox` filter
+- [x] `fillMissingCampaigns` and `scripts/tag-inbox-campaign.ts`
+- [x] Inbox UI: label, select, tab links, empty state
+- [x] `tests/inbox-campaigns.test.ts` (Vitest, database): ICT-1, ICT-3, ICT-4, ICT-5
+- [x] Manual check in the browser: ICT-2, and keeping the filter across tabs
+- [x] Update `product.md` (§4.9, §6 entities) and README (script)
 
 ## 9. Open questions
 
-1. **How should the script choose the campaign?** Recommended: the operator names it, as in ICT-4. Threads that can be matched to a prospect get their campaign automatically (ICT-1), so the ones left have no evidence pointing to a campaign. The risk is that people who were never in a campaign get filed under one, which is why the dry run and `--thread` exist.
-2. **Should users be able to set or change the campaign on a thread in the UI?** Recommended: not in this spec. Without it, a wrong tag from the script can only be fixed in the database.
+Both settled with the recommended answers on approval.
+
+1. **How should the script choose the campaign?** Settled: the operator names it, as in ICT-4. Threads that can be matched to a prospect get their campaign automatically (ICT-1), so the ones left have no evidence pointing to a campaign. The risk is that people who were never in a campaign get filed under one, which is why the dry run and `--thread` exist.
+2. **Should users be able to set or change the campaign on a thread in the UI?** Settled: not in this spec. Without it, a wrong tag from the script can only be fixed in the database.
 
 ## 10. Changelog
 
 - 2026-12-22 — Draft created.
+- 2026-12-22 — Approved with the recommended answers.
+- 2026-12-22 — Implemented. Checks: `tests/inbox-campaigns.test.ts`, and the inbox page and script by hand against a local database. Not checked: whether real `message.new` payloads carry a `/in/<identifier>` `profile_url` (rule 2), which needs production data.

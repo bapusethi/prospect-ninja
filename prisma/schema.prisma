@@ -30,6 +30,7 @@ model User {
   leadOutreachEvents   LeadOutreachEvent[]
   auditEvents          MessageAuditEvent[]
   leadReplyStatuses    LeadReplyStatus[]
+  inboxThreadCampaigns InboxThreadCampaign[]
   approvalUsage        ApprovalUsage[]
   prospectEvaluations  ProspectEvaluation[]
   discoveryCandidates  DiscoveryCandidate[]
@@ -62,6 +63,7 @@ model Campaign {
   evaluations    ProspectEvaluation[]
   candidates     DiscoveryCandidate[]
   scoringBatches AiScoringBatch[]
+  inboxThreads   InboxThreadCampaign[]
 
   @@index([userId])
 }
@@ -438,6 +440,22 @@ model LeadReplyStatus {
 
   @@unique([userId, linkedinProviderId])
   @@index([userId, status])
+}
+
+/// Campaign filled in for an inbox thread that matches no prospect (spec 009).
+model InboxThreadCampaign {
+  id                 String   @id @default(cuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// LinkedIn provider id of the other member, as in LeadReplyStatus.
+  linkedinProviderId String
+  campaignId         String
+  campaign           Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([userId, linkedinProviderId])
+  @@index([campaignId])
 }
 
 /// Campaign-message approvals per user per UTC day (spec 001, DAL-1).

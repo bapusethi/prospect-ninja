@@ -1,4 +1,5 @@
-import type { InboxStatus } from "@/modules/inbox/constants";
+import type { Prisma } from "@prisma/client";
+import { NO_CAMPAIGN, type InboxStatus } from "@/modules/inbox/constants";
 import { prisma } from "@/lib/db";
 import { env } from "@/lib/env";
 import {
@@ -7,6 +8,7 @@ import {
   markNeedsReconnect,
 } from "@/modules/integrations/unipileAuth";
 import { UnipileError, unipileClient } from "@/modules/integrations/unipileClient";
+import { linkedinPublicIdentifier } from "@/modules/integrations/unipileProvider";
 
 /**
  * Inbox = inbound LinkedIn messages and accepted connection requests, read
@@ -56,6 +58,10 @@ export type InboxPerson = {
   initials: string;
   headline: string | null;
   profileUrl: string | null;
+  /** The matching prospect; name, campaign and sent time come from it. */
+  prospectId: string | null;
+  /** From the prospect, else filled in by the script (spec 009); null for no campaign. */
+  campaignId: string | null;
   campaignName: string | null;
   sentAt: Date | null;
   status: InboxStatus | null;
@@ -262,6 +268,112 @@ function parseEvents(events: StoredEvent[]): ParsedItem[] {
   return items;
 }
 
+/**
+ * The sender details to use for each member: the first (newest) item's, with the
+ * profile URL taken from an older item when the newest one has none.
+ */
+function collectMembers(
+  items: ParsedItem[],
+  members: Map<string, MessageSender> = new Map(),
+): Map<string, MessageSender> {
+  for (const { memberId, member } of items) {
+    if (!memberId) {
+      continue;
+    }
+    const known = members.get(memberId);
+    if (!known) {
+      members.set(memberId, member);
+    } else if (!str(known.profile_url) && str(member.profile_url)) {
+      members.set(memberId, { ...known, profile_url: member.profile_url });
+    }
+  }
+  return members;
+}
+
+const prospectSelect = {
+  id: true,
+  linkedinProviderId: true,
+  fullName: true,
+  firstName: true,
+  headline: true,
+  jobTitle: true,
+  companyName: true,
+  linkedinUrl: true,
+  discoveredAt: true,
+  campaign: { select: { id: true, name: true } },
+  messages: { select: { sentAt: true }, take: 1 },
+} satisfies Prisma.ProspectSelect;
+
+type MatchedProspect = Prisma.ProspectGetPayload<{ select: typeof prospectSelect }>;
+
+/** Lowercased `/in/<identifier>` part of a LinkedIn profile URL. */
+function profileKey(url: unknown): string | null {
+  const value = str(url);
+  return (value && linkedinPublicIdentifier(value)?.toLowerCase()) || null;
+}
+
+/** Most recently messaged first, then most recently discovered. */
+function newestProspectFirst(a: MatchedProspect, b: MatchedProspect): number {
+  const sent = (p: MatchedProspect) => p.messages[0]?.sentAt?.getTime() ?? 0;
+  return sent(b) - sent(a) || b.discoveredAt.getTime() - a.discoveredAt.getTime();
+}
+
+/** The user's prospect behind each member: by provider id, else by profile URL (spec 009, ICT-1). */
+async function matchProspects(
+  userId: string,
+  members: Map<string, MessageSender>,
+): Promise<Map<string, MatchedProspect>> {
+  const matched = new Map<string, MatchedProspect>();
+  const byId = await prisma.prospect.findMany({
+    where: { userId, linkedinProviderId: { in: [...members.keys()] } },
+    select: prospectSelect,
+  });
+  for (const prospect of byId.sort(newestProspectFirst)) {
+    if (prospect.linkedinProviderId && !matched.has(prospect.linkedinProviderId)) {
+      matched.set(prospect.linkedinProviderId, prospect);
+    }
+  }
+
+  const unmatched = new Map<string, string>();
+  for (const [memberId, sender] of members) {
+    const key = profileKey(sender.profile_url);
+    if (key && !matched.has(memberId)) {
+      unmatched.set(memberId, key);
+    }
+  }
+  if (unmatched.size === 0) {
+    return matched;
+  }
+  // Stored URLs vary in case, encoding and trailing parts, so compare identifiers here.
+  const wanted = new Set(unmatched.values());
+  const urls = await prisma.prospect.findMany({
+    where: { userId, linkedinProviderId: null, isDemo: false },
+    select: { id: true, linkedinUrl: true },
+  });
+  const ids = urls.filter((row) => wanted.has(profileKey(row.linkedinUrl) ?? "")).map((row) => row.id);
+  if (ids.length === 0) {
+    return matched;
+  }
+  const byUrl = new Map<string, MatchedProspect>();
+  const candidates = await prisma.prospect.findMany({
+    where: { userId, id: { in: ids } },
+    select: prospectSelect,
+  });
+  for (const prospect of candidates.sort(newestProspectFirst)) {
+    const key = profileKey(prospect.linkedinUrl)!;
+    if (!byUrl.has(key)) {
+      byUrl.set(key, prospect);
+    }
+  }
+  for (const [memberId, key] of unmatched) {
+    const prospect = byUrl.get(key);
+    if (prospect) {
+      matched.set(memberId, prospect);
+    }
+  }
+  return matched;
+}
+
 /** Display details for each member, preferring our prospect record over the webhook payload. */
 async function loadPeople(
   userId: string,
@@ -271,32 +383,25 @@ async function loadPeople(
   if (memberIds.length === 0) {
     return new Map();
   }
-  const [prospects, statuses] = await Promise.all([
-    prisma.prospect.findMany({
-      where: { userId, linkedinProviderId: { in: memberIds } },
-      select: {
-        linkedinProviderId: true,
-        fullName: true,
-        firstName: true,
-        headline: true,
-        jobTitle: true,
-        companyName: true,
-        linkedinUrl: true,
-        campaign: { select: { name: true } },
-        messages: { select: { sentAt: true }, take: 1 },
-      },
-    }),
+  const [prospectByMember, statuses, tags] = await Promise.all([
+    matchProspects(userId, members),
     prisma.leadReplyStatus.findMany({
       where: { userId, linkedinProviderId: { in: memberIds } },
       select: { linkedinProviderId: true, status: true },
     }),
+    prisma.inboxThreadCampaign.findMany({
+      where: { userId, linkedinProviderId: { in: memberIds }, campaign: { userId } },
+      select: { linkedinProviderId: true, campaign: { select: { id: true, name: true } } },
+    }),
   ]);
-  const prospectByMember = new Map(prospects.map((p) => [p.linkedinProviderId, p]));
   const statusByMember = new Map(statuses.map((s) => [s.linkedinProviderId, s.status]));
+  const tagByMember = new Map(tags.map((t) => [t.linkedinProviderId, t.campaign]));
 
   const people = new Map<string, InboxPerson>();
   for (const [memberId, sender] of members) {
     const prospect = prospectByMember.get(memberId);
+    // A real match beats the campaign filled in by the script.
+    const campaign = prospect?.campaign ?? tagByMember.get(memberId);
     const name =
       prospect?.fullName ||
       str(sender.display_name) ||
@@ -313,7 +418,9 @@ async function loadPeople(
       initials: initialsOf(name),
       headline: roleAtCompany ?? prospect?.headline ?? str(sender.description),
       profileUrl: prospect?.linkedinUrl ?? str(sender.profile_url),
-      campaignName: prospect?.campaign.name ?? null,
+      prospectId: prospect?.id ?? null,
+      campaignId: campaign?.id ?? null,
+      campaignName: campaign?.name ?? null,
       sentAt: prospect?.messages[0]?.sentAt ?? null,
       status: statusByMember.get(memberId) ?? null,
     });
@@ -325,13 +432,20 @@ async function loadPeople(
  * The inbox for the user's linked account: one thread per LinkedIn member who
  * has written to us (newest activity first), plus everyone who accepted our
  * connection request. `tab` narrows threads to a status, or selects the
- * connections list; counts always cover everything.
+ * connections list. `campaign` (an id, or NO_CAMPAIGN) narrows threads,
+ * connections and counts; ids the user doesn't own are ignored. Counts cover
+ * every tab.
  */
 export async function listInbox(
   userId: string,
   tab?: InboxTab,
+  campaign?: string,
 ): Promise<{
   connected: boolean;
+  /** Every campaign the user can filter by, newest first. */
+  campaigns: { id: string; name: string }[];
+  /** The campaign filter in effect. */
+  campaign: string | null;
   threads: InboxThreadSummary[];
   connections: InboxConnection[];
   counts: InboxCounts;
@@ -339,11 +453,23 @@ export async function listInbox(
   const connection = await getUnipileConnection(userId);
   const accountId = connection?.externalAccountId;
   if (!accountId) {
-    return { connected: false, threads: [], connections: [], counts: emptyCounts() };
+    return {
+      connected: false,
+      campaigns: [],
+      campaign: null,
+      threads: [],
+      connections: [],
+      counts: emptyCounts(),
+    };
   }
 
   const select = { id: true, event: true, payload: true, receivedAt: true } as const;
-  const [inboundEvents, outboundEvents] = await Promise.all([
+  const [campaigns, inboundEvents, outboundEvents] = await Promise.all([
+    prisma.campaign.findMany({
+      where: { userId },
+      select: { id: true, name: true },
+      orderBy: { createdAt: "desc" },
+    }),
     prisma.webhookEvent.findMany({
       where: inboundEventsWhere(accountId),
       orderBy: { receivedAt: "desc" },
@@ -357,6 +483,10 @@ export async function listInbox(
       select,
     }),
   ]);
+  const filter =
+    campaign === NO_CAMPAIGN || campaigns.some((row) => row.id === campaign) ? campaign! : null;
+  const inFilter = (person: InboxPerson) =>
+    filter === null || (person.campaignId ?? NO_CAMPAIGN) === filter;
   const inbound = parseEvents(inboundEvents);
   const outbound = parseEvents(outboundEvents);
 
@@ -364,12 +494,8 @@ export async function listInbox(
   type Group = { latest: ParsedItem; count: number; chatIds: Set<string> };
   const groups = new Map<string, Group>();
   const relations = new Map<string, ParsedItem>();
-  const members = new Map<string, MessageSender>();
   for (const item of inbound) {
     const memberId = item.memberId!;
-    if (!members.has(memberId)) {
-      members.set(memberId, item.member);
-    }
     if (item.kind === "connection") {
       relations.set(memberId, item);
       continue;
@@ -397,10 +523,14 @@ export async function listInbox(
     }
   }
 
-  const people = await loadPeople(userId, members);
+  const people = await loadPeople(userId, collectMembers(inbound));
 
   const threads: InboxThreadSummary[] = [];
   for (const [memberId, group] of groups) {
+    const person = people.get(memberId)!;
+    if (!inFilter(person)) {
+      continue;
+    }
     let last: ParsedItem = group.latest;
     for (const chatId of group.chatIds) {
       const sent = latestOutboundByChat.get(chatId);
@@ -409,7 +539,7 @@ export async function listInbox(
       }
     }
     threads.push({
-      ...people.get(memberId)!,
+      ...person,
       threadId: threadIdFor(memberId),
       eventId: group.latest.eventId,
       lastText: last.text,
@@ -420,12 +550,14 @@ export async function listInbox(
   }
   threads.sort((a, b) => b.lastAt.getTime() - a.lastAt.getTime());
 
-  const connections: InboxConnection[] = [...relations].map(([memberId, item]) => ({
-    ...people.get(memberId)!,
-    eventId: item.eventId,
-    connectedAt: item.at,
-    threadId: groups.has(memberId) ? threadIdFor(memberId) : null,
-  }));
+  const connections: InboxConnection[] = [...relations]
+    .filter(([memberId]) => inFilter(people.get(memberId)!))
+    .map(([memberId, item]) => ({
+      ...people.get(memberId)!,
+      eventId: item.eventId,
+      connectedAt: item.at,
+      threadId: groups.has(memberId) ? threadIdFor(memberId) : null,
+    }));
   connections.sort((a, b) => b.connectedAt.getTime() - a.connectedAt.getTime());
 
   const counts = emptyCounts();
@@ -439,6 +571,8 @@ export async function listInbox(
 
   return {
     connected: true,
+    campaigns,
+    campaign: filter,
     threads: tab && tab !== "connected" ? threads.filter((thread) => thread.status === tab) : threads,
     connections,
     counts,
@@ -499,7 +633,7 @@ export async function getInboxThread(userId: string, threadId: string): Promise<
 
   const newest = inbound.reduce((a, b) => (b.at > a.at ? b : a));
   const latestMessage = inbound.find((item) => item.kind === "message");
-  const people = await loadPeople(userId, new Map([[memberId, (latestMessage ?? newest).member]]));
+  const people = await loadPeople(userId, collectMembers([latestMessage ?? newest, ...inbound]));
   const person = people.get(memberId)!;
 
   const messages: InboxThreadMessage[] = [...inbound, ...outbound].map((item) => ({
@@ -511,11 +645,12 @@ export async function getInboxThread(userId: string, threadId: string): Promise<
   }));
 
   // Our campaign message, unless it also came back as an outbound chat message.
-  const campaignMessage = await prisma.outreachMessage.findFirst({
-    where: { prospect: { userId, linkedinProviderId: memberId }, sentAt: { not: null } },
-    orderBy: { sentAt: "desc" },
-    select: { id: true, body: true, sentAt: true },
-  });
+  const campaignMessage = person.prospectId
+    ? await prisma.outreachMessage.findFirst({
+        where: { prospectId: person.prospectId, prospect: { userId }, sentAt: { not: null } },
+        select: { id: true, body: true, sentAt: true },
+      })
+    : null;
   if (
     campaignMessage?.sentAt &&
     !outbound.some((item) => item.text.trim() === campaignMessage.body.trim())
@@ -536,6 +671,90 @@ export async function getInboxThread(userId: string, threadId: string): Promise<
     eventId: (latestMessage ?? newest).eventId,
     connectionOnly: !latestMessage,
     messages,
+  };
+}
+
+export type FilledThread = { threadId: string; name: string; lastAt: Date };
+
+/** Events read per query by fillMissingCampaigns. */
+const FILL_BATCH = 500;
+
+/**
+ * Gives every thread that has no campaign (spec 009, ICT-1) the campaign chosen
+ * by the operator, across all stored messages. Threads with a campaign are left
+ * alone. Writes only with `apply`; returns the threads it tagged or would tag.
+ * Used by scripts/tag-inbox-campaign.ts.
+ */
+export async function fillMissingCampaigns(
+  userId: string,
+  campaignId: string,
+  { threadIds = [], apply = false }: { threadIds?: string[]; apply?: boolean } = {},
+): Promise<{ campaignName: string; threads: FilledThread[] }> {
+  const campaign = await prisma.campaign.findFirst({
+    where: { id: campaignId, userId },
+    select: { name: true },
+  });
+  if (!campaign) {
+    throw new Error("Campaign not found for this user.");
+  }
+  const accountId = (await getUnipileConnection(userId))?.externalAccountId;
+  if (!accountId) {
+    throw new Error("This user has no linked LinkedIn account.");
+  }
+
+  // People who only accepted a connection request have no thread, so read messages only.
+  const members = new Map<string, MessageSender>();
+  const lastAt = new Map<string, Date>();
+  let cursor: string | undefined;
+  for (;;) {
+    const events: StoredEvent[] = await prisma.webhookEvent.findMany({
+      where: { ...inboundEventsWhere(accountId), event: "message.new" },
+      orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+      take: FILL_BATCH,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      select: { id: true, event: true, payload: true, receivedAt: true },
+    });
+    const items = parseEvents(events);
+    collectMembers(items, members);
+    for (const item of items) {
+      const known = lastAt.get(item.memberId!);
+      if (!known || item.at > known) {
+        lastAt.set(item.memberId!, item.at);
+      }
+    }
+    if (events.length < FILL_BATCH) {
+      break;
+    }
+    cursor = events[events.length - 1].id;
+  }
+
+  const wanted = new Set(threadIds);
+  const known = new Set([...members.keys()].map(threadIdFor));
+  const missing = [...wanted].filter((id) => !known.has(id));
+  if (missing.length > 0) {
+    throw new Error(`Not a thread in this user's inbox: ${missing.join(", ")}`);
+  }
+
+  const people = await loadPeople(userId, members);
+  const targets = [...people].filter(
+    ([memberId, person]) =>
+      person.campaignId === null && (wanted.size === 0 || wanted.has(threadIdFor(memberId))),
+  );
+  if (apply && targets.length > 0) {
+    await prisma.inboxThreadCampaign.createMany({
+      data: targets.map(([linkedinProviderId]) => ({ userId, linkedinProviderId, campaignId })),
+      skipDuplicates: true,
+    });
+  }
+  return {
+    campaignName: campaign.name,
+    threads: targets
+      .map(([memberId, person]) => ({
+        threadId: threadIdFor(memberId),
+        name: person.name,
+        lastAt: lastAt.get(memberId)!,
+      }))
+      .sort((a, b) => b.lastAt.getTime() - a.lastAt.getTime()),
   };
 }
 
