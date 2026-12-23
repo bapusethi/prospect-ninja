@@ -123,6 +123,18 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 - To fill in threads with no campaign: `npm run tag:inbox -- <user email> <campaign id>` lists them, and adding `--apply` saves. Add `--thread <threadId>` (repeatable) to pick threads. Threads that have a campaign are never changed.
 - Tests: `npx vitest run tests/inbox-campaigns.test.ts`. See [`specs/009-inbox-campaign-tags.md`](specs/009-inbox-campaign-tags.md).
 
+## Browser tests (Playwright)
+
+- `e2e/` holds the browser tests. CI runs them against a production build on every pull request; a failed run uploads the Playwright report as an artifact.
+- Locally: start the local Postgres and stop `npm run dev` (both use `.next`), then:
+
+```bash
+npx playwright install chromium
+npm run test:e2e
+```
+
+- The tests start their own server on port 3100 with demo providers. They use `DATABASE_URL` from the shell, or the `docker-compose.yml` database if it isn't set, and never `.env.local`. The database must be local and migrated.
+
 ## Deploy (Vercel)
 
 1. Create a hosted Postgres database (this project uses Supabase).
