@@ -36,6 +36,10 @@ export const EMPTY_BILLING: BillingRow = {
   cancelAtPeriodEnd: false,
   currentPeriodEnd: null,
   pastDueSince: null,
+  plan: null,
+  planOverride: null,
+  previousPlan: null,
+  planChangedAt: null,
 };
 
 /** Select on User: the email plus the billing row. Flatten with `withBilling`. */
@@ -55,6 +59,10 @@ export function withBilling<T extends { billing: UserBilling | null }>(
         cancelAtPeriodEnd: billing.cancelAtPeriodEnd,
         currentPeriodEnd: billing.currentPeriodEnd,
         pastDueSince: billing.pastDueSince,
+        plan: billing.plan,
+        planOverride: billing.planOverride,
+        previousPlan: billing.previousPlan,
+        planChangedAt: billing.planChangedAt,
       }
     : EMPTY_BILLING;
   return { ...rest, ...row };

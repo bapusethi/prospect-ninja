@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PLANS, PLAN_IDS } from "@/config/plans";
 
 const stringList = z
   .array(z.string().trim().min(1).max(120))
@@ -30,7 +31,6 @@ export const companySizeSchema = z.enum([
 
 export const toneSchema = z.enum(MESSAGE_TONES);
 
-export const DAILY_PROSPECT_LIMIT = 15;
 /** Default minimum AI fit score (1-100) for a candidate to become a prospect. */
 export const DEFAULT_MIN_MATCH_SCORE = 50;
 
@@ -57,10 +57,8 @@ export const campaignInputSchema = z.object({
     .min(10, "Add a short campaign description.")
     .max(1000),
   isActive: z.boolean().default(true),
-  dailyDiscoverLimit: z.coerce
-    .number()
-    .transform((value) => clampDailyLimit(value))
-    .default(DAILY_PROSPECT_LIMIT),
+  /** The campaign's own lower cap (spec 010, PLN-7). Null: the plan's limit. Missing: unchanged. */
+  dailyDiscoverLimit: z.preprocess(normalizeDailyCap, z.number().int().nullable().optional()),
   /** 1-100; missing means DEFAULT_MIN_MATCH_SCORE. Clamped when saved. */
   minMatchScore: z.preprocess(
     (value) => (value === undefined || value === null || value === "" ? undefined : Number(value)),
@@ -124,11 +122,23 @@ export function parseIcp(value: unknown): Icp {
   return icpSchema.parse(value ?? {});
 }
 
-export function clampDailyLimit(value: number | undefined): number {
-  if (!value || Number.isNaN(value)) {
-    return DAILY_PROSPECT_LIMIT;
+const HIGHEST_PROSPECT_LIMIT = Math.max(
+  ...PLAN_IDS.map((plan) => PLANS[plan].prospectsPerCampaignPerDay),
+);
+
+/**
+ * A campaign's own daily cap: a whole number from 1. Null (no cap, the plan's
+ * limit applies) when empty, invalid, or no lower than any plan's limit.
+ */
+export function normalizeDailyCap(value: unknown): number | null | undefined {
+  if (value === undefined) {
+    return undefined;
   }
-  return Math.min(Math.max(Math.trunc(value), 1), DAILY_PROSPECT_LIMIT);
+  const cap = Math.trunc(Number(value));
+  if (!cap || cap >= HIGHEST_PROSPECT_LIMIT) {
+    return null;
+  }
+  return Math.max(cap, 1);
 }
 
 export function clampMinMatchScore(value: number | undefined): number {

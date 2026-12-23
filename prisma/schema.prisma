@@ -49,7 +49,8 @@ model Campaign {
   description        String   @default("")
   icp                Json
   isActive           Boolean  @default(true)
-  dailyDiscoverLimit Int      @default(15)
+  /// Optional lower cap for this campaign. Null: the owner's plan limit (spec 010, PLN-7).
+  dailyDiscoverLimit Int?
   /// AI fit score (1-100) a candidate needs to become a prospect.
   minMatchScore      Int      @default(50)
   /// Unipile next_cursor where the next discovery run resumes; null starts over.
@@ -518,10 +519,10 @@ model BillingEvent {
   id          String    @id @default(cuid())
   userId      String
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  /// free_period_changed | user_deactivated | reminder_sent | hold_email_sent |
+  /// free_period_changed | user_deactivated | plan_changed | reminder_sent | hold_email_sent |
   /// grace_ending_sent | payment_failed_sent | stripe_event
   type        String
-  /// Admin who made the change (free_period_changed, user_deactivated).
+  /// Admin who made the change (free_period_changed, user_deactivated, plan_changed).
   actorUserId String?
   oldEndsAt   DateTime?
   newEndsAt   DateTime?
@@ -550,6 +551,14 @@ model UserBilling {
   currentPeriodEnd     DateTime?
   /// First failed charge not yet recovered; the 30-day grace runs from here (PAY-9).
   pastDueSince         DateTime?
+  /// starter | growth (spec 010). Picked for the free period, then set from Stripe.
+  plan                 String?
+  /// starter | growth. Set by an admin; wins over `plan`. Null: follow `plan`.
+  planOverride         String?
+  /// The plan in force before the latest change. It still applies until the end
+  /// of planChangedAt's UTC day (PLN-1).
+  previousPlan         String?
+  planChangedAt        DateTime?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 

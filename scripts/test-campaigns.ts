@@ -44,8 +44,9 @@ async function main() {
   });
 
   const created = await createCampaign(owner.id, sample);
-  if (created.dailyDiscoverLimit !== 15) {
-    throw new Error(`Expected daily limit 15, got ${created.dailyDiscoverLimit}`);
+  // 99 is above every plan, so the campaign has no cap of its own (spec 010).
+  if (created.dailyDiscoverLimit !== null) {
+    throw new Error(`Expected no daily cap, got ${created.dailyDiscoverLimit}`);
   }
   if (created.userId !== owner.id) {
     throw new Error("Campaign was not associated with the owner.");

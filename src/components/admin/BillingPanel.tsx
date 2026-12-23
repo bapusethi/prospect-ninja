@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { PLANS, PLAN_IDS, type PlanId } from "@/config/plans";
 import styles from "./BillingPanel.module.css";
 
-/** Spec 006 (PAY-7, PAY-8): billing for one user, on /admin/user/{id}. */
+/** Specs 006 (PAY-7, PAY-8) and 010 (PLN-10): billing and plan for one user, on /admin/user/{id}. */
 
 type Panel = {
   billing: {
@@ -19,6 +20,14 @@ type Panel = {
   pastDueSince: string | null;
   stripeCustomerUrl: string | null;
   unipile: { linked: boolean; status: string; displayName: string | null; lastError: string | null };
+  plan: {
+    effective: PlanId;
+    chosen: PlanId;
+    override: PlanId | null;
+    source: "admin" | "stripe" | "trial" | "default";
+    startsAt: string | null;
+    paysFor: PlanId | null;
+  };
   events: Array<{
     id: string;
     type: string;
@@ -26,11 +35,19 @@ type Panel = {
     oldEndsAt: string | null;
     newEndsAt: string | null;
     note: string | null;
+    data: { oldPlan?: PlanId; newPlan?: PlanId; override?: PlanId | null } | null;
     createdAt: string;
   }>;
 };
 
 const STATE_LABEL = { exempt: "Exempt", paid: "Paid", free: "Free", on_hold: "On hold" } as const;
+
+const PLAN_SOURCE_LABEL = {
+  admin: "set by admin",
+  stripe: "from Stripe",
+  trial: "chosen for trial",
+  default: "default",
+} as const;
 
 function fmt(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : "—";
@@ -91,6 +108,14 @@ export function BillingPanel({ userId }: { userId: string }) {
     void post("free-period", { until: until.toISOString() }, `Free period now ends ${until.toLocaleString()}.`);
   }
 
+  function setPlan(plan: PlanId | null) {
+    void post(
+      "plan",
+      { plan },
+      `${plan ? `Plan set to ${PLANS[plan].name}` : "Following Stripe"}. New limits start at the next 00:00 UTC.`,
+    );
+  }
+
   function deactivate() {
     const ok = window.confirm(
       "Deactivate this user?\n\nThey are put on hold at once and their LinkedIn account is unlinked at Unipile. Their data is kept, and they must link LinkedIn again if they come back.",
@@ -120,6 +145,14 @@ export function BillingPanel({ userId }: { userId: string }) {
           ) : (
             <>
               <div className={styles.grid}>
+                <span className={styles.label}>Plan</span>
+                <span>
+                  {PLANS[panel.plan.effective].name}
+                  {panel.plan.startsAt
+                    ? ` · ${PLANS[panel.plan.chosen].name} from ${fmt(panel.plan.startsAt)}`
+                    : ""}
+                  {` (${PLAN_SOURCE_LABEL[panel.plan.source]})`}
+                </span>
                 <span className={styles.label}>Free period ends</span>
                 <span>
                   {billing?.freePeriodEndsAt ? fmt(billing.freePeriodEndsAt) : "No end date: not billed"}
@@ -155,6 +188,12 @@ export function BillingPanel({ userId }: { userId: string }) {
                 </span>
               </div>
 
+              {panel.plan.paysFor ? (
+                <span className={styles.hint}>
+                  They pay for {PLANS[panel.plan.paysFor].name} but are set to {PLANS[panel.plan.chosen].name}. Stripe
+                  still charges the {PLANS[panel.plan.paysFor].name} price.
+                </span>
+              ) : null}
               {paid ? (
                 <span className={styles.hint}>
                   They are paying, so the free period only matters if they stop paying.
@@ -168,6 +207,28 @@ export function BillingPanel({ userId }: { userId: string }) {
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
               />
+              <div className={styles.row}>
+                {PLAN_IDS.map((plan) => (
+                  <button
+                    key={plan}
+                    type="button"
+                    className={styles.button}
+                    disabled={busy || panel.plan.override === plan}
+                    onClick={() => setPlan(plan)}
+                  >
+                    {PLANS[plan].name}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={styles.button}
+                  disabled={busy || panel.plan.override === null}
+                  onClick={() => setPlan(null)}
+                >
+                  Follow Stripe
+                </button>
+                <span className={styles.hint}>Changes limits from the next 00:00 UTC, not what they pay.</span>
+              </div>
               <div className={styles.row}>
                 {[7, 14, 30].map((days) => (
                   <button
@@ -222,6 +283,12 @@ export function BillingPanel({ userId }: { userId: string }) {
                         {event.newEndsAt || event.oldEndsAt ? (
                           <div className={styles.hint}>
                             {fmt(event.oldEndsAt)} → {fmt(event.newEndsAt)}
+                          </div>
+                        ) : null}
+                        {event.type === "plan_changed" && event.data?.oldPlan && event.data.newPlan ? (
+                          <div className={styles.hint}>
+                            {PLANS[event.data.oldPlan].name} → {PLANS[event.data.newPlan].name}
+                            {event.data.override ? "" : " (follow Stripe)"}
                           </div>
                         ) : null}
                         {event.actorUserId ? <div className={styles.hint}>by {event.actorUserId}</div> : null}

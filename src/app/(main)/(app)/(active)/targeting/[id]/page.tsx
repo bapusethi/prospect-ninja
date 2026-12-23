@@ -5,6 +5,7 @@ import { CampaignForm } from "@/components/CampaignForm";
 import { DiscoverButton } from "@/components/DiscoverButton";
 import { PageHeader } from "@/components/PageHeader";
 import { requireUser } from "@/lib/session";
+import { campaignProspectLimit, getUserPlanLimits } from "@/modules/billing/plans";
 import { getCampaign } from "@/modules/campaigns/service";
 
 export default async function CampaignDetailPage({
@@ -18,6 +19,7 @@ export default async function CampaignDetailPage({
   if (!campaign) {
     notFound();
   }
+  const dailyLimit = campaignProspectLimit(campaign.dailyDiscoverLimit, await getUserPlanLimits(user.id));
 
   return (
     <>
@@ -26,7 +28,7 @@ export default async function CampaignDetailPage({
         title={campaign.name}
         description={
           campaign.description ||
-          "Edit the ICP or pull today's sample prospects (capped at 15)."
+          `Edit the ICP or pull today's sample prospects (capped at ${dailyLimit}).`
         }
         actions={
           <DiscoverButton campaignId={campaign.id}>
@@ -37,11 +39,11 @@ export default async function CampaignDetailPage({
       <Card>
         <CampaignForm
           campaignId={campaign.id}
+          dailyLimit={dailyLimit}
           initial={{
             name: campaign.name,
             description: campaign.description,
             isActive: campaign.isActive,
-            dailyDiscoverLimit: campaign.dailyDiscoverLimit,
             icp: campaign.icp,
           }}
         />

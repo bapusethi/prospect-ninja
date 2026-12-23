@@ -360,7 +360,7 @@ export function DraftQueueBoard({
           simulated ? `${simulated} recorded only (demo provider).` : "",
           failed ? `${failed} could not be sent.` : "",
           limitSkipped
-            ? `${limitSkipped} not approved: daily limit of ${data.result?.usage?.limit ?? 15} reached (resets 00:00 UTC).`
+            ? `${limitSkipped} not approved: daily limit${data.result?.usage ? ` of ${data.result.usage.limit}` : ""} reached (resets 00:00 UTC).`
             : "",
         ]
           .filter(Boolean)

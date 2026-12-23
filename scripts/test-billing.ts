@@ -705,7 +705,7 @@ async function main() {
     );
     const adminRoutes = walk(path.join(root, "src/app/api/admin/billing"), (f) => f.endsWith("route.ts"));
     check(
-      adminRoutes.length === 4 && adminRoutes.every((f) => readFileSync(f, "utf8").includes("await requireAdminApi()")),
+      adminRoutes.length === 5 && adminRoutes.every((f) => readFileSync(f, "utf8").includes("await requireAdminApi()")),
       "admin billing API is behind requireAdminApi (404 for non-admins)",
     );
 

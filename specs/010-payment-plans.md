@@ -1,6 +1,6 @@
-# 009 — Payment plans (Starter and Growth)
+# 010 — Payment plans (Starter and Growth)
 
-- **Status:** Draft
+- **Status:** Approved — part 1 of 3 built
 - **Owner:**
 - **Created:** 2026-12-22
 - **Related:** product.md §3 (INV-2, INV-5, INV-10, INV-11), §4.2 (CAMP-3), §4.3 (DISC-2, DISC-5, DISC-7), §4.6 (SEND-3, SEND-6, SEND-9), §4.13 (PAY); specs 001, 003, 006
@@ -263,10 +263,10 @@ The Billing panel on `/admin/user/{id}` MUST show the effective plan and where i
 
 **Acceptance criteria**
 
-- [ ] Given an exempt user, when an admin sets Growth, then their approval limit is 30 from 00:00 UTC, and a `plan_changed` event exists.
-- [ ] Given a paid Starter user set to Growth, then limits are Growth's from 00:00 UTC, Stripe is not called, and the panel shows the mismatch.
-- [ ] Given that user is set to **Follow Stripe**, then they are back on Starter from 00:00 UTC.
-- [ ] Given a non-admin, then the route returns 404.
+- [x] Given an exempt user, when an admin sets Growth, then their approval limit is 30 from 00:00 UTC, and a `plan_changed` event exists.
+- [x] Given a paid Starter user set to Growth, then limits are Growth's from 00:00 UTC, Stripe is not called, and the panel shows the mismatch.
+- [x] Given that user is set to **Follow Stripe**, then they are back on Starter from 00:00 UTC.
+- [x] Given a non-admin, then the route returns 404.
 
 ## 6. Invariants touched
 
@@ -280,7 +280,7 @@ The Billing panel on `/admin/user/{id}` MUST show the effective plan and where i
 
 ### Data model
 
-Migration `0019_payment_plans`:
+Each part adds its own columns. Part 1 (`0020_payment_plans`): the `UserBilling` and `Campaign` fields. Part 3: `OutreachMessage` and `InvitationUsage`.
 
 ```prisma
 model UserBilling {
@@ -400,10 +400,10 @@ Billing counts as configured (PAY-11) with the secret key, the webhook secret an
 One PR each, in this order. Growth must not go on sale before step 3 ships.
 
 1. **Plans and limits**
-   - [ ] Migration `0019_payment_plans`, `src/config/plans.ts` and its test, `getUserPlan`
-   - [ ] Approval limit (PLN-1) and prospects per campaign (PLN-7) by plan
-   - [ ] Admin override, column and filter (PLN-10)
-   - [ ] Replace hard-coded "15" in the UI
+   - [x] Migration `0020_payment_plans`, `src/config/plans.ts` and its test, `getUserPlan`
+   - [x] Approval limit (PLN-1) and prospects per campaign (PLN-7) by plan
+   - [x] Admin override, column and filter (PLN-10)
+   - [x] Replace hard-coded "15" in the UI
 2. **Stripe and the forms**
    - [ ] Checkout by plan and product mapping (PLN-3, PLN-5)
    - [ ] Sign-up choice and switching (PLN-4); plan form; emails and banner
@@ -414,7 +414,7 @@ One PR each, in this order. Growth must not go on sale before step 3 ships.
    - [ ] Background bulk send (PLN-9)
 4. **Follow-up, own spec and PR:** at most 3 active campaigns per user, on both plans
 5. **Verify and fold back** (with each PR)
-   - [ ] New `scripts/test-plans.ts`; extend `test-billing.ts`, `test-approval-limit.ts`, `test-discovery.ts`, `test-messages.ts`, `test-campaigns.ts`
+   - [ ] Part 1: `tests/plans.test.ts`. Later parts: extend `test-billing.ts`, `test-approval-limit.ts`, `test-discovery.ts`, `test-messages.ts`, `test-campaigns.ts`
    - [ ] Update `product.md` (INV-5, INV-10, INV-12, CAMP-3, DISC, SEND, PAY) and README
 
 ## 9. Open questions
@@ -436,7 +436,13 @@ Resolved (2026-12-22):
 
 ## 10. Implementation notes
 
-*(Filled in during implementation.)*
+**Part 1**
+
+- Plan logic is in `src/modules/billing/plans.ts`. Every limit check goes through `getUserPlanLimits`.
+- The plan in force at the start of the day is kept in `previousPlan`; later changes the same day don't replace it.
+- The admin list's **Plan** column and filter use the *chosen* plan (what applies from the next 00:00 UTC). The column says "from 00:00 UTC" while a change is pending.
+- `connectionRequestsPerUserPerWeek` is in the config but not enforced until part 3.
+- The campaign form no longer sends `dailyDiscoverLimit`; a missing value keeps the campaign's own cap.
 
 ## 11. Changelog
 
@@ -448,3 +454,4 @@ Resolved (2026-12-22):
 - 2026-12-23 — PLN-6 parked (Q6).
 - 2026-12-23 — PLN-7 reviewed. PLN-8: messages over a limit now wait and are sent automatically, with clear texts for each cause.
 - 2026-12-23 — PLN-8 reviewed. Relinking LinkedIn can reset the counts: accepted as a known gap.
+- 2026-12-23 — Approved. Renumbered from 009 (taken by inbox campaign tags). Part 1 built.

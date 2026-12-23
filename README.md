@@ -72,7 +72,7 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 
 ## Daily discovery
 
-- Max **15** new prospects per campaign per day (`dailyDiscoverLimit`, hard-capped).
+- Max new prospects per campaign per day comes from the user's plan: **15** on Starter, **30** on Growth (see [Plans](#plans)). A campaign's `dailyDiscoverLimit` can only lower it.
 - Duplicates skipped by LinkedIn URL and provider external ID.
 - **Deleting a prospect** (Prospects list or prospect page, or `DELETE /api/v1/prospects/{id}`) also deletes its draft. If it was discovered today, its slot goes back to today's quota so you can discover someone else. Deleted people are remembered as `discarded` and never discovered again, in any of your campaigns. Prospects already contacted (sent / invitation sent / demo recorded) can't be deleted.
 - Local: `npm run job:discover`
@@ -80,7 +80,7 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 
 ## Daily approval limit
 
-- Max **15** message approvals per user per UTC day, from the Draft Queue, the message review page or the API. Resets at 00:00 UTC.
+- Max message approvals per user per UTC day comes from the user's plan: **15** on Starter, **30** on Growth. Counts approvals from the Draft Queue, the message review page and the API. Resets at 00:00 UTC.
 - Discovery and draft generation are not limited by it.
 - Tests: `npm run test:approval-limit`. See [`specs/001-daily-approval-limit.md`](specs/001-daily-approval-limit.md).
 
@@ -117,6 +117,15 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 - **Setup:** see [`docs/stripe-setup.md`](docs/stripe-setup.md) for the Stripe dashboard, webhooks and environment variables, for both development (test mode) and production (live mode), and for starting billing for existing users.
 - Tests: `npm run test:billing` (Stripe and Unipile mocked). See [`specs/006-payment-firewall.md`](specs/006-payment-firewall.md).
 
+## Plans
+
+- Two plans, **Starter** and **Growth**. Their limits are in one file, [`src/config/plans.ts`](src/config/plans.ts): change a number there and deploy. `connectionRequestsPerUserPerDay` is also the daily approval limit; `connectionRequestsPerUserPerWeek` is not enforced yet.
+- The plan is stored in `UserBilling`: `planOverride` (set by an admin) wins over `plan`. A user with neither is on Starter.
+- Admins set it in the **Billing** panel on `/admin/user/{id}` (**Starter**, **Growth** or **Follow Stripe**). The user list has a **Plan** column and filters. It changes limits only: not access, and not what Stripe charges.
+- A plan change starts at the next 00:00 UTC.
+- Not built yet: buying Growth through Stripe, picking a plan for the free trial, and the sending limits. Don't move real users to Growth before the sending limits ship.
+- Tests: `npx vitest run tests/plans.test.ts`. See [`specs/010-payment-plans.md`](specs/010-payment-plans.md).
+
 ## Inbox campaigns
 
 - Each inbox thread shows the campaign of its matching prospect, and the inbox can be filtered by any mix of campaigns and "No campaign".
@@ -135,5 +144,5 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 - Private routes require a session.
 - Send requires `approved` status, `approvedAt`, and a body hash that still matches the approved text.
 - Any edit clears approval.
-- At most 15 approvals per user per UTC day.
+- At most 15 (Starter) or 30 (Growth) approvals per user per UTC day.
 - Demo provider cannot mark a message as `sent`.

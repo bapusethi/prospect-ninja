@@ -8,8 +8,8 @@ import { utcDateOnly } from "../src/lib/dates";
 import { fromUnknownError } from "../src/lib/http";
 import { createCampaign } from "../src/modules/campaigns/service";
 import type { CampaignInput } from "../src/modules/campaigns/schema";
+import { PLANS } from "../src/config/plans";
 import {
-  DAILY_APPROVAL_LIMIT,
   DailyApprovalLimitError,
   getApprovalUsage,
   giveBackApprovalSlot,
@@ -27,6 +27,9 @@ import {
   sendMessage,
 } from "../src/modules/outreach/service";
 import { discoverForCampaign } from "../src/modules/prospects/service";
+
+/** New users are on Starter (spec 010). */
+const DAILY_APPROVAL_LIMIT = PLANS.starter.connectionRequestsPerUserPerDay;
 
 const campaignInput = (name: string): CampaignInput => ({
   name,

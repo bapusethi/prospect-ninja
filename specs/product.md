@@ -65,12 +65,12 @@ These hold everywhere. Changing one requires its own approved spec.
 - **INV-2 Approval before send.** A message is sent only if `status = approved`, `approvedAt` is set, and `approvedBodyHash` equals the hash of the current body.
 - **INV-3 Edits revoke approval.** Any edit to a draft clears `approvedAt` and `approvedBodyHash` and returns it to review.
 - **INV-4 Demo is never real.** Demo send provider results are stored as `demo_recorded`, never `sent`. Demo AI output is labelled `DEMO OUTPUT`. Demo prospects cannot be sent through a real (Unipile) account.
-- **INV-5 Daily cap.** At most 15 new prospects per campaign per UTC day, enforced under a per-campaign advisory lock.
+- **INV-5 Daily cap.** At most 15 (Starter) or 30 (Growth) new prospects per campaign per UTC day (spec 010), enforced under a per-campaign advisory lock.
 - **INV-6 No duplicates.** A prospect is unique per user by LinkedIn URL and by (provider, external ID).
 - **INV-7 Audit trail.** Every generate / edit / approve / reject / send attempt / outcome on a message writes an audit event with a body snapshot.
 - **INV-8 Secrets stay server-side.** API keys are never sent to client components.
 - **INV-9 Facts only.** AI drafts may use only facts from the prospect profile and campaign; they must not invent achievements, mutual connections or meetings.
-- **INV-10 Daily approval cap.** A user can approve at most 15 campaign messages per UTC day, from any page or route, counted in `ApprovalUsage` and taken atomically (spec 001).
+- **INV-10 Daily approval cap.** A user can approve at most 15 (Starter) or 30 (Growth) campaign messages per UTC day (spec 010), from any page or route, counted in `ApprovalUsage` and taken atomically (spec 001).
 - **INV-11 Pay to use.** With billing enforced, after the free period the app (other than billing and settings) works only for users who are `paid` or `exempt`. The check runs on the server for every `/api/v1` route (before any approval slot is taken), every app page and every background job (spec 006).
 
 ---
@@ -90,7 +90,7 @@ These hold everywhere. Changing one requires its own approved spec.
 
 - **CAMP-1** A campaign has: name (2–120 chars), description (10–1000 chars), active flag, daily discover limit, and an ICP.
 - **CAMP-2** ICP fields: job titles, industries, locations, keywords, exclusions (each ≤ 40 items of ≤ 120 chars); company size (bucket `1-10 | 11-50 | 51-200 | 201-500 | 501+` or exact min/max, exact range wins); product/service (10–2000 chars); outreach objective (5–500); optional sender name; tone (`professional | friendly | conversational | direct`).
-- **CAMP-3** The daily discover limit is clamped to 1–15; missing or invalid values become 15.
+- **CAMP-3** The daily discover limit is the owner's plan limit (15 Starter, 30 Growth). A campaign can have its own lower cap (`dailyDiscoverLimit`, API only; null means none). Saving without the field keeps the cap (spec 010).
 - **CAMP-7** Each campaign has a minimum AI match score from 1 to 100 (default 50). Changing the description or targeting clears the saved search cursor and marks unused qualified candidates `stale` (spec 003).
 - **CAMP-4** When an AI key is configured, the system derives targeting (titles, locations, industry keywords, size range) from the description. It must only return criteria the description states or clearly implies.
 - **CAMP-5** Users can list, view, edit, pause/resume and delete their campaigns. Deleting cascades to prospects, runs and messages.
@@ -142,7 +142,7 @@ draft ──edit──▶ pending_review ──approve──▶ approved ──s
 
 - **SEND-1** One outreach message per prospect.
 - **SEND-2** Edit: allowed until processed; sets `pending_review`, clears approval (INV-3), records `edited`.
-- **SEND-3** Approve: forbidden from `rejected` ("Edit first") and processed states; sets `approvedAt` and `approvedBodyHash`. Limited to 15 approvals per user per UTC day (INV-10, spec 001); at the limit the API returns 429 `daily_approval_limit` and the message is unchanged. Approving an already-approved, unchanged message is a no-op and doesn't count.
+- **SEND-3** Approve: forbidden from `rejected` ("Edit first") and processed states; sets `approvedAt` and `approvedBodyHash`. Limited to the plan's approvals per user per UTC day, 15 or 30 (INV-10, specs 001 and 010); at the limit the API returns 429 `daily_approval_limit` and the message is unchanged. Approving an already-approved, unchanged message is a no-op and doesn't count.
 - **SEND-4** Reject: forbidden once processed.
 - **SEND-5** Send: requires INV-2. The active provider is chosen as: live Unipile account → HeyReach (if configured) → demo.
 - **SEND-6** Unipile send: if already connected, start/reuse a 1:1 chat. If not connected, send a connection request with the message as the note; the note must be ≤ 300 characters, otherwise fail with an instruction to shorten and re-approve. If a request is already pending, fail as retryable.
@@ -209,6 +209,7 @@ Spec 006. A user is billed only if they have a free period end date (`UserBillin
 - **PAY-7** Admins can **Deactivate user** (not while paid): on hold at once and the Unipile account unlinked; all-or-nothing if Unipile fails (502).
 - **PAY-8** Admins can add 7/14/30 days (from the later of the current end and now) or set the end to any date up to 365 days ahead, with a note, for one user or many (bulk action on the user list); every change is a `BillingEvent`. The admin user list shows billing state, free period end and LinkedIn linked, with filters.
 - **PAY-9** `POST /api/webhooks/stripe` (signature-verified, idempotent by event ID) is the source of truth for subscription status, `pastDueSince` and the period end. Users are matched by `client_reference_id` or the stored Stripe customer, never by email.
+- **PLN** (spec 010, part 1) Plans `starter` and `growth`, with limits in `src/config/plans.ts`. Effective plan: `UserBilling.planOverride` (admin), else `plan`, else Starter. A change starts at the next 00:00 UTC (`previousPlan`, `planChangedAt`). Admins set it from the Billing panel; each change is a `plan_changed` `BillingEvent`. The plan never grants access.
 - **PAY-10** The hourly `billing/sweep` Inngest job sends the reminder (≤ 2 days left), hold-started and grace-ending emails, each at most once, recorded as `BillingEvent`s.
 
 ---
@@ -227,7 +228,7 @@ Spec 006. A user is billed only if they have a free period end date (`UserBillin
 | Analytics | `GET /analytics` |
 | Limits | `GET /limits/approvals` (today's approvals: limit, used, remaining, resetsAt) |
 | Billing | `GET /billing` (state, free period, subscription, price), `POST /billing/checkout` (`{ url }`; 409 `already_subscribed`), `POST /billing/portal` (`{ url }`; 409 `no_customer`). These, Settings' integration routes and `GET/DELETE /integrations/unipile` work on hold; every other route returns 402 `billing_required` (PAY-6) |
-| Admin | `POST/DELETE /api/admin/impersonation` (start / stop impersonating; admins only, else 404); `GET /api/admin/billing/:userId`, `POST /api/admin/billing/:userId/free-period`, `POST /api/admin/billing/:userId/deactivate`, `POST /api/admin/billing/bulk-free-period` (spec 006) |
+| Admin | `POST/DELETE /api/admin/impersonation` (start / stop impersonating; admins only, else 404); `GET /api/admin/billing/:userId`, `POST /api/admin/billing/:userId/free-period`, `POST /api/admin/billing/:userId/plan` (`{ plan: starter \| growth \| null, note? }`), `POST /api/admin/billing/:userId/deactivate`, `POST /api/admin/billing/bulk-free-period` (spec 006) |
 | Public | `POST /register`, `POST /password-reset/request` (always 202), `POST /password-reset/confirm`, `POST /api/webhooks/unipile`, `POST /api/webhooks/stripe` (Stripe signature), `GET/POST /api/jobs/discover` (cron secret), `/api/inngest` (Inngest signing key) |
 
 Errors are JSON `{ error: string }` with an HTTP status.

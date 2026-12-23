@@ -15,6 +15,7 @@ import {
 } from "@/components/ProspectSelection";
 import { formatDateShort } from "@/lib/dates";
 import { requireUser } from "@/lib/session";
+import { getUserPlanLimits } from "@/modules/billing/plans";
 import { listCampaigns } from "@/modules/campaigns/service";
 import { GENERATION_STATUS, MESSAGE_STATUS, isContactedStatus } from "@/modules/outreach/constants";
 import { listProspects } from "@/modules/prospects/service";
@@ -80,13 +81,14 @@ export default async function ProspectsPage({
   const user = await requireUser();
   const params = await searchParams;
   const page = params.page ? Number(params.page) : 1;
-  const [campaigns, listed] = await Promise.all([
+  const [campaigns, listed, { prospectsPerCampaignPerDay }] = await Promise.all([
     listCampaigns(user.id),
     listProspects(user.id, {
       campaignId: params.campaignId,
       q: params.q,
       page,
     }),
+    getUserPlanLimits(user.id),
   ]);
   const deletableIds = listed.prospects
     .filter((prospect) => !isContactedStatus(prospect.messages[0]?.status))
@@ -97,7 +99,7 @@ export default async function ProspectsPage({
       <PageHeader
         kicker="Discovery"
         title="Prospects"
-        description="Up to 15 new prospects per campaign per day. Delete a prospect you don't want to free its slot and discover another today."
+        description={`Up to ${prospectsPerCampaignPerDay} new prospects per campaign per day. Delete a prospect you don't want to free its slot and discover another today.`}
       />
       <Card>
         <ProspectDiscoveryBar

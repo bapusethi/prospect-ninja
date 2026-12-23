@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/PageHeader";
 import tableStyles from "@/components/CampaignTable.module.css";
 import { formatDateShort } from "@/lib/dates";
 import { requireUser } from "@/lib/session";
+import { getUserPlanLimits } from "@/modules/billing/plans";
 import { listCampaigns } from "@/modules/campaigns/service";
 
 export default async function TargetingPage({
@@ -19,14 +20,17 @@ export default async function TargetingPage({
 }) {
   const user = await requireUser();
   const params = await searchParams;
-  const campaigns = await listCampaigns(user.id);
+  const [campaigns, { prospectsPerCampaignPerDay }] = await Promise.all([
+    listCampaigns(user.id),
+    getUserPlanLimits(user.id),
+  ]);
 
   return (
     <>
       <PageHeader
         kicker="ICP"
         title="Campaigns"
-        description="Each active campaign can discover up to 15 relevant prospects per day."
+        description={`Each active campaign can discover up to ${prospectsPerCampaignPerDay} relevant prospects per day.`}
         actions={
           <Link href="/targeting/new">
             <Button>
@@ -45,7 +49,7 @@ export default async function TargetingPage({
           <EmptyState
             icon={<IconMegaphone size={22} />}
             title="No campaigns yet"
-            description="Create an Ideal Customer Profile to start discovering 15 prospects per day."
+            description={`Create an Ideal Customer Profile to start discovering up to ${prospectsPerCampaignPerDay} prospects per day.`}
             action={
               <Link href="/targeting/new">
                 <Button>Create campaign</Button>
