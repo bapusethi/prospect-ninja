@@ -155,7 +155,9 @@ The hold screen (PAY-5) and `/billing` MUST show a **plan form** to any user who
 - [ ] Given a user who abandons Checkout, then their plan and state are unchanged.
 - [ ] Given `POST /billing/checkout` without a plan, then 400 and no Stripe call.
 
-### PLN-6 — Changing plan while paying
+### PLN-6 — Changing plan while paying (parked)
+
+> **Parked on 2026-12-23: not agreed, not to be built yet.** The text below is the proposal so far. Until it is settled, plan switching stays **off** in the Stripe Customer Portal, and a paying user who wants another plan asks us: we change the subscription in the Stripe dashboard, and PLN-3 updates their plan.
 
 A `paid` user changes plan in the **Stripe Customer Portal** (**Manage billing**), like cancelling today. Portal settings:
 
@@ -376,7 +378,7 @@ One PR each, in this order. Growth must not go on sale before step 3 ships.
 2. **Stripe and the forms**
    - [ ] Checkout by plan and product mapping (PLN-3, PLN-5)
    - [ ] Sign-up choice and switching (PLN-4); plan form; emails and banner
-   - [ ] `docs/stripe-setup.md`: Growth product and price, `STRIPE_PRICE_ID_GROWTH`, portal plan switching; try a downgrade while `trialing` (PLN-6)
+   - [ ] `docs/stripe-setup.md`: Growth product and price, `STRIPE_PRICE_ID_GROWTH`; portal plan switching stays off (PLN-6 is parked)
 3. **Sending**
    - [ ] `InvitationUsage`, limits and block (PLN-8)
    - [ ] Background bulk send (PLN-9)
@@ -386,6 +388,10 @@ One PR each, in this order. Growth must not go on sale before step 3 ships.
    - [ ] Update `product.md` (INV-5, INV-10, INV-12, CAMP-3, DISC, SEND, PAY) and README
 
 ## 9. Open questions
+
+Open:
+
+- **Q6. How does a paying user change plan?** PLN-6 is parked. To settle: when an upgrade starts, Stripe's portal or our own page, when a downgrade starts, and what happens if an upgrade payment fails.
 
 Open, with a proposal that stands unless changed:
 
@@ -409,3 +415,4 @@ Resolved (2026-12-22):
 - 2026-12-23 — PLN-1 review: limit keys renamed to `connectionRequestsPerUserPerDay` / `PerWeek`; plan changes take effect at the next 00:00 UTC instead of at once.
 - 2026-12-23 — Weekly connection request limit set to 200 (was 150) on both plans.
 - 2026-12-23 — PLN-2 to PLN-5 reviewed. Added: a plan paid for to end a hold applies at once.
+- 2026-12-23 — PLN-6 parked (Q6).
