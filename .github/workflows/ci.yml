@@ -77,3 +77,55 @@ jobs:
       # password reset, system prompts and billing.
       - name: Vitest
         run: npm test
+
+  e2e:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: outreach
+          POSTGRES_PASSWORD: outreach
+          POSTGRES_DB: outreach
+          TZ: UTC
+          PGTZ: UTC
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U outreach"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Throwaway database. playwright.config.ts sets the rest of the app's
+      # settings (demo providers, no real keys) when it starts the server.
+      DATABASE_URL: postgresql://outreach:outreach@localhost:5432/outreach?schema=public
+      DIRECT_URL: postgresql://outreach:outreach@localhost:5432/outreach?schema=public
+      AUTH_SECRET: ci-test-secret-not-used-in-production
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+      - name: Build
+        run: npm run build
+      - name: Playwright
+        run: npm run test:e2e
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
