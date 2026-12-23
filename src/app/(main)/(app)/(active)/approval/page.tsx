@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { EmptyState } from "@/components/EmptyState";
 import { IconClipboardCheck } from "@/components/icons";
+import { MessageStatusBadge } from "@/components/MessageStatusBadge";
 import { PageHeader } from "@/components/PageHeader";
 import { requireUser } from "@/lib/session";
 import { listApprovalQueue } from "@/modules/outreach/service";
@@ -57,7 +57,7 @@ export default async function ApprovalPage() {
                 </div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <Badge status={message.status} />
+                <MessageStatusBadge message={message} />
                 <Link href={`/approval/${message.id}`}>
                   <Button variant="secondary">Review</Button>
                 </Link>

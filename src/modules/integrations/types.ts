@@ -1,4 +1,5 @@
 import type { Icp } from "@/modules/campaigns/schema";
+import type { SendWait } from "@/modules/limits/invitations";
 
 export type LinkedInProviderId = "demo" | "heyreach" | "unipile";
 
@@ -26,6 +27,8 @@ export type SendResult = {
   needsReconnect?: boolean;
   /** Nothing was sent and the user can fix it (e.g. shorten the note) and retry. */
   retryable?: boolean;
+  /** Nothing was sent: a connection request limit is reached (spec 010, PLN-8). */
+  wait?: SendWait;
   error?: string;
 };
 
@@ -34,6 +37,8 @@ export type SendInput = {
   body: string;
   /** Cached LinkedIn member id, when a previous send resolved it. */
   linkedinProviderId?: string | null;
+  /** When the message was approved: waiting messages approved earlier go first (PLN-8). */
+  approvedAt?: Date | null;
 };
 
 export interface LinkedInProvider {

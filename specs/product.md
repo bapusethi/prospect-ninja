@@ -50,7 +50,7 @@ A separate, lighter **Leads CRM** lets users manage their own lead list (manual 
 | AI | Vercel AI SDK (OpenAI or Anthropic), legacy OpenAI SDK, or local demo templates |
 | Discovery | LinkedIn Classic people search via the user's Unipile account, scored by the AI provider; or demo catalog |
 | LinkedIn send / inbox | Unipile (linked account, webhooks), HeyReach (stub), or demo |
-| Background jobs | Inngest (cron fan-out, discovery passes, per-prospect draft generation) |
+| Background jobs | Inngest (cron fan-out, discovery passes, per-prospect draft generation, background sends) |
 | Hosting | Vercel + Supabase Postgres |
 
 Code layout: business logic in `src/modules/<domain>/service.ts`; HTTP in `src/app/api/v1/**`; pages in `src/app/(main)/(app)/**` (all but `/billing` and `/settings` in the `(active)` group); jobs in `src/inngest/**` and `src/jobs/**`.
@@ -72,6 +72,7 @@ These hold everywhere. Changing one requires its own approved spec.
 - **INV-9 Facts only.** AI drafts may use only facts from the prospect profile and campaign; they must not invent achievements, mutual connections or meetings.
 - **INV-10 Daily approval cap.** A user can approve at most 15 (Starter) or 30 (Growth) campaign messages per UTC day (spec 010), from any page or route, counted in `ApprovalUsage` and taken atomically (spec 001).
 - **INV-11 Pay to use.** With billing enforced, after the free period the app (other than billing and settings) works only for users who are `paid` or `exempt`. The check runs on the server for every `/api/v1` route (before any approval slot is taken), every app page and every background job (spec 006).
+- **INV-12 Connection request cap.** The app sends at most 15 (Starter) or 30 (Growth) connection requests per linked LinkedIn account per UTC day, and at most 200 in any 7 UTC days, counted in `InvitationUsage` and taken atomically just before each request (spec 010). Chats with existing connections don't count.
 
 ---
 
@@ -141,16 +142,17 @@ draft ──edit──▶ pending_review ──approve──▶ approved ──s
 ```
 
 - **SEND-1** One outreach message per prospect.
-- **SEND-2** Edit: allowed until processed; sets `pending_review`, clears approval (INV-3), records `edited`.
+- **SEND-2** Edit: allowed until processed; sets `pending_review`, clears approval (INV-3), records `edited`. Takes the message out of the send queue and off the waiting list (SEND-12). Refused while the message is being sent.
 - **SEND-3** Approve: forbidden from `rejected` ("Edit first") and processed states; sets `approvedAt` and `approvedBodyHash`. Limited to the plan's approvals per user per UTC day, 15 or 30 (INV-10, specs 001 and 010); at the limit the API returns 429 `daily_approval_limit` and the message is unchanged. Approving an already-approved, unchanged message is a no-op and doesn't count.
 - **SEND-4** Reject: forbidden once processed.
 - **SEND-5** Send: requires INV-2. The active provider is chosen as: live Unipile account → HeyReach (if configured) → demo.
-- **SEND-6** Unipile send: if already connected, start/reuse a 1:1 chat. If not connected, send a connection request with the message as the note; the note must be ≤ 300 characters, otherwise fail with an instruction to shorten and re-approve. If a request is already pending, fail as retryable.
+- **SEND-6** Unipile send: if already connected, start/reuse a 1:1 chat. If not connected, send a connection request with the message as the note; the note must be ≤ 300 characters, otherwise fail with an instruction to shorten and re-approve. If a request is already pending, fail as retryable. Connection requests are limited (INV-12).
 - **SEND-7** Outcomes: success → `sent` or `invitation_sent` with `sentAt` and provider message ID; demo → `demo_recorded` ("Not sent — demo provider"); error → `failed` with the error in the audit log. Expired Unipile sessions mark the connection as needing reconnect.
 - **SEND-8** Draft queue (`/drafts`) shows `draft`, `pending_review` and `approved` messages, optionally per campaign, with a count badge in the nav.
-- **SEND-9** Approve & send in bulk: all queued drafts, or only selected IDs; one at a time, 1.5 s apart; already-approved items are re-sent; returns sent / simulated / failed with per-item errors. Past the daily approval limit, unapproved items are left untouched and reported as `limitSkipped`; already-approved items are still retried.
+- **SEND-9** Approve & send in bulk: all queued drafts, or only selected IDs; approved in the request, then sent by the `outreach/send.requested` job one at a time, 20–60 s apart (random), each through SEND-5; already-approved items are re-sent; returns queued / waiting / failed with per-item errors. If the queue can't be reached they stay `approved` and are reported as `notQueued`. Without a linked LinkedIn account the simulated sends are recorded in the request. Past the daily approval limit, unapproved items are left untouched and reported as `limitSkipped`; already-approved items are still retried.
 - **SEND-10** Mark as sent: an approved message can be recorded as sent manually (sent outside the app), audited as `marked_sent`.
 - **SEND-11** History (`/history`) lists `sent`, `invitation_sent`, `demo_recorded` and `failed` messages.
+- **SEND-12** Waiting list (spec 010, PLN-8): when a connection request limit is reached, or LinkedIn (403 `usage_limit_reached`) or Unipile (429) refuses more, the message stays `approved`, shows **Waiting to send** with the reason and time, and is sent by the hourly `outreach/resume-waiting` job, oldest approval first. A refusal stops the account's requests for as long as Unipile asks, else 24 hours. After 7 days of refusals the app stops trying and asks the user to send. On hold, or when LinkedIn is disconnected, waiting messages go back to the user.
 
 ### 4.7 LinkedIn connection (Unipile) — `LINK`
 
@@ -226,7 +228,7 @@ Spec 006. A user is billed only if they have a free period end date (`UserBillin
 | Leads | `GET/POST /leads`, `GET/PUT/PATCH/DELETE /leads/:id`, `POST /leads/bulk-delete`, `POST /leads/import`, `GET /leads/export`, `GET /leads/stats`, `GET/POST /leads/:id/outreach` |
 | Lead outreach | `GET/POST /lead-outreach`, `GET/PATCH /lead-outreach/:id`, `POST /lead-outreach/:id/{generate,approve,reject,mark-sent,mark-replied}` |
 | Analytics | `GET /analytics` |
-| Limits | `GET /limits/approvals` (today's approvals: limit, used, remaining, resetsAt) |
+| Limits | `GET /limits/approvals` (today's approvals: limit, used, remaining, resetsAt), `GET /limits/invitations` (connection requests today and in the last 7 days, nextSendAt) |
 | Billing | `GET /billing` (state, free period, subscription, plan, plans on sale, price), `POST /billing/plan` (`{ plan }`, free period only; 409 `plan_change_not_allowed`), `POST /billing/checkout` (`{ plan }` → `{ url }`; 400 `invalid_plan`; 409 `already_subscribed`), `POST /billing/portal` (`{ url }`; 409 `no_customer`). These, Settings' integration routes and `GET/DELETE /integrations/unipile` work on hold; every other route returns 402 `billing_required` (PAY-6) |
 | Admin | `POST/DELETE /api/admin/impersonation` (start / stop impersonating; admins only, else 404); `GET /api/admin/billing/:userId`, `POST /api/admin/billing/:userId/free-period`, `POST /api/admin/billing/:userId/plan` (`{ plan: starter \| growth \| null, note? }`), `POST /api/admin/billing/:userId/deactivate`, `POST /api/admin/billing/bulk-free-period` (spec 006) |
 | Public | `POST /register`, `POST /password-reset/request` (always 202), `POST /password-reset/confirm`, `POST /api/webhooks/unipile`, `POST /api/webhooks/stripe` (Stripe signature), `GET/POST /api/jobs/discover` (cron secret), `/api/inngest` (Inngest signing key) |
@@ -237,7 +239,7 @@ Errors are JSON `{ error: string }` with an HTTP status.
 
 ## 6. Data model
 
-See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `InboxThreadCampaign` (campaign filled in for inbox threads that match no prospect, spec 009), `Lead`, `LeadOutreach`, `LeadOutreachEvent`, `ApprovalUsage` (approvals per user per UTC day), `SystemPromptVersion` and `ActiveSystemPrompt` (versioned AI prompts, spec 004), `PasswordResetToken` (hashed reset links, spec 005), `UserBilling` (free period end and Stripe subscription, one row per user) and `BillingEvent` (admin billing changes, emails sent, processed Stripe events), spec 006. `User.sessionVersion` invalidates older sessions after a password reset. All user-owned rows cascade on user delete; webhook events do not.
+See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `InboxThreadCampaign` (campaign filled in for inbox threads that match no prospect, spec 009), `Lead`, `LeadOutreach`, `LeadOutreachEvent`, `ApprovalUsage` (approvals per user per UTC day), `InvitationUsage` (connection requests per LinkedIn account per UTC day, and any block, spec 010), `SystemPromptVersion` and `ActiveSystemPrompt` (versioned AI prompts, spec 004), `PasswordResetToken` (hashed reset links, spec 005), `UserBilling` (free period end and Stripe subscription, one row per user) and `BillingEvent` (admin billing changes, emails sent, processed Stripe events), spec 006. `User.sessionVersion` invalidates older sessions after a password reset. All user-owned rows cascade on user delete; webhook events do not.
 
 ---
 
@@ -246,7 +248,7 @@ See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `Disc
 - **NFR-1 Security.** INV-1 and INV-8; bcrypt passwords; HMAC webhook verification; signed link state; cron and Inngest endpoints authenticated by secret/signing key.
 - **NFR-2 Cost control.** Paid discovery is skipped when the quota is used up (DISC-2); requests are sized to need (DISC-3).
 - **NFR-3 Resilience.** Background jobs retry 3×; failure to enqueue never loses saved data (DISC-8); failed sends are retryable.
-- **NFR-4 Provider politeness.** Bulk sends throttled 1.5 s; OpenAI bulk generation throttled 350 ms.
+- **NFR-4 Provider politeness.** Bulk sends 20–60 s apart, at random; OpenAI bulk generation throttled 350 ms.
 - **NFR-5 Configuration.** Runs with only `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET` (all integrations fall back to demo). See README for the full env table.
 - **NFR-6 Known limitation.** Rate limits are in-memory per instance, so they are not shared across serverless instances. Exception: the per-account password reset limit counts database rows (spec 005, PWR-8).
 

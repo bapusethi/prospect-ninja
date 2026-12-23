@@ -24,7 +24,7 @@ export type PlanLimits = {
   name: string;
   prospectsPerCampaignPerDay: number;
   connectionRequestsPerUserPerDay: number;
-  /** Not enforced yet: it ships with the sending limits (PLN-8). */
+  /** Any 7 UTC days in a row (PLN-8). */
   connectionRequestsPerUserPerWeek: number;
 };
 

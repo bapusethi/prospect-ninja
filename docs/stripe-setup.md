@@ -16,7 +16,7 @@ How to set up Stripe and the billing environment variables for **development** (
 | --- | --- | --- | --- |
 | `STRIPE_SECRET_KEY` | For billing | Test key, `sk_test_…` | Live key, `sk_live_…` |
 | `STRIPE_PRICE_ID` | For billing | The Starter price in test mode, `price_…` | The Starter price in live mode, `price_…` (a different ID) |
-| `STRIPE_PRICE_ID_GROWTH` | No | The Growth price in test mode, `price_…` | The Growth price in live mode. **Leave it unset until spec 010 part 3 (sending limits) is live.** Without it, Growth isn't offered |
+| `STRIPE_PRICE_ID_GROWTH` | No | The Growth price in test mode, `price_…` | The Growth price in live mode. Without it, Growth isn't offered |
 | `STRIPE_WEBHOOK_SECRET` | For billing | Printed by `stripe listen`, `whsec_…` | Signing secret of the production webhook endpoint, `whsec_…` |
 | `BILLING_ENFORCED` | No (default `false`) | `true` to test new sign-ups being billed | `true` once you're ready to bill new sign-ups |
 | `FREE_PERIOD_DAYS` | No (default `7`) | Leave unset | Leave unset |
@@ -140,7 +140,7 @@ In the Vercel project, under **Settings → Environment Variables**, environment
 | --- | --- |
 | `STRIPE_SECRET_KEY` | `sk_live_…` |
 | `STRIPE_PRICE_ID` | the live Starter `price_…` |
-| `STRIPE_PRICE_ID_GROWTH` | the live Growth `price_…`, once the sending limits are live |
+| `STRIPE_PRICE_ID_GROWTH` | the live Growth `price_…` |
 | `STRIPE_WEBHOOK_SECRET` | the endpoint's signing secret, `whsec_…` |
 | `BILLING_ENFORCED` | `true` |
 

@@ -4,10 +4,12 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/Button";
 import {
+  CardSendNote,
   type DraftCardData,
   post,
   ProspectCardHeader,
 } from "@/components/DraftQueue";
+import type { RequestLimitNumbers } from "@/components/SendStateNote";
 import { IconCheck, IconSend } from "@/components/icons";
 import { MESSAGE_STATUS } from "@/modules/outreach/constants";
 import styles from "./DraftQueue.module.css";
@@ -15,14 +17,17 @@ import styles from "./DraftQueue.module.css";
 export function SendCard({
   draft,
   linkedinLive,
+  limits,
 }: {
   draft: DraftCardData;
   linkedinLive: boolean;
+  limits: RequestLimitNumbers;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState<null | "send" | "mark" | "copy">(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const sending = draft.sendState === "sending";
   const length = Array.from(draft.body).length;
 
   async function run(kind: "send" | "mark", path: string) {
@@ -34,6 +39,10 @@ export function SendCard({
         window.alert("Not sent — demo provider. The attempt was recorded only.");
       }
       router.refresh();
+      // Still here, waiting for a limit: the card stays, so unlock it.
+      if (data.message?.status === MESSAGE_STATUS.approved) {
+        setPending(null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed.");
       setPending(null);
@@ -69,10 +78,10 @@ export function SendCard({
       />
 
       <div className={styles.footer}>
-        <Button type="button" onClick={send} disabled={pending !== null}>
+        <Button type="button" onClick={send} disabled={pending !== null || sending || draft.sendState === "waiting"}>
           <span className={styles.iconBtn}>
             <IconSend size={15} />
-            {pending === "send"
+            {pending === "send" || sending
               ? "Sending…"
               : linkedinLive
                 ? "Send on LinkedIn"
@@ -86,7 +95,7 @@ export function SendCard({
           type="button"
           variant="secondary"
           onClick={() => run("mark", `/api/v1/messages/${draft.id}/mark-sent`)}
-          disabled={pending !== null}
+          disabled={pending !== null || sending}
           title="Record that you sent this yourself, outside Prospect Ninja"
         >
           <span className={styles.iconBtn}>
@@ -101,7 +110,7 @@ export function SendCard({
           {length}/300
         </span>
       </div>
-      {error ? <p className={styles.error}>{error}</p> : null}
+      {error ? <p className={styles.error}>{error}</p> : <CardSendNote draft={draft} limits={limits} />}
     </article>
   );
 }

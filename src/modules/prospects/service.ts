@@ -112,6 +112,10 @@ export async function listProspects(
           select: {
             id: true,
             status: true,
+            sendQueuedAt: true,
+            sendStartedAt: true,
+            sendAfter: true,
+            sendWaitReason: true,
             generationStatus: true,
             aiProvider: true,
             body: true,

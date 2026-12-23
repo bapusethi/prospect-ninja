@@ -6,12 +6,16 @@ import { Card } from "@/components/Card";
 import { DraftQueueBoard } from "@/components/DraftQueue";
 import { EmptyState } from "@/components/EmptyState";
 import { IconListChecks } from "@/components/icons";
+import { InvitationUsage } from "@/components/InvitationUsage";
 import { PageHeader } from "@/components/PageHeader";
+import { RefreshWhileSending } from "@/components/SendStateNote";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { getLinkedInConnection } from "@/modules/integrations/service";
 import { getApprovalUsage } from "@/modules/limits/approvals";
-import { listDraftQueue } from "@/modules/outreach/service";
+import { getInvitationUsage } from "@/modules/limits/invitations";
+import { sendState } from "@/modules/limits/invitationText";
+import { listDraftQueue, sendProblem } from "@/modules/outreach/service";
 
 export default async function DraftQueuePage({
   searchParams,
@@ -20,7 +24,7 @@ export default async function DraftQueuePage({
 }) {
   const user = await requireUser();
   const { campaignId } = await searchParams;
-  const [drafts, campaigns, linkedin, approvalUsage] = await Promise.all([
+  const [drafts, campaigns, linkedin, approvalUsage, invitationUsage] = await Promise.all([
     listDraftQueue(user.id, campaignId || undefined),
     prisma.campaign.findMany({
       where: { userId: user.id },
@@ -29,6 +33,7 @@ export default async function DraftQueuePage({
     }),
     getLinkedInConnection(user.id),
     getApprovalUsage(user.id),
+    getInvitationUsage(user.id),
   ]);
 
   return (
@@ -36,7 +41,7 @@ export default async function DraftQueuePage({
       <PageHeader
         kicker="Make every word count"
         title="Draft queue"
-        description="Review, refine, and approve your personal outreach. Approving sends the message on LinkedIn straight away."
+        description="Review, refine, and approve your personal outreach. Approving one sends it on LinkedIn straight away; approving several sends them one at a time in the background."
       />
 
       {!linkedin.live ? (
@@ -47,10 +52,13 @@ export default async function DraftQueuePage({
       ) : null}
 
       <ApprovalUsage usage={approvalUsage} />
+      {linkedin.live ? <InvitationUsage usage={invitationUsage} /> : null}
+      <RefreshWhileSending active={drafts.some((draft) => draft.sendQueuedAt !== null)} />
 
       <DraftQueueBoard
         campaigns={campaigns}
         approvalsLeft={approvalUsage.remaining}
+        limits={{ perDay: invitationUsage.day.limit, perWeek: invitationUsage.week.limit }}
         campaignId={campaignId || undefined}
         drafts={drafts.map((draft) => ({
           // Remount when the stored body changes (e.g. after regenerate).
@@ -66,6 +74,10 @@ export default async function DraftQueuePage({
           linkedinUrl: draft.prospect.linkedinUrl,
           campaignName: draft.campaign.name,
           isDemo: draft.prospect.isDemo,
+          sendState: sendState(draft),
+          sendAfter: draft.sendAfter?.toISOString() ?? null,
+          sendWaitReason: draft.sendWaitReason,
+          problem: sendProblem(draft),
         }))}
       />
 

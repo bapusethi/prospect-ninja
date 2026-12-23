@@ -120,15 +120,16 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 
 ## Plans
 
-- Two plans, **Starter** and **Growth**. Their limits are in one file, [`src/config/plans.ts`](src/config/plans.ts): change a number there and deploy. `connectionRequestsPerUserPerDay` is also the daily approval limit; `connectionRequestsPerUserPerWeek` is not enforced yet.
+- Two plans, **Starter** and **Growth**. Their limits are in one file, [`src/config/plans.ts`](src/config/plans.ts): change a number there and deploy. `connectionRequestsPerUserPerDay` is also the daily approval limit; `connectionRequestsPerUserPerWeek` covers any 7 UTC days in a row.
 - The plan is stored in `UserBilling`: `planOverride` (set by an admin) wins over `plan`. A user with neither is on Starter.
 - Admins set it in the **Billing** panel on `/admin/user/{id}` (**Starter**, **Growth** or **Follow Stripe**). The user list has a **Plan** column and filters. It changes limits only: not access, and not what Stripe charges.
 - A plan change starts at the next 00:00 UTC.
 - New sign-ups pick the plan to try free, and can switch on `/billing` during the free period without a card. When it ends, the hold screen shows both plans with prices read from Stripe.
 - The **Stripe product** a user subscribes to sets their plan, by webhook. When that payment ends a hold, the new limits start at once.
 - A paying user can't change plan themselves yet: change their subscription in the Stripe dashboard, and the app follows.
-- **Leave `STRIPE_PRICE_ID_GROWTH` empty in production until the sending limits ship** (spec 010, part 3). Until then Growth isn't offered.
-- Tests: `npx vitest run tests/plans.test.ts tests/plan-billing.test.ts`. See [`specs/010-payment-plans.md`](specs/010-payment-plans.md).
+- Growth is offered once `STRIPE_PRICE_ID_GROWTH` is set.
+- **Sending:** at a connection request limit, or when LinkedIn refuses more, an approved message shows **Waiting to send** and goes out by itself later, oldest approval first. Bulk sends run in the background, 20–60 seconds apart. Both need Inngest (`outreach/send.requested`, and `outreach/resume-waiting` every hour); after deploying, check that both functions are listed in the Inngest dashboard.
+- Tests: `npx vitest run tests/plans.test.ts tests/plan-billing.test.ts tests/sending-limits.test.ts`. See [`specs/010-payment-plans.md`](specs/010-payment-plans.md).
 
 ## Inbox campaigns
 

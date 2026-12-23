@@ -12,6 +12,8 @@ import {
   IconSend,
   IconSkipForward,
 } from "@/components/icons";
+import { type RequestLimitNumbers, SendStateNote } from "@/components/SendStateNote";
+import { SEND_STATE_LABEL, type SendState } from "@/modules/limits/invitationText";
 import { MESSAGE_STATUS } from "@/modules/outreach/constants";
 import styles from "./DraftQueue.module.css";
 
@@ -28,7 +30,34 @@ export type DraftCardData = {
   linkedinUrl: string;
   campaignName: string;
   isDemo: boolean;
+  /** Where an approved message is on its way out (spec 010). */
+  sendState: SendState;
+  sendAfter: string | null;
+  sendWaitReason: string | null;
+  /** Why the last send since it was approved didn't go through. */
+  problem: string | null;
 };
+
+/** Why an approved card is still here: waiting for a limit, given up, or a failed send. */
+export function CardSendNote({ draft, limits }: { draft: DraftCardData; limits: RequestLimitNumbers }) {
+  if (draft.sendState === "waiting") {
+    return (
+      <p className={styles.note}>
+        <SendStateNote reason={draft.sendWaitReason} sendAfter={draft.sendAfter} limits={limits} />
+      </p>
+    );
+  }
+  if (draft.sendState === "gave_up") {
+    return (
+      <p className={styles.error}>
+        <SendStateNote reason={draft.sendWaitReason} sendAfter={null} limits={limits} />
+      </p>
+    );
+  }
+  return draft.sendState === null && draft.problem ? (
+    <p className={styles.error}>Last try didn&apos;t go through: {draft.problem}</p>
+  ) : null;
+}
 
 function initials(name: string) {
   return name
@@ -88,7 +117,11 @@ export function ProspectCardHeader({
           {draft.campaignName} · LinkedIn
           {draft.isDemo ? " · Demo data" : ""}
         </span>
-        <Badge status={draft.status} />
+        {draft.sendState === "sending" || draft.sendState === "waiting" ? (
+          <Badge status={draft.sendState}>{SEND_STATE_LABEL[draft.sendState]}</Badge>
+        ) : (
+          <Badge status={draft.status} />
+        )}
       </div>
     </>
   );
@@ -100,8 +133,10 @@ export function DraftCard({
   onToggleSelected,
   disabled = false,
   approvalLimitReached = false,
+  limits,
 }: {
   draft: DraftCardData;
+  limits: RequestLimitNumbers;
   selected: boolean;
   onToggleSelected: () => void;
   /** Locks the card while a bulk send is running. */
@@ -133,6 +168,9 @@ export function DraftCard({
   // Approved but still here means an earlier send didn't go through.
   const alreadyApproved = draft.status === MESSAGE_STATUS.approved && !dirty;
   const approveBlocked = approvalLimitReached && !alreadyApproved;
+  // The app sends it by itself; editing it takes it out of the queue.
+  const onItsWay =
+    !dirty && (draft.sendState === "sending" || draft.sendState === "waiting") ? draft.sendState : null;
 
   function approve() {
     void run("approve", async () => {
@@ -156,11 +194,13 @@ export function DraftCard({
   const approveLabel =
     pending === "approve"
       ? "Approving…"
-      : alreadyApproved
-        ? "Retry"
-        : dirty
-          ? "Save & approve"
-          : "Approve";
+      : onItsWay
+        ? SEND_STATE_LABEL[onItsWay]
+        : alreadyApproved
+          ? "Retry"
+          : dirty
+            ? "Save & approve"
+            : "Approve";
 
   function regenerate() {
     if (dirty && !window.confirm("Discard your unsaved edits and regenerate?")) {
@@ -190,7 +230,7 @@ export function DraftCard({
             className={styles.check}
             checked={selected}
             onChange={onToggleSelected}
-            disabled={busy}
+            disabled={busy || onItsWay !== null}
             aria-label={`Select message for ${draft.prospectName}`}
           />
         }
@@ -208,7 +248,7 @@ export function DraftCard({
         <Button
           type="button"
           onClick={approve}
-          disabled={busy || approveBlocked}
+          disabled={busy || approveBlocked || onItsWay !== null}
           title={
             approveBlocked
               ? "Daily approval limit reached. Approving resumes at 00:00 UTC."
@@ -248,7 +288,7 @@ export function DraftCard({
           {length}/{INVITATION_NOTE_LIMIT}
         </span>
       </div>
-      {error ? <p className={styles.error}>{error}</p> : null}
+      {error ? <p className={styles.error}>{error}</p> : <CardSendNote draft={draft} limits={limits} />}
     </article>
   );
 }
@@ -293,22 +333,28 @@ export function DraftQueueBoard({
   campaigns,
   campaignId,
   approvalsLeft,
+  limits,
 }: {
   drafts: Array<DraftCardData & { key: string }>;
   campaigns: Array<{ id: string; name: string }>;
   campaignId?: string;
   /** Approvals left today (spec 001). */
   approvalsLeft: number;
+  /** Connection request limits, for the texts. */
+  limits: RequestLimitNumbers;
 }) {
   const router = useRouter();
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [linkToSend, setLinkToSend] = useState(false);
 
   // Drop ids that left the queue (sent, skipped, filtered out) after a refresh.
-  const selected = drafts.filter((draft) => picked.has(draft.id)).map((d) => d.id);
-  const allSelected = drafts.length > 0 && selected.length === drafts.length;
-  const count = selected.length || drafts.length;
+  // Messages the app is already sending, or will send, need nothing from the user.
+  const open = drafts.filter((draft) => draft.sendState !== "sending" && draft.sendState !== "waiting");
+  const selected = open.filter((draft) => picked.has(draft.id)).map((d) => d.id);
+  const allSelected = open.length > 0 && selected.length === open.length;
+  const count = selected.length || open.length;
 
   function toggle(id: string) {
     setPicked((prev) => {
@@ -323,7 +369,7 @@ export function DraftQueueBoard({
   }
 
   function toggleAll() {
-    setPicked(allSelected ? new Set() : new Set(drafts.map((draft) => draft.id)));
+    setPicked(allSelected ? new Set() : new Set(open.map((draft) => draft.id)));
   }
 
   async function sendBulk() {
@@ -337,12 +383,16 @@ export function DraftQueueBoard({
     }
     setPending(true);
     setNote(null);
+    setLinkToSend(false);
     try {
       const data = (await post("/api/v1/messages/approve-all", "POST", {
         campaignId,
         ...(selected.length ? { ids: selected } : {}),
       })) as {
         result?: {
+          queued?: number;
+          waiting?: number;
+          notQueued?: number;
           sent: number;
           simulated: number;
           failed: unknown[];
@@ -350,13 +400,23 @@ export function DraftQueueBoard({
           usage?: { limit: number };
         };
       };
+      const queued = data.result?.queued ?? 0;
+      const waiting = data.result?.waiting ?? 0;
+      const notQueued = data.result?.notQueued ?? 0;
       const sent = data.result?.sent ?? 0;
       const simulated = data.result?.simulated ?? 0;
       const failed = data.result?.failed.length ?? 0;
       const limitSkipped = data.result?.limitSkipped ?? 0;
+      setLinkToSend(notQueued > 0);
       setNote(
         [
-          `Sent ${sent}.`,
+          queued || waiting
+            ? `${queued} sending${waiting ? `, ${waiting} waiting for your LinkedIn limit` : ""}. They go out one at a time in the background, so you can leave this page.`
+            : "",
+          notQueued
+            ? `${notQueued} approved but not sent: background sending isn't available right now. Send them from the Send page.`
+            : "",
+          sent || !(queued || waiting || notQueued || simulated || failed || limitSkipped) ? `Sent ${sent}.` : "",
           simulated ? `${simulated} recorded only (demo provider).` : "",
           failed ? `${failed} could not be sent.` : "",
           limitSkipped
@@ -386,13 +446,14 @@ export function DraftQueueBoard({
               if (el) el.indeterminate = selected.length > 0 && !allSelected;
             }}
             onChange={toggleAll}
-            disabled={pending || drafts.length === 0}
+            disabled={pending || open.length === 0}
             aria-label="Select all messages"
           />
           <span className={styles.count}>
             {selected.length
-              ? `${selected.length} of ${drafts.length} selected`
-              : `${drafts.length} ${drafts.length === 1 ? "message" : "messages"} to review`}
+              ? `${selected.length} of ${open.length} selected`
+              : `${open.length} ${open.length === 1 ? "message" : "messages"} to review`}
+            {open.length < drafts.length ? ` · ${drafts.length - open.length} on the way` : ""}
           </span>
         </label>
         <div className={styles.toolbarActions}>
@@ -400,7 +461,7 @@ export function DraftQueueBoard({
           <Button
             type="button"
             onClick={sendBulk}
-            disabled={pending || drafts.length === 0 || approvalsLeft === 0}
+            disabled={pending || open.length === 0 || approvalsLeft === 0}
             title={
               approvalsLeft === 0
                 ? "Daily approval limit reached. Approving resumes at 00:00 UTC."
@@ -418,7 +479,11 @@ export function DraftQueueBoard({
           </Button>
         </div>
       </div>
-      {note ? <p className={styles.bulkNote}>{note}</p> : null}
+      {note ? (
+        <p className={styles.bulkNote}>
+          {note} {linkToSend ? <Link href="/send">Open the Send page</Link> : null}
+        </p>
+      ) : null}
 
       {drafts.length > 0 ? (
         <div className={styles.grid}>
@@ -430,6 +495,7 @@ export function DraftQueueBoard({
               onToggleSelected={() => toggle(draft.id)}
               disabled={pending}
               approvalLimitReached={approvalsLeft === 0}
+              limits={limits}
             />
           ))}
         </div>

@@ -5,6 +5,7 @@ import {
   isUnipileConfigured,
   unipileClient,
 } from "@/modules/integrations/unipileClient";
+import { clearPendingSends } from "@/modules/limits/invitations";
 
 export const UNIPILE_PROVIDER = "unipile";
 
@@ -163,6 +164,7 @@ export async function attachAccount(userId: string, accountId: string) {
 
   // Linking a different LinkedIn account replaces the old one; drop it at Unipile.
   if (previous?.externalAccountId && previous.externalAccountId !== accountId) {
+    await clearPendingSends(userId);
     await unipileClient.deleteAccount(previous.externalAccountId).catch(() => {});
   }
 }
@@ -215,4 +217,6 @@ export async function disconnectUnipile(userId: string, options: { lastError?: s
       connectedAt: null,
     },
   });
+  // Nothing old goes out by itself once they link again (spec 010, PLN-8).
+  await clearPendingSends(userId);
 }

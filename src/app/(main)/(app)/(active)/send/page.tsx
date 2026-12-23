@@ -6,12 +6,16 @@ import { CampaignFilter } from "@/components/DraftQueue";
 import styles from "@/components/DraftQueue.module.css";
 import { EmptyState } from "@/components/EmptyState";
 import { IconSend } from "@/components/icons";
+import { InvitationUsage } from "@/components/InvitationUsage";
 import { PageHeader } from "@/components/PageHeader";
 import { SendCard } from "@/components/SendQueue";
+import { RefreshWhileSending } from "@/components/SendStateNote";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { getLinkedInConnection } from "@/modules/integrations/service";
-import { listReadyToSend } from "@/modules/outreach/service";
+import { getInvitationUsage } from "@/modules/limits/invitations";
+import { sendState } from "@/modules/limits/invitationText";
+import { listReadyToSend, sendProblem } from "@/modules/outreach/service";
 
 export default async function SendPage({
   searchParams,
@@ -20,7 +24,7 @@ export default async function SendPage({
 }) {
   const user = await requireUser();
   const { campaignId } = await searchParams;
-  const [messages, campaigns, linkedin] = await Promise.all([
+  const [messages, campaigns, linkedin, invitationUsage] = await Promise.all([
     listReadyToSend(user.id, campaignId || undefined),
     prisma.campaign.findMany({
       where: { userId: user.id },
@@ -28,6 +32,7 @@ export default async function SendPage({
       orderBy: { createdAt: "desc" },
     }),
     getLinkedInConnection(user.id),
+    getInvitationUsage(user.id),
   ]);
 
   return (
@@ -45,6 +50,9 @@ export default async function SendPage({
           <Link href="/connect-linkedin">Connect LinkedIn</Link>
         </Banner>
       ) : null}
+
+      {linkedin.live ? <InvitationUsage usage={invitationUsage} /> : null}
+      <RefreshWhileSending active={messages.some((message) => message.sendQueuedAt !== null)} />
 
       <div className={styles.toolbar}>
         <span className={styles.count}>
@@ -72,6 +80,7 @@ export default async function SendPage({
             <SendCard
               key={message.id}
               linkedinLive={linkedin.live}
+              limits={{ perDay: invitationUsage.day.limit, perWeek: invitationUsage.week.limit }}
               draft={{
                 id: message.id,
                 body: message.body,
@@ -84,6 +93,10 @@ export default async function SendPage({
                 linkedinUrl: message.prospect.linkedinUrl,
                 campaignName: message.campaign.name,
                 isDemo: message.prospect.isDemo,
+                sendState: sendState(message),
+                sendAfter: message.sendAfter?.toISOString() ?? null,
+                sendWaitReason: message.sendWaitReason,
+                problem: sendProblem(message),
               }}
             />
           ))}

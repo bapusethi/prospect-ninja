@@ -12,6 +12,8 @@ import styles from "@/components/MessagePreview.module.css";
 import { requireUser } from "@/lib/session";
 import { getLinkedInConnection } from "@/modules/integrations/service";
 import { getApprovalUsage } from "@/modules/limits/approvals";
+import { getInvitationUsage } from "@/modules/limits/invitations";
+import { sendState } from "@/modules/limits/invitationText";
 import { draftGenerationLabel } from "@/modules/outreach/constants";
 import { getProspect } from "@/modules/prospects/service";
 
@@ -29,10 +31,11 @@ export default async function MessagePreviewPage({
 }) {
   const user = await requireUser();
   const { id } = await params;
-  const [prospect, linkedin, approvalUsage] = await Promise.all([
+  const [prospect, linkedin, approvalUsage, invitationUsage] = await Promise.all([
     getProspect(user.id, id),
     getLinkedInConnection(user.id),
     getApprovalUsage(user.id),
+    getInvitationUsage(user.id),
   ]);
   if (!prospect) {
     notFound();
@@ -96,6 +99,12 @@ export default async function MessagePreviewPage({
                 status={draft.status}
                 linkedinLive={linkedin.live}
                 approvalLimitReached={approvalUsage.remaining === 0}
+                send={{
+                  state: sendState(draft),
+                  reason: draft.sendWaitReason,
+                  after: draft.sendAfter?.toISOString() ?? null,
+                  limits: { perDay: invitationUsage.day.limit, perWeek: invitationUsage.week.limit },
+                }}
               />
               <div className={styles.actions}>
                 <CopyMessageButton text={draft.body} />

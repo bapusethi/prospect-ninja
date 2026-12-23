@@ -17,6 +17,7 @@ import { formatDateShort } from "@/lib/dates";
 import { requireUser } from "@/lib/session";
 import { getUserPlanLimits } from "@/modules/billing/plans";
 import { listCampaigns } from "@/modules/campaigns/service";
+import { SEND_STATE_LABEL, type SendFields, sendState } from "@/modules/limits/invitationText";
 import { GENERATION_STATUS, MESSAGE_STATUS, isContactedStatus } from "@/modules/outreach/constants";
 import { listProspects } from "@/modules/prospects/service";
 import styles from "./prospects.module.css";
@@ -30,7 +31,7 @@ function initials(name: string): string {
 }
 
 /** One pill per row: contacted, otherwise where the draft is. */
-function prospectStatus(message?: { status: string; generationStatus: string | null } | null): {
+function prospectStatus(message?: (SendFields & { status: string; generationStatus: string | null }) | null): {
   key: string;
   label: string;
 } {
@@ -41,6 +42,10 @@ function prospectStatus(message?: { status: string; generationStatus: string | n
     return { key: "sent", label: "Contacted" };
   }
   if (message.status === MESSAGE_STATUS.approved) {
+    const state = sendState(message);
+    if (state === "sending" || state === "waiting") {
+      return { key: state, label: SEND_STATE_LABEL[state] };
+    }
     return { key: "approved", label: "Approved" };
   }
   if (message.status === MESSAGE_STATUS.failed) {

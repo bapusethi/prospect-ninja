@@ -8,6 +8,13 @@ import type {
   SendInput,
   SendResult,
 } from "@/modules/integrations/types";
+import {
+  invitationAccepted,
+  invitationRefused,
+  releaseInvitation,
+  reserveInvitation,
+  type SendWait,
+} from "@/modules/limits/invitations";
 
 /** LinkedIn's limit for the note on a connection request. */
 export const INVITATION_NOTE_LIMIT = 300;
@@ -49,8 +56,54 @@ function failure(error: unknown, resolvedProviderId?: string): SendResult {
   };
 }
 
+function waiting(wait: SendWait, resolvedProviderId?: string): SendResult {
+  return { ok: false, simulated: false, resolvedProviderId, wait, error: "Waiting for a connection request limit." };
+}
+
 /** Sends from one user's linked LinkedIn account (their Unipile account_id). */
-export function createUnipileProvider(accountId: string): LinkedInProvider {
+export function createUnipileProvider(accountId: string, userId: string): LinkedInProvider {
+  /** Sends a connection request within the account's limits (spec 010, PLN-8). */
+  async function sendInvitation(
+    providerId: string,
+    note: string,
+    approvedAt: Date | null,
+  ): Promise<SendResult> {
+    const reserved = await reserveInvitation(accountId, userId, approvedAt);
+    if ("wait" in reserved) {
+      return waiting(reserved.wait, providerId);
+    }
+    let invite: { id?: string };
+    try {
+      invite = await unipileClient.sendRelationRequest(accountId, providerId, note);
+    } catch (error) {
+      if (error instanceof UnipileError && error.isLimitReached) {
+        const { retryAfterMs } = error;
+        return waiting(
+          await invitationRefused(accountId, userId, { retryAfterMs, day: reserved.day }),
+          providerId,
+        );
+      }
+      if (error instanceof UnipileError && error.isRefused) {
+        await releaseInvitation(accountId, reserved.day);
+      }
+      // Otherwise it may have gone out, so the request stays counted.
+      return failure(error, providerId);
+    }
+    try {
+      await invitationAccepted(accountId);
+    } catch (error) {
+      // It was sent: a problem with the bookkeeping must not report it as failed.
+      console.error("Failed to clear the account's request block", error);
+    }
+    return {
+      ok: true,
+      simulated: false,
+      kind: "invitation",
+      providerMessageId: invite.id,
+      resolvedProviderId: providerId,
+    };
+  }
+
   return {
     id: "unipile",
     label: "LinkedIn via Unipile",
@@ -58,7 +111,7 @@ export function createUnipileProvider(accountId: string): LinkedInProvider {
     async discoverProspects() {
       throw new Error("Prospect discovery does not use Unipile.");
     },
-    async sendMessage({ prospect, body, linkedinProviderId }: SendInput) {
+    async sendMessage({ prospect, body, linkedinProviderId, approvedAt }: SendInput) {
       const identifier =
         linkedinPublicIdentifier(prospect.linkedinUrl) ?? linkedinProviderId;
       if (!identifier) {
@@ -73,6 +126,12 @@ export function createUnipileProvider(accountId: string): LinkedInProvider {
       try {
         profile = await unipileClient.getProfile(accountId, identifier);
       } catch (error) {
+        if (error instanceof UnipileError && error.isRateLimited) {
+          // No profile, no send: wait as long as Unipile asks.
+          return waiting(
+            await invitationRefused(accountId, userId, { retryAfterMs: error.retryAfterMs }),
+          );
+        }
         return failure(error);
       }
       const providerId = profile.id ?? linkedinProviderId ?? undefined;
@@ -119,19 +178,17 @@ export function createUnipileProvider(accountId: string): LinkedInProvider {
             error: `Not connected on LinkedIn, so this goes out as a connection request. Its note must be ${INVITATION_NOTE_LIMIT} characters or fewer. Shorten the message and approve it again.`,
           };
         }
-        const invite = await unipileClient.sendRelationRequest(
-          accountId,
-          providerId,
-          body,
-        );
-        return {
-          ok: true,
-          simulated: false,
-          kind: "invitation",
-          providerMessageId: invite.id,
-          resolvedProviderId: providerId,
-        };
+        return await sendInvitation(providerId, body, approvedAt ?? null);
       } catch (error) {
+        if (error instanceof UnipileError && error.isLimitReached) {
+          return {
+            ok: false,
+            simulated: false,
+            resolvedProviderId: providerId,
+            retryable: true,
+            error: "LinkedIn isn't accepting more messages from your account right now. Try again later.",
+          };
+        }
         return failure(error, providerId);
       }
     },

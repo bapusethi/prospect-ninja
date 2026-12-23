@@ -238,6 +238,25 @@ model UnipileSearchUsage {
   @@unique([accountId, day])
 }
 
+/// Connection requests per LinkedIn account per UTC day (spec 010, PLN-8). No
+/// foreign key, so rows survive the account being unlinked. The state columns
+/// of the newest row apply; a new day's row starts with a copy of them.
+model InvitationUsage {
+  id           String    @id @default(cuid())
+  accountId    String
+  day          DateTime  @db.Date
+  count        Int       @default(0)
+  /// LinkedIn or Unipile refused more requests until this time.
+  blockedUntil DateTime?
+  /// First refusal of the current run of refusals; the app gives up 7 days later.
+  refusedSince DateTime?
+  /// When the next background send from this account may start (PLN-9).
+  nextTurnAt   DateTime?
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([accountId, day])
+}
+
 /// One person returned by a discovery search, saved before any exclusion check
 /// or AI call so later steps (and retries) never pay for the search again.
 /// Kept after scoring: the profile and posts let a later run re-score or pick
@@ -291,6 +310,14 @@ model OutreachMessage {
   approvedAt              DateTime?
   approvedBodyHash        String?
   sentAt                  DateTime?
+  /// Set while a background send is queued (spec 010, PLN-9).
+  sendQueuedAt            DateTime?
+  /// Set while a send is in progress, so nothing else can send or change the message.
+  sendStartedAt           DateTime?
+  /// Set while the message waits for a connection request limit (PLN-8): not sent before this.
+  sendAfter               DateTime?
+  /// daily_limit | weekly_limit | linkedin_limit | gave_up. Picks the text shown.
+  sendWaitReason          String?
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 
@@ -298,6 +325,7 @@ model OutreachMessage {
 
   @@index([campaignId])
   @@index([status])
+  @@index([sendWaitReason])
 }
 
 model Lead {
