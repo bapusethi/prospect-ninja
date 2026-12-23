@@ -198,18 +198,38 @@ A user has one linked LinkedIn account, and requests MUST be counted against tha
 
 - A slot is reserved atomically just before the request is sent. It is given back only if LinkedIn or Unipile clearly refused it (a 4xx). After a timeout or 5xx it stays used, because the request may have gone out.
 - Messages to people already connected are chats, not connection requests. They don't count and aren't blocked.
-- At a limit, the message MUST stay `approved` and unsent, with the reason and the time it can next be sent. It MUST NOT become `failed`, which would need a new approval and use another slot.
-- If LinkedIn itself says the account's limit is reached (403 `provider/usage_limit_reached`) or Unipile returns 429, the message also stays `approved`, and the app MUST stop sending connection requests from that account: until `retry-after` for Unipile's own 429, otherwise for 24 hours.
+- At a limit, the message MUST stay `approved` and go into a **waiting list**. The app sends it **automatically** once the limit allows, oldest approval first. The user doesn't approve or press send again. It MUST NOT become `failed`, which would need a new approval and use another slot.
+- If LinkedIn itself says the account's limit is reached (403 `provider/usage_limit_reached`) or Unipile returns 429, the message waits in the same way, and the app MUST stop sending connection requests from that account: until `retry-after` for Unipile's own 429, otherwise for 24 hours, then try **one** request before sending the rest.
+- If LinkedIn still refuses 7 days after the first refusal, the app MUST stop trying. The messages stay `approved` on `/send`, and the user is told to check their LinkedIn account and send them from there.
+- A waiting message is sent through `sendMessage`, so INV-2 is checked again. Editing or rejecting it takes it off the list. If the user goes on hold or LinkedIn is disconnected, their waiting messages leave the list and stay `approved` on `/send`, so nothing old goes out unexpectedly later.
+- Waiting messages use the daily and weekly limits of the day they are sent, before newly approved ones.
+
+**What the user sees.** A waiting message MUST be labelled **Waiting to send**, never *Sent* or just *Approved*. The text MUST say that nothing has gone out yet, that the approval is saved and that the app will send it, with the time in the user's time zone:
+
+| Cause | Text |
+| --- | --- |
+| Our daily limit | "You've reached today's limit of 30 connection requests. This one hasn't been sent yet. Your approval is saved, and we'll send it automatically after {time}." |
+| Our weekly limit | "You've reached this week's limit of 200 connection requests. This one hasn't been sent yet. Your approval is saved, and we'll send it automatically from {date}." |
+| LinkedIn or Unipile refused | "LinkedIn isn't accepting more connection requests from your account right now. This one hasn't been sent yet. Your approval is saved, and we'll try again from {time}." |
+| Still refused after 7 days | "LinkedIn still isn't accepting connection requests from your account, so we've stopped trying. Check your LinkedIn account, then send this from the Send page." |
+
+- The numbers come from the configuration file. The times are "from" or "after", because older waiting messages go first.
+- LinkedIn doesn't say whether a refusal is for the day, week or month, or when it ends, so the third text MUST NOT promise a date it will be sent.
+- After a bulk send, the summary MUST give both counts, for example *"22 sending, 8 waiting for your LinkedIn limit"*.
 - `/send` and `/drafts` MUST show the day's and week's usage.
 - Requests sent outside the app aren't visible to us and don't count. The UI SHOULD say so.
 
 **Acceptance criteria**
 
-- [ ] Given a Growth account that sent 30 requests today, then the 31st isn't sent, its message stays `approved`, and no slot is used.
-- [ ] Given a Growth account that sent 30 a day for 6 days, then on day 7 it can send 20, and the 21st is refused with the date it can be sent.
+- [ ] Given a Growth account that sent 30 requests today, then the 31st isn't sent, its message is `approved` and shown as **Waiting to send** with the daily text, and it goes out by itself after 00:00 UTC.
+- [ ] Given a Growth account that sent 30 a day for 6 days, then on day 7 it can send 20, and the 21st waits, with the weekly text and date.
 - [ ] Given an account at its limit, when the user sends to someone they are connected to, then it goes out as a chat.
 - [ ] Given 20 sends at once with 5 slots left, then exactly 5 requests go out.
-- [ ] Given Unipile returns 403 `usage_limit_reached`, then the message stays `approved` and later queued requests from that account aren't attempted.
+- [ ] Given Unipile returns 403 `usage_limit_reached`, then the message is shown as **Waiting to send** with the LinkedIn text, and no other connection request from that account is attempted for 24 hours.
+- [ ] Given those 24 hours have passed and LinkedIn accepts the next request, then the waiting messages are sent in order of approval, with no action by the user.
+- [ ] Given LinkedIn still refuses after 7 days, then the app stops trying and the user sees the last text.
+- [ ] Given a waiting message that is edited or rejected, then it isn't sent.
+- [ ] Given a user with waiting messages who goes on hold and later pays, then those messages are on `/send` and weren't sent by themselves.
 - [ ] Given a request that times out, then its slot stays used.
 
 ### PLN-9 — Bulk sends run in the background
@@ -228,7 +248,7 @@ A user has one linked LinkedIn account, and requests MUST be counted against tha
 - [ ] Given a Growth user who approves 30 drafts at once, then the request returns within 10 s and all 30 are sent with at least 20 s between connection requests.
 - [ ] Given a queued message that is edited before its turn, then it isn't sent.
 - [ ] Given a job retried after a message was sent, then that message isn't sent again.
-- [ ] Given the weekly limit is reached part-way, then the rest stay `approved` with the reason shown.
+- [ ] Given the weekly limit is reached part-way, then the rest are shown as **Waiting to send** and go out by themselves later (PLN-8).
 
 ### PLN-10 — Admin: set the plan by hand
 
@@ -282,6 +302,10 @@ model Campaign {
 model OutreachMessage {
   /// Set while a background send is queued (PLN-9).
   sendQueuedAt DateTime?
+  /// Set while the message waits for a limit (PLN-8): don't send before this.
+  sendAfter    DateTime?
+  /// daily_limit | weekly_limit | linkedin_limit | gave_up. Picks the text shown.
+  sendWaitReason String?
 }
 
 /// Connection requests per LinkedIn account per UTC day. No foreign key, so
@@ -293,6 +317,8 @@ model InvitationUsage {
   count        Int       @default(0)
   /// LinkedIn or Unipile refused more requests until this time.
   blockedUntil DateTime?
+  /// First refusal of the current run of refusals; the app gives up 7 days later.
+  refusedSince DateTime?
   updatedAt    DateTime  @updatedAt
 
   @@unique([accountId, day])
@@ -324,7 +350,7 @@ Billing counts as configured (PAY-11) with the secret key, the webhook secret an
 | GET | `/api/v1/billing` | — | existing + `plan`, `planSource`, `plans[]` (price, limits) | — |
 | POST | `/api/v1/billing/plan` | `{ plan }` | billing info | 400; 409 `plan_change_not_allowed` unless `free` |
 | POST | `/api/v1/billing/checkout` | `{ plan }` | `{ url }` | 400; 409 `already_subscribed` |
-| POST | `/api/v1/messages/approve-all` | as today | `{ queued, limitSkipped, failed, usage }` | 429 |
+| POST | `/api/v1/messages/approve-all` | as today | `{ queued, waiting, limitSkipped, failed, usage }` | 429 |
 | GET | `/api/v1/limits/invitations` | — | day and week: limit, used, remaining; `nextSendAt` | — |
 | POST | `/api/admin/billing/:userId/plan` | `{ plan: "starter" \| "growth" \| null, note? }` | effective plan and source | 400, 404 |
 
@@ -337,13 +363,14 @@ Billing counts as configured (PAY-11) with the secret key, the webhook secret an
 - `modules/billing/stripe.ts`: checkout by plan; webhooks set `plan`. `admin.ts`: override. `emails.ts`, `banner.ts`: wording.
 - `modules/limits/approvals.ts`: limit from the plan. `modules/limits/invitations.ts` (new): reserve, release, block.
 - `modules/prospects/service.ts`, `modules/campaigns/schema.ts`: campaign limit from the plan, optional campaign cap.
-- `modules/integrations/unipileProvider.ts`: reserve before `sendRelationRequest`; map 403 and 429 to "keep approved".
+- `modules/integrations/unipileProvider.ts`: reserve before `sendRelationRequest`; map 403 and 429 to "waiting".
 - `modules/outreach/service.ts`: `approveAndSendDrafts` approves, then queues.
 - UI: `PlanForm` (new; hold screen, `/billing`), plan choice in `RegisterForm`, `BillingPanel`, `ApprovalUsage`, `DraftQueue`, `SendQueue`. The copy that says "15" in `CampaignForm`, `ProspectDiscoveryBar`, `CampaignOverview`, `/prospects` and `/targeting` reads the plan's limit.
 
 ### Background jobs
 
 - New `outreach/send.requested`: concurrency 1 per LinkedIn account; one step per message, with a random `step.sleep` between them. The send step isn't retried after an unclear failure (timeout, 5xx).
+- New hourly cron `outreach/resume-waiting`: for each LinkedIn account with messages whose `sendAfter` has passed, queues them as `outreach/send.requested`, oldest approval first, up to what the limits allow. A late run only delays sends.
 - Discovery jobs don't change, apart from reading the limit from the plan.
 
 ### External providers
@@ -381,6 +408,7 @@ One PR each, in this order. Growth must not go on sale before step 3 ships.
    - [ ] `docs/stripe-setup.md`: Growth product and price, `STRIPE_PRICE_ID_GROWTH`; portal plan switching stays off (PLN-6 is parked)
 3. **Sending**
    - [ ] `InvitationUsage`, limits and block (PLN-8)
+   - [ ] Waiting list, automatic sending and the texts (PLN-8)
    - [ ] Background bulk send (PLN-9)
 4. **Follow-up, own spec and PR:** at most 3 active campaigns per user, on both plans
 5. **Verify and fold back** (with each PR)
@@ -416,3 +444,4 @@ Resolved (2026-12-22):
 - 2026-12-23 — Weekly connection request limit set to 200 (was 150) on both plans.
 - 2026-12-23 — PLN-2 to PLN-5 reviewed. Added: a plan paid for to end a hold applies at once.
 - 2026-12-23 — PLN-6 parked (Q6).
+- 2026-12-23 — PLN-7 reviewed. PLN-8: messages over a limit now wait and are sent automatically, with clear texts for each cause.
