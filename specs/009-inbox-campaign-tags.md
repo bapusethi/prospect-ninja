@@ -66,20 +66,32 @@ Each row in the thread list MUST show the campaign name, or a muted "No campaign
 
 ### ICT-3 — Filter by campaign
 
-The inbox MUST have a campaign select with "All campaigns", "No campaign" and each of the user's campaigns, including paused ones.
+The inbox MUST have a multi-select campaign filter with "All", "No campaign" and each of the user's campaigns, including paused ones. Any mix of campaigns and "No campaign" can be ticked. "All" is the default and means every thread, with or without a campaign; ticking it clears the rest.
 
-- The choice is in the URL as `/inbox?campaignId=<id>` or `campaignId=none`, and combines with `status`.
-- It applies to every tab, including Connected. The tab counts MUST cover only the selected campaign.
-- Switching tabs keeps the campaign, and changing the campaign keeps the tab.
-- An unknown or foreign campaign id is ignored, as an unknown `status` is today.
+- The choice is in the URL as repeated `campaignId` values (`/inbox?campaignId=<id>&campaignId=none`), and combines with `status`. No `campaignId` means All.
+- The menu applies on **Apply**, so a multi-campaign choice loads the inbox once.
+- It applies to every tab, including Connected. The tab counts MUST cover only the selected campaigns.
+- Switching tabs keeps the selection, and changing the selection keeps the tab.
+- Unknown or foreign campaign ids are ignored, as an unknown `status` is today.
 - With no results, the empty state says no conversations match and offers a link to clear the campaign filter.
 
 **Acceptance criteria**
 
 - [x] Given threads in A, B and none, when filtering by A, then only A's threads are listed and "All" counts only them.
+- [x] Given A and B selected, then threads in either are listed; given B and none, then B's threads and those with no campaign.
+- [x] Given nothing selected (All), then every thread is listed, with or without a campaign.
 - [x] Given `campaignId=A&status=interested`, then only interested threads in A are listed.
 - [x] Given `campaignId=none`, then only threads with no campaign are listed.
 - [x] Given another user's campaign id, then the inbox is unfiltered and that campaign's name is not shown.
+
+### ICT-6 — No N+1 queries
+
+The number of database queries for the inbox list, an open thread and the script MUST NOT grow with the number of threads or campaigns. (The script reads events in batches of 500, so it adds one query per batch.) Showing the list MUST NOT cause per-thread requests or queries.
+
+**Acceptance criteria**
+
+- [x] Given 2 threads and then 60, across several campaigns, then `listInbox` and `fillMissingCampaigns` run the same number of SQL queries.
+- [x] Given 40 threads on screen, then loading the page makes no background request per thread.
 
 ### ICT-4 — Script that fills in missing campaigns
 
@@ -152,7 +164,7 @@ No new routes. The inbox page reads `campaignId` from its query string.
   - `listInbox`: accept a campaign filter and apply it before counting.
   - `getInboxThread`: load the campaign message from the matched prospect, not by provider id, so rule 2 matches show it.
   - `fillMissingCampaigns(userId, campaignId, { threadIds, apply })`: the script's logic, reading events in batches.
-- `src/app/(main)/(app)/(active)/inbox/page.tsx` and `inbox.module.css`: campaign select, row label, tab links that keep `campaignId`, empty state.
+- `src/app/(main)/(app)/(active)/inbox/page.tsx` and `inbox.module.css`: campaign filter, row label, tab links that keep `campaignId`, empty state.
 - `scripts/tag-inbox-campaign.ts`: argument parsing and output only, with a `tag:inbox` entry in `package.json`.
 
 ### Background jobs
@@ -186,3 +198,5 @@ Both settled with the recommended answers on approval.
 - 2026-12-22 — Draft created.
 - 2026-12-22 — Approved with the recommended answers.
 - 2026-12-22 — Implemented. Checks: `tests/inbox-campaigns.test.ts`, and the inbox page and script by hand against a local database. Not checked: whether real `message.new` payloads carry a `/in/<identifier>` `profile_url` (rule 2), which needs production data.
+- 2026-12-22 — ICT-3 changed to a multi-select filter (requested in review). ICT-6 added: no N+1 queries.
+- 2026-12-23 — Fixed while testing with 40 threads (the bug was already on `main`): in a production build, opening or refreshing an inbox with a few dozen rows never finished, so clicking Inbox or the All tab did nothing. The lists are now client components (`src/components/InboxLists.tsx`). Checked by hand in a browser, along with the ICT-6 check for per-thread requests.

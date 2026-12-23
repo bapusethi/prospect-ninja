@@ -179,35 +179,57 @@ describe.skipIf(!hasDatabase)("inbox campaigns", () => {
     const ids = (result: Awaited<ReturnType<typeof listInbox>>) => result.threads.map((t) => t.threadId).sort();
 
     it("lists and counts only the selected campaign", async () => {
-      const result = await listInbox(ctx.userId, undefined, ctx.a);
+      const result = await listInbox(ctx.userId, undefined, [ctx.a]);
 
       expect(ids(result)).toEqual([threadIdFor("a1"), threadIdFor("a2")]);
       expect(result.counts).toMatchObject({ all: 2, connected: 1 });
       expect(result.connections).toHaveLength(1);
-      expect(result.campaign).toBe(ctx.a);
+      expect(result.selected).toEqual([ctx.a]);
     });
 
     it("combines with status", async () => {
       const event = (await listInbox(ctx.userId)).threads.find((t) => t.threadId === threadIdFor("a1"))!;
       await setInboxStatus(ctx.userId, event.eventId, "interested");
 
-      expect(ids(await listInbox(ctx.userId, "interested", ctx.a))).toEqual([threadIdFor("a1")]);
-      expect(ids(await listInbox(ctx.userId, "interested", ctx.b))).toEqual([]);
+      expect(ids(await listInbox(ctx.userId, "interested", [ctx.a]))).toEqual([threadIdFor("a1")]);
+      expect(ids(await listInbox(ctx.userId, "interested", [ctx.b]))).toEqual([]);
     });
 
     it("lists threads with no campaign", async () => {
-      const result = await listInbox(ctx.userId, undefined, NO_CAMPAIGN);
+      const result = await listInbox(ctx.userId, undefined, [NO_CAMPAIGN]);
 
       expect(ids(result)).toEqual([threadIdFor("n1")]);
       expect(result.counts).toMatchObject({ all: 1, connected: 1 });
     });
 
+    it("combines several campaigns and no campaign", async () => {
+      const both = await listInbox(ctx.userId, undefined, [ctx.a, ctx.b]);
+      expect(ids(both)).toEqual(["a1", "a2", "b1"].map(threadIdFor).sort());
+      expect(both.counts).toMatchObject({ all: 3, connected: 1 });
+
+      const withNone = await listInbox(ctx.userId, undefined, [ctx.b, NO_CAMPAIGN]);
+      expect(ids(withNone)).toEqual(["b1", "n1"].map(threadIdFor).sort());
+    });
+
+    it("shows every thread, with or without a campaign, when nothing is selected", async () => {
+      const result = await listInbox(ctx.userId);
+
+      expect(ids(result)).toEqual(["a1", "a2", "b1", "n1"].map(threadIdFor).sort());
+      expect(result.counts).toMatchObject({ all: 4, connected: 2 });
+    });
+
+    it("drops foreign ids but keeps the valid ones", async () => {
+      const other = await setup();
+
+      expect((await listInbox(ctx.userId, undefined, [other.a, ctx.b])).selected).toEqual([ctx.b]);
+    });
+
     it("ignores another user's campaign", async () => {
       const other = await setup();
-      const result = await listInbox(ctx.userId, undefined, other.a);
+      const result = await listInbox(ctx.userId, undefined, [other.a]);
 
       expect(result.threads).toHaveLength(4);
-      expect(result.campaign).toBeNull();
+      expect(result.selected).toEqual([]);
       expect(result.campaigns.map((c) => c.id).sort()).toEqual([ctx.a, ctx.b].sort());
     });
   });

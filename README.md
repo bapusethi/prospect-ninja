@@ -119,7 +119,7 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 
 ## Inbox campaigns
 
-- Each inbox thread shows the campaign of its matching prospect, and the inbox can be filtered by campaign.
+- Each inbox thread shows the campaign of its matching prospect, and the inbox can be filtered by any mix of campaigns and "No campaign".
 - To fill in threads with no campaign: `npm run tag:inbox -- <user email> <campaign id>` lists them, and adding `--apply` saves. Add `--thread <threadId>` (repeatable) to pick threads. Threads that have a campaign are never changed.
 - Tests: `npx vitest run tests/inbox-campaigns.test.ts`. See [`specs/009-inbox-campaign-tags.md`](specs/009-inbox-campaign-tags.md).
 

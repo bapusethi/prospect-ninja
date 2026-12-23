@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Banner } from "@/components/Banner";
+import { MessageList } from "@/components/InboxLists";
 import { InboxProfileLink } from "@/components/InboxProfileLink";
 import { InboxReplyActions } from "@/components/InboxReplyActions";
 import {
@@ -71,30 +72,14 @@ export default async function InboxThreadPage({
           ) : null}
         </div>
 
-        <ol className={styles.messages} aria-label={`Conversation with ${thread.name}`}>
-          {thread.messages.map((message) =>
-            message.direction === "connection" ? (
-              <li key={message.id} className={styles.systemLine}>
-                {thread.firstName} accepted your connection request ·{" "}
-                <time dateTime={message.at.toISOString()}>{timeFormat.format(message.at)}</time>
-              </li>
-            ) : (
-              <li
-                key={message.id}
-                className={`${styles.bubbleRow} ${message.direction === "out" ? styles.bubbleRowOut : ""}`}
-              >
-                <div className={`${styles.bubble} ${message.direction === "out" ? styles.bubbleOut : ""}`}>
-                  {message.label ? <div className={styles.bubbleLabel}>{message.label}</div> : null}
-                  <p className={styles.bubbleText}>{message.text}</p>
-                </div>
-                <div className={styles.bubbleMeta}>
-                  {message.direction === "out" ? "You" : thread.firstName} ·{" "}
-                  <time dateTime={message.at.toISOString()}>{timeFormat.format(message.at)}</time>
-                </div>
-              </li>
-            ),
-          )}
-        </ol>
+        <MessageList
+          name={thread.name}
+          firstName={thread.firstName}
+          messages={thread.messages.map((message) => ({
+            ...message,
+            atLabel: timeFormat.format(message.at),
+          }))}
+        />
 
         <InboxReplyActions
           key={thread.status ?? "none"}

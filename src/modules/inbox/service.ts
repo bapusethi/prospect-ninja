@@ -432,20 +432,20 @@ async function loadPeople(
  * The inbox for the user's linked account: one thread per LinkedIn member who
  * has written to us (newest activity first), plus everyone who accepted our
  * connection request. `tab` narrows threads to a status, or selects the
- * connections list. `campaign` (an id, or NO_CAMPAIGN) narrows threads,
- * connections and counts; ids the user doesn't own are ignored. Counts cover
- * every tab.
+ * connections list. `selected` (campaign ids and/or NO_CAMPAIGN)
+ * narrows threads, connections and counts to any of those; ids the user doesn't
+ * own are ignored, and an empty selection means everything. Counts cover every tab.
  */
 export async function listInbox(
   userId: string,
   tab?: InboxTab,
-  campaign?: string,
+  selected: string[] = [],
 ): Promise<{
   connected: boolean;
   /** Every campaign the user can filter by, newest first. */
   campaigns: { id: string; name: string }[];
-  /** The campaign filter in effect. */
-  campaign: string | null;
+  /** The campaign filter in effect; empty shows everything, with or without a campaign. */
+  selected: string[];
   threads: InboxThreadSummary[];
   connections: InboxConnection[];
   counts: InboxCounts;
@@ -456,7 +456,7 @@ export async function listInbox(
     return {
       connected: false,
       campaigns: [],
-      campaign: null,
+      selected: [],
       threads: [],
       connections: [],
       counts: emptyCounts(),
@@ -483,10 +483,11 @@ export async function listInbox(
       select,
     }),
   ]);
-  const filter =
-    campaign === NO_CAMPAIGN || campaigns.some((row) => row.id === campaign) ? campaign! : null;
+  const wanted = new Set(selected);
+  const filter = [NO_CAMPAIGN, ...campaigns.map((row) => row.id)].filter((id) => wanted.has(id));
+  const filterSet = new Set(filter);
   const inFilter = (person: InboxPerson) =>
-    filter === null || (person.campaignId ?? NO_CAMPAIGN) === filter;
+    filterSet.size === 0 || filterSet.has(person.campaignId ?? NO_CAMPAIGN);
   const inbound = parseEvents(inboundEvents);
   const outbound = parseEvents(outboundEvents);
 
@@ -572,7 +573,7 @@ export async function listInbox(
   return {
     connected: true,
     campaigns,
-    campaign: filter,
+    selected: filter,
     threads: tab && tab !== "connected" ? threads.filter((thread) => thread.status === tab) : threads,
     connections,
     counts,
