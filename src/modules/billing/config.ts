@@ -1,3 +1,5 @@
+import { PLAN_IDS, type PlanId } from "@/config/plans";
+
 /**
  * Spec 006 configuration. Read from process.env on every call (not cached at
  * import) so tests and scripts can switch enforcement on and off. Stripe
@@ -15,10 +17,6 @@ function positiveInt(name: string, fallback: number): number {
 }
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** The single plan (spec 006, Q1): AUD $99 per month, in cents. */
-export const PRICE = { amount: 9900, currency: "aud", interval: "month" } as const;
-export const PRICE_LABEL = "AUD $99/month";
 
 /** Longest an admin may set a free period, from now (PAY-8). */
 export const MAX_FREE_PERIOD_DAYS = 365;
@@ -39,8 +37,20 @@ export function stripeConfig() {
   return {
     secretKey: optional("STRIPE_SECRET_KEY"),
     webhookSecret: optional("STRIPE_WEBHOOK_SECRET"),
-    priceId: optional("STRIPE_PRICE_ID"),
+    priceId: optional("STRIPE_PRICE_ID"), // Starter
+    growthPriceId: optional("STRIPE_PRICE_ID_GROWTH"),
   };
+}
+
+/** The Stripe price a plan is sold at (spec 010), or undefined when it isn't on sale. */
+export function planPriceId(plan: PlanId): string | undefined {
+  const { priceId, growthPriceId } = stripeConfig();
+  return { starter: priceId, growth: growthPriceId }[plan];
+}
+
+/** Plans with a Stripe price: the ones users can try and buy. */
+export function offeredPlans(): PlanId[] {
+  return PLAN_IDS.filter((plan) => planPriceId(plan));
 }
 
 export function isStripeConfigured(): boolean {
@@ -64,4 +74,9 @@ export function isBillingActive(): boolean {
  */
 export function newUsersGetFreePeriod(): boolean {
   return optional("BILLING_ENFORCED")?.toLowerCase() === "true";
+}
+
+/** PLN-4: sign-ups pick a plan to try only when they get a free period that is billed after. */
+export function signUpPlans(): PlanId[] {
+  return newUsersGetFreePeriod() && isBillingActive() ? offeredPlans() : [];
 }

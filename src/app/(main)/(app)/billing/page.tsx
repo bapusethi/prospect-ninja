@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { Banner } from "@/components/Banner";
-import { CheckoutButton, PortalButton } from "@/components/BillingButtons";
+import { PortalButton } from "@/components/BillingButtons";
 import { Card } from "@/components/Card";
 import { PageHeader } from "@/components/PageHeader";
+import { PlanForm } from "@/components/PlanForm";
+import { PLANS } from "@/config/plans";
 import { getRequestBilling, requireUser } from "@/lib/session";
-import { PRICE_LABEL } from "@/modules/billing/config";
+import { getPlanOptions } from "@/modules/billing/prices";
 import type { BillingInfo } from "@/modules/billing/state";
 
 export const metadata: Metadata = { title: "Billing" };
@@ -17,13 +19,13 @@ function summary(billing: BillingInfo): string {
   switch (billing.state) {
     case "free":
       return billing.freePeriodEndsAt
-        ? `You're in your free period: ${billing.daysLeft} ${billing.daysLeft === 1 ? "day" : "days"} left (ends ${formatDay(billing.freePeriodEndsAt)}). Add a card any time; you won't be charged until it ends.`
+        ? `You're in your free period: ${billing.daysLeft} ${billing.daysLeft === 1 ? "day" : "days"} left (ends ${formatDay(billing.freePeriodEndsAt)}). Choose a plan any time; you won't be charged until it ends.`
         : "You're in your free period.";
     case "paid":
       if (billing.subscriptionStatus === "trialing") {
         return billing.cancelAtPeriodEnd
           ? `Your subscription is cancelled and ends with your free period on ${formatDay(billing.currentPeriodEnd ?? billing.freePeriodEndsAt)}. You won't be charged.`
-          : `Your card is on file. Your first charge of ${PRICE_LABEL.replace("/month", "")} is on ${formatDay(billing.currentPeriodEnd ?? billing.freePeriodEndsAt)}, when your free period ends.`;
+          : `Your card is on file. Your first charge is on ${formatDay(billing.currentPeriodEnd ?? billing.freePeriodEndsAt)}, when your free period ends.`;
       }
       if (billing.subscriptionStatus === "past_due") {
         return `We couldn't charge your card. Update it by ${formatDay(billing.graceEndsAt)} to keep your account active.`;
@@ -40,7 +42,7 @@ function summary(billing: BillingInfo): string {
   }
 }
 
-/** Spec 006 (PAY-3, PAY-4): open on hold, like /settings. */
+/** Specs 006 (PAY-3, PAY-4) and 010 (PLN-4, PLN-5): open on hold, like /settings. */
 export default async function BillingPage({
   searchParams,
 }: {
@@ -61,13 +63,14 @@ export default async function BillingPage({
     );
   }
 
-  const canSubscribe = billing.state !== "paid";
+  const formState = billing.state === "paid" ? null : billing.state;
+  const plans = formState ? await getPlanOptions() : [];
   return (
     <>
       <PageHeader
         kicker="Workspace"
         title="Billing"
-        description={`One plan: ${PRICE_LABEL}. Cards are handled by Stripe and never reach our servers.`}
+        description="Your plan and payment. Cards are handled by Stripe and never reach our servers."
       />
       {checkout === "success" ? (
         <Banner tone="info">
@@ -81,15 +84,31 @@ export default async function BillingPage({
             {billing.hadSubscription ? "Your subscription has ended" : "Your free period has ended"}
           </h2>
         ) : null}
+        {formState === "on_hold" ? null : (
+          <p style={{ marginBottom: 8 }}>
+            Plan: <strong>{PLANS[billing.plan].name}</strong>
+            {billing.planStartsAt
+              ? `. ${PLANS[billing.chosenPlan].name} limits start on ${formatDay(billing.planStartsAt)} at 00:00 UTC.`
+              : ""}
+          </p>
+        )}
         <p style={{ marginBottom: 16 }}>{summary(billing)}</p>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
-          {canSubscribe ? <CheckoutButton /> : null}
-          {billing.hasCustomer ? <PortalButton label={canSubscribe ? "Invoices" : "Manage billing"} /> : null}
-        </div>
+        {formState ? (
+          <div style={{ marginBottom: billing.hasCustomer ? 16 : 0 }}>
+            <PlanForm
+              plans={plans}
+              ownPlan={billing.ownPlan}
+              hadSubscription={billing.hadSubscription}
+              state={formState}
+              firstChargeOn={billing.freePeriodEndsAt ? formatDay(billing.freePeriodEndsAt) : null}
+            />
+          </div>
+        ) : null}
+        {billing.hasCustomer ? <PortalButton label={formState ? "Invoices" : "Manage billing"} /> : null}
         {billing.state === "paid" ? (
           <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 12 }}>
             Update your card, see invoices or cancel in Manage billing. Cancelling takes effect at the end of the period
-            you&apos;ve paid for.
+            you&apos;ve paid for. To change plan, contact us.
           </p>
         ) : null}
       </Card>

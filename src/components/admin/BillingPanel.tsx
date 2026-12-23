@@ -35,7 +35,7 @@ type Panel = {
     oldEndsAt: string | null;
     newEndsAt: string | null;
     note: string | null;
-    data: { oldPlan?: PlanId; newPlan?: PlanId; override?: PlanId | null } | null;
+    data: { oldPlan?: PlanId; newPlan?: PlanId; override?: PlanId | null; source?: "stripe" | "user" } | null;
     createdAt: string;
   }>;
 };
@@ -288,7 +288,13 @@ export function BillingPanel({ userId }: { userId: string }) {
                         {event.type === "plan_changed" && event.data?.oldPlan && event.data.newPlan ? (
                           <div className={styles.hint}>
                             {PLANS[event.data.oldPlan].name} → {PLANS[event.data.newPlan].name}
-                            {event.data.override ? "" : " (follow Stripe)"}
+                            {event.data.source === "stripe"
+                              ? " (Stripe)"
+                              : event.data.source === "user"
+                                ? " (chosen by the user)"
+                                : event.data.override
+                                  ? ""
+                                  : " (follow Stripe)"}
                           </div>
                         ) : null}
                         {event.actorUserId ? <div className={styles.hint}>by {event.actorUserId}</div> : null}

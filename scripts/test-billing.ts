@@ -124,6 +124,9 @@ stripeTransport.fetch = async (url, init) => {
   if (pathName === "/billing_portal/sessions") {
     return json(200, { id: "bps_test", url: "https://billing.stripe.test/p/session" });
   }
+  if (pathName === "/prices/price_test_99aud") {
+    return json(200, { id: "price_test_99aud", product: "prod_starter", unit_amount: 9900, currency: "aud", recurring: { interval: "month" } });
+  }
   const sub = /^\/subscriptions\/(.+)$/.exec(pathName);
   if (sub) {
     const found = subscriptions.get(decodeURIComponent(sub[1]));
@@ -166,6 +169,10 @@ function setBilling(userId: string, data: Partial<BillingRow>) {
 
 function stripeEvent(type: string, object: Record<string, unknown>, created = new Date()): StripeEvent {
   eventSeq += 1;
+  // The webhook reads the current subscription from Stripe (spec 010, PLN-3).
+  if (/^customer\.subscription\.(created|updated)$/.test(type)) {
+    subscriptions.set(String(object.id), object);
+  }
   return { id: `evt_${suffix}_${eventSeq}`, type, created: Math.floor(created.getTime() / 1000), data: { object } };
 }
 
@@ -211,6 +218,7 @@ async function main() {
     STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
     STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
     STRIPE_PRICE_ID: process.env.STRIPE_PRICE_ID,
+    STRIPE_PRICE_ID_GROWTH: process.env.STRIPE_PRICE_ID_GROWTH,
     ADMIN_EMAILS: process.env.ADMIN_EMAILS,
     FREE_PERIOD_DAYS: process.env.FREE_PERIOD_DAYS,
     PAYMENT_GRACE_DAYS: process.env.PAYMENT_GRACE_DAYS,
@@ -230,6 +238,7 @@ async function main() {
     }
   };
   stripe(true);
+  delete process.env.STRIPE_PRICE_ID_GROWTH;
   delete process.env.FREE_PERIOD_DAYS;
   delete process.env.PAYMENT_GRACE_DAYS;
 
@@ -322,7 +331,7 @@ async function main() {
     console.log("PAY-3: Checkout");
     const free3 = await createUser("free3", { freePeriodEndsAt: at(new Date(), days(4)) });
     stripeCalls.length = 0;
-    const checkout = await createCheckoutSession(free3.id);
+    const checkout = await createCheckoutSession(free3.id, "starter");
     const call = stripeCalls.find((c) => c.path === "/checkout/sessions")!;
     check(checkout.url.startsWith("https://checkout.stripe.test/"), "returns the Stripe Checkout URL");
     check(call.params.get("mode") === "subscription" && call.params.get("line_items[0][price]") === "price_test_99aud", "subscription mode, the AUD $99/month price");
@@ -335,11 +344,11 @@ async function main() {
     check(![...call.params.keys()].some((key) => /card|cvc|exp/i.test(key)), "no card details in our request");
     const held3 = await createUser("held3", { freePeriodEndsAt: at(new Date(), -days(1)) });
     stripeCalls.length = 0;
-    await createCheckoutSession(held3.id);
+    await createCheckoutSession(held3.id, "starter");
     check(!stripeCalls[0].params.has("subscription_data[trial_end]"), "on-hold user: no trial, charged at once");
     const soon3 = await createUser("soon3", { freePeriodEndsAt: at(new Date(), days(1)) });
     stripeCalls.length = 0;
-    await createCheckoutSession(soon3.id);
+    await createCheckoutSession(soon3.id, "starter");
     const soonTrial = Number(stripeCalls[0].params.get("subscription_data[trial_end]")) * 1000;
     check(soonTrial - Date.now() >= 48 * 3600 * 1000, "under 48h left: Checkout gets its 48h minimum (aligned on completion)");
     const before = await bill(held3.id);
@@ -452,7 +461,7 @@ async function main() {
     console.log("PAY-4: manage and cancel");
     await expectBillingError(() => createPortalSession(free3.id), 409, "Portal without a customer", "no_customer");
     check((await createPortalSession(pay.id)).url.startsWith("https://billing.stripe.test/"), "Portal URL for a customer");
-    await expectBillingError(() => createCheckoutSession(pay.id), 409, "Checkout while subscribed", "already_subscribed");
+    await expectBillingError(() => createCheckoutSession(pay.id, "starter"), 409, "Checkout while subscribed", "already_subscribed");
     const periodEnd = at(new Date(), days(20));
     await handleStripeEvent(
       stripeEvent("customer.subscription.updated", {
@@ -467,7 +476,7 @@ async function main() {
     await handleStripeEvent(stripeEvent("customer.subscription.deleted", { id: `sub_pay_${suffix}`, customer: `cus_pay_${suffix}`, status: "canceled" }));
     check((await getUserBillingState(pay.id)) === "on_hold", "after the subscription ends → on_hold");
     stripeCalls.length = 0;
-    await createCheckoutSession(pay.id);
+    await createCheckoutSession(pay.id, "starter");
     check(
       stripeCalls[0].params.get("customer") === `cus_pay_${suffix}` && !stripeCalls[0].params.has("subscription_data[trial_end]"),
       "re-subscribing reuses the customer and charges at once",
@@ -582,6 +591,7 @@ async function main() {
       "src/app/api/v1/billing/route.ts",
       "src/app/api/v1/billing/checkout/route.ts",
       "src/app/api/v1/billing/portal/route.ts",
+      "src/app/api/v1/billing/plan/route.ts",
       "src/app/api/v1/integrations/route.ts",
       "src/app/api/v1/integrations/unipile/route.ts",
     ];

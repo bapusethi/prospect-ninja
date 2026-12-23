@@ -2,84 +2,35 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { resolveAuthUrl } from "@/lib/auth-env";
 import { prisma } from "@/lib/db";
-import { DAY_MS, paymentGraceDays, stripeConfig } from "./config";
+import { DEFAULT_PLAN, type PlanId } from "@/config/plans";
+import { DAY_MS, paymentGraceDays, planPriceId } from "./config";
 import { sendBillingEmail } from "./emails";
+import { lockPlan, planChangeData } from "./plans";
+import { parseOfferedPlan, planForSubscriptionPrice, type SubscriptionPrice } from "./prices";
 import {
+  EMPTY_BILLING,
+  contextFromEnv,
   getBillingInfo,
+  getBillingState,
   graceEndsAt,
   loadUserBilling,
   upsertUserBilling,
   withBilling,
   type BillingRow,
 } from "./state";
+import { BillingApiError, stripeRequest, type StripeParams } from "./stripeClient";
+
+export { BillingApiError, StripeRequestError, stripeTransport } from "./stripeClient";
 
 /**
- * Spec 006 — Stripe Checkout, Customer Portal and webhooks (PAY-3, PAY-4, PAY-9).
- * Talks to the Stripe REST API with fetch; card details only ever go to
- * Stripe's hosted pages. STRIPE_SECRET_KEY stays on the server (INV-8).
+ * Specs 006 and 010 — Stripe Checkout, Customer Portal and webhooks (PAY-3,
+ * PAY-4, PAY-9, PLN-3, PLN-5). Card details only ever go to Stripe's hosted pages.
  */
 
-const STRIPE_API = "https://api.stripe.com/v1";
 /** Stripe Checkout refuses a trial_end less than 48 hours away. */
 const CHECKOUT_MIN_TRIAL_MS = 48 * 60 * 60 * 1000;
 /** Signatures older than this are refused (Stripe's default tolerance). */
 const SIGNATURE_TOLERANCE_S = 300;
-
-export class BillingApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly code?: string,
-  ) {
-    super(message);
-    this.name = "BillingApiError";
-  }
-}
-
-export class StripeRequestError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-    this.name = "StripeRequestError";
-  }
-}
-
-type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
-
-/** Swapped out by scripts/test-billing.ts so no request reaches Stripe. */
-export const stripeTransport: { fetch: FetchLike } = {
-  fetch: (url, init) => fetch(url, init),
-};
-
-type Params = Record<string, string | number | boolean | undefined>;
-
-async function stripeRequest<T>(method: "GET" | "POST", path: string, params: Params = {}): Promise<T> {
-  const { secretKey } = stripeConfig();
-  if (!secretKey) {
-    throw new StripeRequestError("STRIPE_SECRET_KEY is not set.", 500);
-  }
-  const body = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined) {
-      body.set(key, String(value));
-    }
-  }
-  const response = await stripeTransport.fetch(`${STRIPE_API}${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${secretKey}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: method === "POST" ? body.toString() : undefined,
-  });
-  const data = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
-  if (!response.ok) {
-    throw new StripeRequestError(data.error?.message ?? `Stripe returned ${response.status}.`, response.status);
-  }
-  return data as T;
-}
 
 function billingUrl(query = ""): string {
   return new URL(`/billing${query}`, resolveAuthUrl()).toString();
@@ -90,11 +41,17 @@ function unix(date: Date): number {
 }
 
 /**
- * PAY-3: a Checkout session (subscription mode) for the AUD $99/month price.
+ * PAY-3, PLN-5: a Checkout session (subscription mode) for the chosen plan's
+ * price. It doesn't change the user's plan: the webhook does, once they pay.
  * A `free` user gets a trial to the end of their free period, so adding a card
  * early never shortens it; anyone else is charged at once.
  */
-export async function createCheckoutSession(userId: string, now = new Date()): Promise<{ url: string }> {
+export async function createCheckoutSession(
+  userId: string,
+  requestedPlan: unknown,
+  now = new Date(),
+): Promise<{ url: string }> {
+  const plan = parseOfferedPlan(requestedPlan);
   const [info, user] = await Promise.all([getBillingInfo(userId, now), loadUserBilling(userId)]);
   if (!info || !user) {
     throw new BillingApiError("User not found.", 404);
@@ -105,10 +62,9 @@ export async function createCheckoutSession(userId: string, now = new Date()): P
   if (info.state === "paid") {
     throw new BillingApiError("You already have a subscription.", 409, "already_subscribed");
   }
-  const { priceId } = stripeConfig();
-  const params: Params = {
+  const params: StripeParams = {
     mode: "subscription",
-    "line_items[0][price]": priceId,
+    "line_items[0][price]": planPriceId(plan),
     "line_items[0][quantity]": 1,
     client_reference_id: userId,
     "metadata[userId]": userId,
@@ -205,7 +161,7 @@ type StripeSubscription = {
   status: string;
   cancel_at_period_end?: boolean;
   current_period_end?: number;
-  items?: { data?: Array<{ current_period_end?: number }> };
+  items?: { data?: Array<{ current_period_end?: number; price?: SubscriptionPrice }> };
 };
 
 type StripeInvoice = {
@@ -278,14 +234,32 @@ function subscriptionUpdate(
 
 const ENDED_STATUSES = ["canceled", "incomplete_expired"];
 
-type Plan = {
+/** Statuses of a subscription the user has actually started (not an unpaid first invoice). */
+const STARTED_STATUSES = ["trialing", "active", "past_due"];
+
+/** PLN-3: the plan a started subscription is for, or null to leave the user's plan alone. */
+async function subscribedPlan(subscription: StripeSubscription): Promise<PlanId | null> {
+  if (!STARTED_STATUSES.includes(subscription.status)) {
+    return null;
+  }
+  return planForSubscriptionPrice(subscription.id, subscription.items?.data?.[0]?.price);
+}
+
+function readSubscription(id: string): Promise<StripeSubscription> {
+  return stripeRequest<StripeSubscription>("GET", `/subscriptions/${encodeURIComponent(id)}`);
+}
+
+/** What to do for one event. */
+type EventPlan = {
   user: WebhookUser;
   update?: Partial<BillingRow>;
+  /** The payment plan (Starter, Growth) of the user's subscription (PLN-3). */
+  subscribedPlan?: PlanId | null;
   /** Runs after the event is committed (emails, follow-up Stripe calls). */
   after?: () => Promise<void>;
 };
 
-async function planCheckoutCompleted(session: StripeCheckoutSession, now: Date): Promise<Plan | null> {
+async function planCheckoutCompleted(session: StripeCheckoutSession, now: Date): Promise<EventPlan | null> {
   if (session.mode && session.mode !== "subscription") {
     return null;
   }
@@ -301,18 +275,17 @@ async function planCheckoutCompleted(session: StripeCheckoutSession, now: Date):
   if (typeof session.customer === "string") {
     update.stripeCustomerId = session.customer;
   }
-  let after: Plan["after"];
+  let after: EventPlan["after"];
+  let paidPlan: PlanId | null = null;
   if (typeof session.subscription === "string") {
     // customer.subscription.created can arrive first, before the customer is
     // linked; read the subscription now so the state is right either way.
-    const subscription = await stripeRequest<StripeSubscription>(
-      "GET",
-      `/subscriptions/${encodeURIComponent(session.subscription)}`,
-    );
+    const subscription = await readSubscription(session.subscription);
     Object.assign(update, subscriptionUpdate(user, subscription, now));
+    paidPlan = await subscribedPlan(subscription);
     after = () => alignTrialEnd(user, subscription, now);
   }
-  return { user, update, after };
+  return { user, update, subscribedPlan: paidPlan, after };
 }
 
 /**
@@ -340,7 +313,7 @@ async function planSubscriptionEvent(
   type: string,
   subscription: StripeSubscription,
   eventTime: Date,
-): Promise<Plan | null> {
+): Promise<EventPlan | null> {
   const user = await userByCustomer(subscription.customer);
   if (!user) {
     return null;
@@ -365,10 +338,16 @@ async function planSubscriptionEvent(
       },
     };
   }
-  return { user, update: subscriptionUpdate(user, subscription, eventTime) };
+  // Events can arrive late or out of order: use what Stripe has now (PLN-3).
+  const current = await readSubscription(subscription.id);
+  return {
+    user,
+    update: subscriptionUpdate(user, current, eventTime),
+    subscribedPlan: await subscribedPlan(current),
+  };
 }
 
-async function planInvoicePaid(invoice: StripeInvoice): Promise<Plan | null> {
+async function planInvoicePaid(invoice: StripeInvoice): Promise<EventPlan | null> {
   const user = await userByCustomer(invoice.customer);
   if (!user) {
     return null;
@@ -376,7 +355,7 @@ async function planInvoicePaid(invoice: StripeInvoice): Promise<Plan | null> {
   return { user, update: { pastDueSince: null } };
 }
 
-async function planInvoicePaymentFailed(invoice: StripeInvoice, eventTime: Date): Promise<Plan | null> {
+async function planInvoicePaymentFailed(invoice: StripeInvoice, eventTime: Date): Promise<EventPlan | null> {
   const user = await userByCustomer(invoice.customer);
   if (!user) {
     return null;
@@ -407,6 +386,39 @@ async function sendPaymentFailedEmail(user: WebhookUser, pastDueSince: Date) {
   });
 }
 
+/**
+ * PLN-3, PLN-5: the plan columns to write for a subscription to `plan`. The new
+ * limits start at the next 00:00 UTC, or at once when this payment ends a hold.
+ * Never touches planOverride.
+ */
+async function applySubscribedPlan(
+  tx: Prisma.TransactionClient,
+  user: Pick<WebhookUser, "id" | "email">,
+  update: Partial<BillingRow>,
+  plan: PlanId,
+  now: Date,
+): Promise<Partial<BillingRow>> {
+  await lockPlan(tx, user.id);
+  const current = (await tx.userBilling.findUnique({ where: { userId: user.id } })) ?? EMPTY_BILLING;
+  const ctx = contextFromEnv();
+  const endsHold =
+    getBillingState({ ...current, email: user.email }, now, ctx) === "on_hold" &&
+    getBillingState({ ...current, ...update, email: user.email }, now, ctx) === "paid";
+  if ((current.plan ?? DEFAULT_PLAN) !== plan) {
+    await tx.billingEvent.create({
+      data: {
+        userId: user.id,
+        type: "plan_changed",
+        data: { oldPlan: current.plan ?? DEFAULT_PLAN, newPlan: plan, source: "stripe" },
+      },
+    });
+  }
+  return {
+    ...planChangeData(current, { plan }, now),
+    ...(endsHold ? { previousPlan: null, planChangedAt: null } : {}),
+  };
+}
+
 export type WebhookResult = { applied: boolean; reason?: string };
 
 /**
@@ -420,7 +432,7 @@ export async function handleStripeEvent(event: StripeEvent, now = new Date()): P
   }
   const eventTime = fromUnix(event.created) ?? now;
   const object = event.data.object;
-  let plan: Plan | null = null;
+  let plan: EventPlan | null = null;
   switch (event.type) {
     case "checkout.session.completed":
       plan = await planCheckoutCompleted(object as unknown as StripeCheckoutSession, now);
@@ -453,8 +465,12 @@ export async function handleStripeEvent(event: StripeEvent, now = new Date()): P
           data: { type: event.type },
         },
       });
-      if (plan.update && Object.keys(plan.update).length > 0) {
-        await upsertUserBilling(tx, plan.user.id, plan.update);
+      const update = { ...plan.update };
+      if (plan.subscribedPlan) {
+        Object.assign(update, await applySubscribedPlan(tx, plan.user, update, plan.subscribedPlan, now));
+      }
+      if (Object.keys(update).length > 0) {
+        await upsertUserBilling(tx, plan.user.id, update);
       }
     });
   } catch (error) {

@@ -4,7 +4,7 @@ import { getLinkedInConnection } from "@/modules/integrations/service";
 import { disconnectUnipile, UNIPILE_PROVIDER } from "@/modules/integrations/unipileAuth";
 import { DAY_MS, MAX_FREE_PERIOD_DAYS } from "./config";
 import { sendBillingEmail } from "./emails";
-import { chosenPlan, effectivePlan, planChangeData, planSource, planStartsAt } from "./plans";
+import { chosenPlan, effectivePlan, lockPlan, planChangeData, planSource, planStartsAt } from "./plans";
 import { getBillingInfo, loadUserBilling, upsertUserBilling } from "./state";
 import { BillingApiError } from "./stripe";
 
@@ -156,8 +156,7 @@ export async function setPlanOverride(
   await loadTarget(userId);
 
   const row = await runInteractiveTransaction(async (tx) => {
-    // Two changes at once must not both record "the plan before".
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`plan:${userId}`}))`;
+    await lockPlan(tx, userId);
     const current = await tx.userBilling.findUnique({ where: { userId } });
     if ((current?.planOverride ?? null) === override) {
       return current;

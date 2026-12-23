@@ -85,6 +85,11 @@ export function planSource(
   return isPlanId(row?.plan) ? "trial" : "default";
 }
 
+/** One plan change at a time per user, so two can't both record "the plan before". */
+export async function lockPlan(tx: Prisma.TransactionClient, userId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`plan:${userId}`}))`;
+}
+
 /** Users whose chosen plan is `plan`, for the admin list. Mirrors chosenPlan(). */
 export function chosenPlanWhere(plan: PlanId): Prisma.UserWhereInput {
   const matches: Prisma.UserWhereInput[] = [

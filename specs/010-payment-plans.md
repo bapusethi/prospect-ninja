@@ -1,6 +1,6 @@
 # 010 — Payment plans (Starter and Growth)
 
-- **Status:** Approved — part 1 of 3 built
+- **Status:** Approved — parts 1 and 2 of 3 built
 - **Owner:**
 - **Created:** 2026-12-22
 - **Related:** product.md §3 (INV-2, INV-5, INV-10, INV-11), §4.2 (CAMP-3), §4.3 (DISC-2, DISC-5, DISC-7), §4.6 (SEND-3, SEND-6, SEND-9), §4.13 (PAY); specs 001, 003, 006
@@ -113,11 +113,11 @@ Each plan has its own Stripe **product**, found from the plan's configured price
 
 **Acceptance criteria**
 
-- [ ] Given a user who completes Checkout for the Growth product, then `plan` is `growth` once the webhook is processed.
-- [ ] Given a subscription changed to the Starter product in the Stripe dashboard, then `plan` becomes `starter`.
-- [ ] Given two `updated` events delivered in reverse order, then `plan` matches what Stripe has now.
-- [ ] Given an unknown product, then the webhook returns 200, `plan` is unchanged and an error is logged.
-- [ ] Given an admin override, when any webhook arrives, then the override is unchanged.
+- [x] Given a user who completes Checkout for the Growth product, then `plan` is `growth` once the webhook is processed.
+- [x] Given a subscription changed to the Starter product in the Stripe dashboard, then `plan` becomes `starter`.
+- [x] Given two `updated` events delivered in reverse order, then `plan` matches what Stripe has now.
+- [x] Given an unknown product, then the webhook returns 200, `plan` is unchanged and an error is logged.
+- [x] Given an admin override, when any webhook arrives, then the override is unchanged.
 
 ### PLN-4 — Choosing a plan for the free period
 
@@ -128,10 +128,10 @@ Each plan has its own Stripe **product**, found from the plan's configured price
 
 **Acceptance criteria**
 
-- [ ] Given a sign-up that picks Growth, then `plan` is `growth`, the state is `free`, and each campaign can discover 30 prospects that day.
-- [ ] Given a `free` user on day 5 who switches to Growth, then the new limits start at 00:00 UTC and the end date doesn't change.
-- [ ] Given a `paid` or `on_hold` user, when they call the switch route, then 409 `plan_change_not_allowed` and nothing changes.
-- [ ] Given an invalid plan at sign-up, then 400 and no user is created.
+- [x] Given a sign-up that picks Growth, then `plan` is `growth`, the state is `free`, and each campaign can discover 30 prospects that day.
+- [x] Given a `free` user on day 5 who switches to Growth, then the new limits start at 00:00 UTC and the end date doesn't change.
+- [x] Given a `paid` or `on_hold` user, when they call the switch route, then 409 `plan_change_not_allowed` and nothing changes.
+- [x] Given an invalid plan at sign-up, then 400 and no user is created.
 
 ### PLN-5 — The plan form, and paying
 
@@ -148,12 +148,12 @@ The hold screen (PAY-5) and `/billing` MUST show a **plan form** to any user who
 
 **Acceptance criteria**
 
-- [ ] Given a user whose Growth trial just ended, when they open `/dashboard`, then they see the plan form with Growth preselected.
-- [ ] Given that user picks Starter and pays, then they are `paid` on Starter.
-- [ ] Given an `on_hold` user who tried Starter and pays for Growth, then Growth limits apply as soon as the webhook arrives.
-- [ ] Given a `free` user on a Starter trial who subscribes to Growth, then Growth limits start at 00:00 UTC.
-- [ ] Given a user who abandons Checkout, then their plan and state are unchanged.
-- [ ] Given `POST /billing/checkout` without a plan, then 400 and no Stripe call.
+- [x] Given a user whose Growth trial just ended, when they open `/dashboard`, then they see the plan form with Growth preselected.
+- [x] Given that user picks Starter and pays, then they are `paid` on Starter.
+- [x] Given an `on_hold` user who tried Starter and pays for Growth, then Growth limits apply as soon as the webhook arrives.
+- [x] Given a `free` user on a Starter trial who subscribes to Growth, then Growth limits start at 00:00 UTC.
+- [x] Given a user who abandons Checkout, then their plan and state are unchanged.
+- [x] Given `POST /billing/checkout` without a plan, then 400 and no Stripe call.
 
 ### PLN-6 — Changing plan while paying (parked)
 
@@ -405,16 +405,16 @@ One PR each, in this order. Growth must not go on sale before step 3 ships.
    - [x] Admin override, column and filter (PLN-10)
    - [x] Replace hard-coded "15" in the UI
 2. **Stripe and the forms**
-   - [ ] Checkout by plan and product mapping (PLN-3, PLN-5)
-   - [ ] Sign-up choice and switching (PLN-4); plan form; emails and banner
-   - [ ] `docs/stripe-setup.md`: Growth product and price, `STRIPE_PRICE_ID_GROWTH`; portal plan switching stays off (PLN-6 is parked)
+   - [x] Checkout by plan and product mapping (PLN-3, PLN-5)
+   - [x] Sign-up choice and switching (PLN-4); plan form; emails and banner
+   - [x] `docs/stripe-setup.md`: Growth product and price, `STRIPE_PRICE_ID_GROWTH`; portal plan switching stays off (PLN-6 is parked)
 3. **Sending**
    - [ ] `InvitationUsage`, limits and block (PLN-8)
    - [ ] Waiting list, automatic sending and the texts (PLN-8)
    - [ ] Background bulk send (PLN-9)
 4. **Follow-up, own spec and PR:** at most 3 active campaigns per user, on both plans
 5. **Verify and fold back** (with each PR)
-   - [ ] Part 1: `tests/plans.test.ts`. Later parts: extend `test-billing.ts`, `test-approval-limit.ts`, `test-discovery.ts`, `test-messages.ts`, `test-campaigns.ts`
+   - [ ] Part 1: `tests/plans.test.ts`; part 2: `tests/plan-billing.test.ts`. Later parts: extend `test-billing.ts`, `test-approval-limit.ts`, `test-discovery.ts`, `test-messages.ts`, `test-campaigns.ts`
    - [ ] Update `product.md` (INV-5, INV-10, INV-12, CAMP-3, DISC, SEND, PAY) and README
 
 ## 9. Open questions
@@ -444,6 +444,15 @@ Resolved (2026-12-22):
 - `connectionRequestsPerUserPerWeek` is in the config but not enforced until part 3.
 - The campaign form no longer sends `dailyDiscoverLimit`; a missing value keeps the campaign's own cap.
 
+**Part 2**
+
+- `prices.ts` reads prices and products (cached 10 minutes); `switchPlan.ts` is the free-period switch; the REST client moved to `stripeClient.ts`.
+- A subscription on a configured price is matched without reading Stripe's prices, so a price outage only fails webhooks for other prices.
+- `plan` is set only from a started subscription (`trialing`, `active`, `past_due`), not an `incomplete` one whose first payment hasn't gone through.
+- The plan in a sign-up request is ignored when sign-ups aren't billed, so nobody can give themselves Growth limits for free.
+- Plan changes by the user and by Stripe are also logged as `plan_changed`, with `source` in `data`.
+- The first-charge text on `/billing` no longer names an amount: a subscriber may be on an older price.
+
 ## 11. Changelog
 
 - 2026-12-22 — Draft created.
@@ -455,3 +464,4 @@ Resolved (2026-12-22):
 - 2026-12-23 — PLN-7 reviewed. PLN-8: messages over a limit now wait and are sent automatically, with clear texts for each cause.
 - 2026-12-23 — PLN-8 reviewed. Relinking LinkedIn can reset the counts: accepted as a known gap.
 - 2026-12-23 — Approved. Renumbered from 009 (taken by inbox campaign tags). Part 1 built.
+- 2026-12-23 — Part 2 built (PLN-3, PLN-4, PLN-5).
