@@ -175,15 +175,15 @@ model AiScoringBatch {
 
 /// The AI's verdict on one discovery candidate for one campaign. Every candidate is kept, added or not.
 model ProspectEvaluation {
-  id             String          @id @default(cuid())
+  id             String              @id @default(cuid())
   userId         String
-  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   campaignId     String
-  campaign       Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  campaign       Campaign            @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   discoveryRunId String?
-  discoveryRun   DiscoveryRun?   @relation(fields: [discoveryRunId], references: [id], onDelete: SetNull)
+  discoveryRun   DiscoveryRun?       @relation(fields: [discoveryRunId], references: [id], onDelete: SetNull)
   batchId        String?
-  batch          AiScoringBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  batch          AiScoringBatch?     @relation(fields: [batchId], references: [id], onDelete: SetNull)
   /// Discovery provider id, e.g. "unipile".
   source         String
   externalId     String
@@ -201,10 +201,10 @@ model ProspectEvaluation {
   /// added | qualified (passed, waiting for quota) | below_threshold | excluded | stale
   decision       String
   prospectId     String?
-  prospect       Prospect?       @relation(fields: [prospectId], references: [id], onDelete: SetNull)
+  prospect       Prospect?           @relation(fields: [prospectId], references: [id], onDelete: SetNull)
   candidate      DiscoveryCandidate?
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
 
   @@unique([campaignId, externalId])
   @@index([campaignId, decision, score])
@@ -567,7 +567,8 @@ model BillingEvent {
 /// user, created when first needed. No row (or a null freePeriodEndsAt) means
 /// the user is not billed until an admin sets an end date (PAY-2).
 model UserBilling {
-  userId               String    @id
+  id                   String    @id @default(cuid())
+  userId               String    @unique
   user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// End of the free period (PAY-1, PAY-8). Null: not billed.
   freePeriodEndsAt     DateTime?
