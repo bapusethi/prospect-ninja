@@ -47,7 +47,7 @@ Prefix: `PLN` (plans).
 | --- | --- | --- | --- |
 | New prospects per **campaign** per UTC day | `prospectsPerCampaignPerDay` | **15** | **30** |
 | Connection requests per **user** per UTC day | `connectionRequestsPerUserPerDay` | **15** | **30** |
-| Connection requests per user in any 7 UTC days | `connectionRequestsPerUserPerWeek` | **150** | **150** |
+| Connection requests per user in any 7 UTC days | `connectionRequestsPerUserPerWeek` | **200** | **200** |
 | Price | read from Stripe | AUD $99/month | set in Stripe |
 
 - All limits MUST live in one configuration file, `src/config/plans.ts`, and nowhere else. Changing a number there and deploying is all it takes to change a limit. No other code or UI text may hard-code 15 or 30.
@@ -58,13 +58,13 @@ export const PLANS = {
     name: "Starter",
     prospectsPerCampaignPerDay: 15,
     connectionRequestsPerUserPerDay: 15,
-    connectionRequestsPerUserPerWeek: 150,
+    connectionRequestsPerUserPerWeek: 200,
   },
   growth: {
     name: "Growth",
     prospectsPerCampaignPerDay: 30,
     connectionRequestsPerUserPerDay: 30, // Unipile refuses more than 50 a day by default
-    connectionRequestsPerUserPerWeek: 150, // LinkedIn: ~200 a week on a paid account, ~150 on a free one
+    connectionRequestsPerUserPerWeek: 200, // LinkedIn: ~200 a week on a paid account
   },
 } as const;
 ```
@@ -189,7 +189,7 @@ Each user gets the daily and weekly connection request limits of their plan (PLN
 
 A user has one linked LinkedIn account, and requests MUST be counted against that **account** (Unipile `account_id`), because that is what LinkedIn limits.
 
-**Why 150 a week:** 30 a day for 7 days is 210, over every weekly figure Unipile gives (see §7, *External providers*). 150 allows 30 a day on 5 days out of 7.
+**Why 200 a week:** LinkedIn also limits by the week, at about 200 for a paid account (see §7, *External providers*). 30 a day for 7 days is 210, so the limit only affects a user who sends 30 every day: they get 20 on the seventh. Starter can't reach it (105). Unipile's lower figure of ~150 is for free accounts sending without a note, which the app never does.
 
 - A slot is reserved atomically just before the request is sent. It is given back only if LinkedIn or Unipile clearly refused it (a 4xx). After a timeout or 5xx it stays used, because the request may have gone out.
 - Messages to people already connected are chats, not connection requests. They don't count and aren't blocked.
@@ -201,7 +201,7 @@ A user has one linked LinkedIn account, and requests MUST be counted against tha
 **Acceptance criteria**
 
 - [ ] Given a Growth account that sent 30 requests today, then the 31st isn't sent, its message stays `approved`, and no slot is used.
-- [ ] Given a Growth account that sent 30 a day for 5 days, then the next request is refused on day 6 with the date it can be sent.
+- [ ] Given a Growth account that sent 30 a day for 6 days, then on day 7 it can send 20, and the 21st is refused with the date it can be sent.
 - [ ] Given an account at its limit, when the user sends to someone they are connected to, then it goes out as a chat.
 - [ ] Given 20 sends at once with 5 slots left, then exactly 5 requests go out.
 - [ ] Given Unipile returns 403 `usage_limit_reached`, then the message stays `approved` and later queued requests from that account aren't attempted.
@@ -347,8 +347,8 @@ Billing counts as configured (PAY-11) with the secret key, the webhook secret an
 | Rule | Figure | 30 a day? |
 | --- | --- | --- |
 | Unipile's default limiter, connection requests | 1 every 10 s, 50 per day | OK, if spaced (PLN-9) |
-| LinkedIn, paid account (Premium, Sales Navigator, Recruiter) | 80–100 per day, **~200 per week** | OK per day; 7 days = 210, over |
-| LinkedIn, free account, **no note** | **~150 per week** | 5 days a week at most |
+| LinkedIn, paid account (Premium, Sales Navigator, Recruiter) | 80–100 per day, **~200 per week** | OK per day; 7 days = 210, so capped at 200 (PLN-8) |
+| LinkedIn, free account, **no note** | **~150 per week** | Doesn't apply: the app always sends a note |
 | LinkedIn, free account, **with a note** | **~5 per month** | **No** (nor Starter's 15) |
 
 - **These are Unipile's recommendations, not guarantees.** Unipile says LinkedIn doesn't publish its limits. Some third-party guides put the weekly limit nearer 100.
@@ -403,3 +403,4 @@ Resolved (2026-12-22):
 - 2026-12-22 — Draft created.
 - 2026-12-22 — Q1, Q2 and Q4 resolved: prospects per campaign (not per user); limits in `src/config/plans.ts`; prices and products read from Stripe, so `STRIPE_PRICE_ID_GROWTH` is the only new variable; 3-active-campaign limit split into its own PR.
 - 2026-12-23 — PLN-1 review: limit keys renamed to `connectionRequestsPerUserPerDay` / `PerWeek`; plan changes take effect at the next 00:00 UTC instead of at once.
+- 2026-12-23 — Weekly connection request limit set to 200 (was 150) on both plans.
