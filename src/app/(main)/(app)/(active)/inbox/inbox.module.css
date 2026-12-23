@@ -1,3 +1,8 @@
+.filterBar {
+  max-width: 280px;
+  margin-bottom: 14px;
+}
+
 .tabs {
   display: flex;
   flex-wrap: wrap;
@@ -323,6 +328,21 @@
 
 .threadYou {
   color: var(--muted);
+}
+
+.threadCampaign {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.threadCampaign.noCampaign,
+.noCampaign {
+  color: var(--muted);
+  font-weight: 400;
 }
 
 /* Thread view */

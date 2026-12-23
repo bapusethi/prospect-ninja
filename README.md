@@ -117,6 +117,12 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 - **Setup:** see [`docs/stripe-setup.md`](docs/stripe-setup.md) for the Stripe dashboard, webhooks and environment variables, for both development (test mode) and production (live mode), and for starting billing for existing users.
 - Tests: `npm run test:billing` (Stripe and Unipile mocked). See [`specs/006-payment-firewall.md`](specs/006-payment-firewall.md).
 
+## Inbox campaigns
+
+- Each inbox thread shows the campaign of its matching prospect, and the inbox can be filtered by any mix of campaigns and "No campaign".
+- To fill in threads with no campaign: `npm run tag:inbox -- <user email> <campaign id>` lists them, and adding `--apply` saves. Add `--thread <threadId>` (repeatable) to pick threads. Threads that have a campaign are never changed.
+- Tests: `npx vitest run tests/inbox-campaigns.test.ts`. See [`specs/009-inbox-campaign-tags.md`](specs/009-inbox-campaign-tags.md).
+
 ## Deploy (Vercel)
 
 1. Create a hosted Postgres database (this project uses Supabase).
