@@ -15,3 +15,7 @@ export const INBOX_STATUS_LABELS: Record<InboxStatus, string> = {
 export function isInboxStatus(value: unknown): value is InboxStatus {
   return typeof value === "string" && (INBOX_STATUSES as readonly string[]).includes(value);
 }
+
+/** `campaignId` filter value for threads that belong to no campaign (spec 009). */
+export const NO_CAMPAIGN = "none";
+export const NO_CAMPAIGN_LABEL = "No campaign";

@@ -167,10 +167,13 @@ draft ──edit──▶ pending_review ──approve──▶ approved ──s
 
 ### 4.9 Inbox — `INBX`
 
-- **INBX-1** The inbox lists, for the user's linked account, one **thread** per LinkedIn member who has messaged us (built from the latest 200 inbound and 200 outbound stored webhook events), newest activity first, with name, headline, status and a preview of the latest message in either direction (ours prefixed "You:").
+- **INBX-1** The inbox lists, for the user's linked account, one **thread** per LinkedIn member who has messaged us (built from the latest 200 inbound and 200 outbound stored webhook events), newest activity first, with name, campaign, headline, status and a preview of the latest message in either direction (ours prefixed "You:").
 - **INBX-4** Each thread opens at `/inbox/:threadId`, where `threadId` is the member's LinkedIn provider id, base64url-encoded. It shows, oldest first: their messages, our messages in the same chats (matched by `chat_id`), our sent campaign message (unless it also arrived as a chat message), and when they accepted our connection request. Unknown, malformed or foreign ids return 404.
 - **INBX-5** Accepted connection requests are listed in a separate **Connected** tab, with the campaign / send time when matched, status, a Message action, and a link to the conversation when that member has also messaged us. They do not appear as threads in the other tabs.
 - **INBX-2** Triage status per LinkedIn member: `interested | not_now | meeting_booked` or none. It is shared by the member's thread and connection. Status tabs filter threads; counts per status (threads) and for Connected are shown.
+- **INBX-6** A LinkedIn member has at most one campaign per user, shared by their thread and connection: the campaign of the prospect with their provider id, else of a non-demo prospect without a provider id that has the same profile URL identifier, else the one stored in `InboxThreadCampaign`, else "No campaign". With several matching prospects, the most recently messaged wins, then the most recently discovered (spec 009).
+- **INBX-7** The campaign filter is multi-select: any mix of campaigns and "No campaign", or All (the default: every thread, with or without a campaign). It is in the URL as repeated `campaignId=<id>|none`, applies to every tab and its count, and combines with `status`. Unknown or foreign ids are ignored. Inbox query counts do not grow with the number of threads (spec 009).
+- **INBX-8** `npm run tag:inbox -- <user email> <campaign id> [--thread <threadId>]... [--apply]` stores a campaign for threads that have none, across all stored messages. It is a dry run without `--apply` and never changes a thread that has a campaign. Deleting a campaign removes its stored tags (spec 009).
 - **INBX-3** Users can reply from the inbox: 1–8000 characters, sent as a 1:1 LinkedIn message via Unipile. Expired sessions prompt a reconnect.
 
 ### 4.10 Leads CRM — `LEAD`
@@ -233,7 +236,7 @@ Errors are JSON `{ error: string }` with an HTTP status.
 
 ## 6. Data model
 
-See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `Lead`, `LeadOutreach`, `LeadOutreachEvent`, `ApprovalUsage` (approvals per user per UTC day), `SystemPromptVersion` and `ActiveSystemPrompt` (versioned AI prompts, spec 004), `PasswordResetToken` (hashed reset links, spec 005), `UserBilling` (free period end and Stripe subscription, one row per user) and `BillingEvent` (admin billing changes, emails sent, processed Stripe events), spec 006. `User.sessionVersion` invalidates older sessions after a password reset. All user-owned rows cascade on user delete; webhook events do not.
+See `prisma/schema.prisma`. Core entities: `User`, `Campaign`, `Prospect`, `DiscoveryRun`, `OutreachMessage`, `MessageAuditEvent`, `IntegrationConnection`, `WebhookEvent`, `LeadReplyStatus`, `InboxThreadCampaign` (campaign filled in for inbox threads that match no prospect, spec 009), `Lead`, `LeadOutreach`, `LeadOutreachEvent`, `ApprovalUsage` (approvals per user per UTC day), `SystemPromptVersion` and `ActiveSystemPrompt` (versioned AI prompts, spec 004), `PasswordResetToken` (hashed reset links, spec 005), `UserBilling` (free period end and Stripe subscription, one row per user) and `BillingEvent` (admin billing changes, emails sent, processed Stripe events), spec 006. `User.sessionVersion` invalidates older sessions after a password reset. All user-owned rows cascade on user delete; webhook events do not.
 
 ---
 

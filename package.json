@@ -25,6 +25,7 @@
     "check:unipile": "node scripts/run-with-env.js npx tsx scripts/check-unipile.ts",
     "check:campaign-search": "node scripts/run-with-env.js npx tsx scripts/check-campaign-search.ts",
     "link:unipile": "node scripts/run-with-env.js npx tsx scripts/link-unipile.ts",
+    "tag:inbox": "node scripts/run-with-env.js npx tsx scripts/tag-inbox-campaign.ts",
     "test:foundation": "node scripts/run-with-env.js npx tsx scripts/test-foundation.ts",
     "test:leads": "node scripts/run-with-env.js npx tsx scripts/test-leads.ts",
     "test:lead-outreach": "node scripts/run-with-env.js npx tsx scripts/test-lead-outreach.ts",
