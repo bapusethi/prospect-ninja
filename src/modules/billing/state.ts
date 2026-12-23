@@ -28,7 +28,7 @@ export type BillingContext = {
 };
 
 /** A UserBilling row's fields, or all empty for a user without one. */
-export type BillingRow = Omit<UserBilling, "userId" | "createdAt" | "updatedAt">;
+export type BillingRow = Omit<UserBilling, "id" | "userId" | "createdAt" | "updatedAt">;
 
 export const EMPTY_BILLING: BillingRow = {
   freePeriodEndsAt: null,
