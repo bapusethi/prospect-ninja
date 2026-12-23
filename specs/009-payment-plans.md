@@ -72,7 +72,7 @@ export const PLANS = {
 - The daily **approval** limit (INV-10) equals `connectionRequestsPerUserPerDay`; it has no key of its own. Every connection request needs an approval (INV-2), so two separate numbers could contradict each other.
 - A unit test MUST fail if a limit isn't a whole number of at least 1, if a weekly limit is below its daily one, or if a daily connection request limit is above 50.
 - Unused requests are lost: nothing carries over to the next day.
-- **A plan change takes effect at the next 00:00 UTC** (10 or 11 am in Sydney), when the daily counts restart. Until then the old plan's limits apply, so no day ever mixes two limits. This holds for upgrades, downgrades and admin changes. A user's first plan, chosen at sign-up, applies at once. The UI MUST say when the new limits start.
+- **A plan change takes effect at the next 00:00 UTC** (10 or 11 am in Sydney), when the daily counts restart. Until then the old plan's limits apply, so no day ever mixes two limits. This holds for upgrades, downgrades and admin changes. Two exceptions apply at once: a user's first plan, chosen at sign-up, and the plan a user pays for to end a hold (PLN-5). The UI MUST say when the new limits start.
 
 **Acceptance criteria**
 
@@ -90,7 +90,7 @@ export const PLANS = {
 - **`plan`**: chosen by the user for their free period, then set from Stripe.
 - **`planOverride`**: set by an admin.
 
-The **chosen plan** is `planOverride ?? plan ?? "starter"`. The **effective plan** is the chosen plan, except on the UTC day it changed, when it is still the plan before the change (PLN-1). One function (`getUserPlan(userId)`) computes it, and every limit check uses it. A user with no `UserBilling` row, an exempt user, and every user when Stripe isn't configured are all Starter unless an admin overrides them.
+The **chosen plan** is `planOverride ?? plan ?? "starter"`. The **effective plan** is the chosen plan, except on the UTC day it changed, when it is still the plan before the change (PLN-1, which also lists the exceptions). One function (`getUserPlan(userId)`) computes it, and every limit check uses it. A user with no `UserBilling` row, an exempt user, and every user when Stripe isn't configured are all Starter unless an admin overrides them.
 
 The plan never decides access. That stays with the billing state (spec 006): an override to Growth doesn't lift a hold.
 
@@ -141,6 +141,7 @@ The hold screen (PAY-5) and `/billing` MUST show a **plan form** to any user who
 - A `free` user may subscribe early to either plan. As in PAY-3, the first charge is at `freePeriodEndsAt`.
 - If Stripe can't be reached for the price, the form shows the plans without prices rather than failing.
 - An `on_hold` user is charged at once. There is no second free period, even on the other plan.
+- When a payment ends a hold, the plan they paid for applies **at once**, not from the next 00:00 UTC: the webhook clears `previousPlan` and `planChangedAt`. Nothing could be discovered or sent during the hold. Anything used earlier the same day still counts.
 - Opening Checkout MUST NOT change `plan`. Only the webhook does (PLN-3), so abandoning it changes nothing.
 - An `on_hold` user with an override still picks and pays for either plan. The override only affects limits.
 - The free-period banner, reminder email and hold email MUST say *"Choose a plan"* and link to `/billing`, instead of quoting a single price.
@@ -149,6 +150,8 @@ The hold screen (PAY-5) and `/billing` MUST show a **plan form** to any user who
 
 - [ ] Given a user whose Growth trial just ended, when they open `/dashboard`, then they see the plan form with Growth preselected.
 - [ ] Given that user picks Starter and pays, then they are `paid` on Starter.
+- [ ] Given an `on_hold` user who tried Starter and pays for Growth, then Growth limits apply as soon as the webhook arrives.
+- [ ] Given a `free` user on a Starter trial who subscribes to Growth, then Growth limits start at 00:00 UTC.
 - [ ] Given a user who abandons Checkout, then their plan and state are unchanged.
 - [ ] Given `POST /billing/checkout` without a plan, then 400 and no Stripe call.
 
@@ -264,6 +267,7 @@ model UserBilling {
   planOverride String?
   /// The effective plan before the latest change; applies until the end of
   /// planChangedAt's UTC day. A second change that day leaves both as they are.
+  /// Both are cleared when a payment ends a hold (PLN-5).
   previousPlan  String?
   planChangedAt DateTime?
 }
@@ -404,3 +408,4 @@ Resolved (2026-12-22):
 - 2026-12-22 — Q1, Q2 and Q4 resolved: prospects per campaign (not per user); limits in `src/config/plans.ts`; prices and products read from Stripe, so `STRIPE_PRICE_ID_GROWTH` is the only new variable; 3-active-campaign limit split into its own PR.
 - 2026-12-23 — PLN-1 review: limit keys renamed to `connectionRequestsPerUserPerDay` / `PerWeek`; plan changes take effect at the next 00:00 UTC instead of at once.
 - 2026-12-23 — Weekly connection request limit set to 200 (was 150) on both plans.
+- 2026-12-23 — PLN-2 to PLN-5 reviewed. Added: a plan paid for to end a hold applies at once.
