@@ -2,7 +2,6 @@ import { Prisma } from "@prisma/client";
 import { resolveAuthUrl } from "@/lib/auth-env";
 import { prisma } from "@/lib/db";
 import { sendEmail } from "@/lib/email";
-import { PRICE_LABEL } from "./config";
 
 /**
  * Spec 006 (PAY-10) billing emails, sent over the SMTP setup from spec 005.
@@ -43,22 +42,22 @@ export function renderBillingEmail(
     case "started":
       subject = "Prospect Ninja is moving to a paid plan";
       lines = [
-        `Prospect Ninja now costs ${PRICE_LABEL}.`,
+        `Prospect Ninja now has paid plans. You can compare them and see prices on the billing page.`,
         `You have a free period until ${formatDay(template.freePeriodEndsAt)}: nothing changes until then, and you don't need a card yet.`,
-        `Add a card any time before then to keep your campaigns running. You won't be charged until your free period ends.`,
+        `Choose a plan any time before then to keep your campaigns running. You won't be charged until your free period ends.`,
       ];
       break;
     case "reminder":
       subject = "Your Prospect Ninja free period ends soon";
       lines = [
-        `Your free period ends on ${formatDay(template.freePeriodEndsAt)}. Add a card to keep your campaigns running — ${PRICE_LABEL}.`,
+        `Your free period ends on ${formatDay(template.freePeriodEndsAt)}. Choose a plan to keep your campaigns running.`,
       ];
       break;
     case "hold":
       subject = "Your Prospect Ninja account is on hold";
       lines = [
         template.subscriptionEnded ? "Your subscription has ended." : "Your free period has ended.",
-        `Your campaigns are paused and your data is safe. Add a card — ${PRICE_LABEL} — to continue where you left off.`,
+        `Your campaigns are paused and your data is safe. Choose a plan to continue where you left off.`,
       ];
       break;
     case "payment_failed":

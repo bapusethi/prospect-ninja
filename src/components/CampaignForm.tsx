@@ -7,21 +7,22 @@ import { Button } from "@/components/Button";
 import { Field, Select, TextArea, TextInput } from "@/components/Field";
 import styles from "./CampaignForm.module.css";
 import {
-  DAILY_PROSPECT_LIMIT,
   MESSAGE_TONES,
   type Icp,
 } from "@/modules/campaigns/schema";
 
 export function CampaignForm({
   campaignId,
+  dailyLimit,
   initial,
 }: {
   campaignId?: string;
+  /** New prospects this campaign may find a day, from the user's plan (spec 010). */
+  dailyLimit: number;
   initial?: {
     name: string;
     description: string;
     isActive: boolean;
-    dailyDiscoverLimit: number;
     icp: Icp;
   };
 }) {
@@ -39,7 +40,6 @@ export function CampaignForm({
       name: String(formData.get("name") ?? ""),
       description: String(formData.get("description") ?? ""),
       isActive: formData.get("isActive") === "on",
-      dailyDiscoverLimit: DAILY_PROSPECT_LIMIT,
       icp: {
         // Targeting fields are no longer on the form; keep any saved values on edit.
         jobTitles: icp?.jobTitles ?? [],
@@ -72,7 +72,7 @@ export function CampaignForm({
       return;
     }
     setSuccess(
-      campaignId ? "Campaign updated." : "Campaign created. Daily limit is 15 prospects.",
+      campaignId ? "Campaign updated." : `Campaign created. Daily limit is ${dailyLimit} prospects.`,
     );
     router.push(
       campaignId ? "/targeting?updated=1" : "/targeting?created=1",
@@ -85,8 +85,7 @@ export function CampaignForm({
       {error ? <Banner tone="error">{error}</Banner> : null}
       {success ? <Banner>{success}</Banner> : null}
       <p className={styles.limitNote}>
-        Each campaign discovers at most {DAILY_PROSPECT_LIMIT} new prospects per
-        day. This limit cannot be increased.
+        This campaign discovers at most {dailyLimit} new prospects per day.
       </p>
       <div className={styles.grid}>
         <div className={styles.wide}>

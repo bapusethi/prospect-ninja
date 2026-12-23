@@ -93,7 +93,7 @@ export async function getActiveProvider(userId: string): Promise<LinkedInProvide
   // A linked LinkedIn account always wins: users send as themselves.
   const accountId = await getLiveUnipileAccountId(userId);
   if (accountId) {
-    return createUnipileProvider(accountId);
+    return createUnipileProvider(accountId, userId);
   }
 
   await ensureDefaultConnection(userId);

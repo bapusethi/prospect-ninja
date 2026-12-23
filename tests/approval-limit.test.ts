@@ -1,12 +1,15 @@
-/** Spec 001: at most 15 approvals per user per UTC day. */
+/** Spec 001: a daily approval limit per user, from their plan (spec 010). */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { createCampaign } from "@/modules/campaigns/service";
-import { DAILY_APPROVAL_LIMIT, DailyApprovalLimitError, getApprovalUsage, takeApprovalSlot } from "@/modules/limits/approvals";
+import { DailyApprovalLimitError, getApprovalUsage, takeApprovalSlot } from "@/modules/limits/approvals";
 import { MESSAGE_STATUS } from "@/modules/outreach/constants";
 import { approveMessage, generateDraftsForCampaign } from "@/modules/outreach/service";
 import { discoverForCampaign } from "@/modules/prospects/service";
+import { PLANS } from "@/config/plans";
 import { campaignInput, createUser, deleteCreatedUsers, hasDatabase } from "./support/db";
+
+const DAILY_APPROVAL_LIMIT = PLANS.starter.connectionRequestsPerUserPerDay;
 
 describe.skipIf(!hasDatabase)("daily approval limit", () => {
   let userId: string;
@@ -24,8 +27,8 @@ describe.skipIf(!hasDatabase)("daily approval limit", () => {
   });
   afterAll(deleteCreatedUsers);
 
-  it("is 15 a day", () => {
-    expect(DAILY_APPROVAL_LIMIT).toBe(15);
+  it("is 15 a day on Starter", async () => {
+    expect((await getApprovalUsage(userId)).limit).toBe(15);
   });
 
   it("counts an approval", async () => {

@@ -1,12 +1,14 @@
-import { prisma } from "@/lib/db";
+import { PLANS, isPlanId, type PlanId } from "@/config/plans";
+import { prisma, runInteractiveTransaction } from "@/lib/db";
 import { getLinkedInConnection } from "@/modules/integrations/service";
 import { disconnectUnipile, UNIPILE_PROVIDER } from "@/modules/integrations/unipileAuth";
 import { DAY_MS, MAX_FREE_PERIOD_DAYS } from "./config";
 import { sendBillingEmail } from "./emails";
+import { chosenPlan, effectivePlan, lockPlan, planChangeData, planSource, planStartsAt } from "./plans";
 import { getBillingInfo, loadUserBilling, upsertUserBilling } from "./state";
 import { BillingApiError } from "./stripe";
 
-/** Spec 006 — admin billing actions (PAY-7, PAY-8). Callers check isAdminEmail on the real user. */
+/** Specs 006 and 010 — admin billing actions (PAY-7, PAY-8, PLN-10). Callers check isAdminEmail on the real user. */
 
 export const DEACTIVATED_MESSAGE = "Disconnected by an administrator.";
 const NOTE_MAX = 500;
@@ -119,7 +121,69 @@ export async function getAdminBillingPanel(userId: string, now = new Date()) {
       ? `https://dashboard.stripe.com/${stripeMode}customers/${user.stripeCustomerId}`
       : null,
     unipile,
+    plan: {
+      effective: effectivePlan(user, now),
+      chosen: chosenPlan(user),
+      override: isPlanId(user.planOverride) ? user.planOverride : null,
+      source: planSource(user),
+      startsAt: planStartsAt(user, now)?.toISOString() ?? null,
+      /** The plan a paying user is charged for, when an override gives them another. */
+      paysFor:
+        billing?.state === "paid" && chosenPlan(user) !== chosenPlan({ plan: user.plan, planOverride: null })
+          ? chosenPlan({ plan: user.plan, planOverride: null })
+          : null,
+    },
     events,
+  };
+}
+
+/**
+ * PLN-10: put a user on a plan by hand, or `null` to follow Stripe (or their
+ * trial choice) again. Changes limits only, from the next 00:00 UTC; Stripe is
+ * not called. Writes a plan_changed event unless nothing changed.
+ */
+export async function setPlanOverride(
+  adminId: string,
+  userId: string,
+  input: { plan?: unknown; note?: unknown },
+  now = new Date(),
+) {
+  const note = parseNote(input.note);
+  const override = input.plan;
+  if (override !== null && !isPlanId(override)) {
+    throw new BillingApiError(`plan must be ${Object.keys(PLANS).join(", ")} or null.`, 400);
+  }
+  await loadTarget(userId);
+
+  const row = await runInteractiveTransaction(async (tx) => {
+    await lockPlan(tx, userId);
+    const current = await tx.userBilling.findUnique({ where: { userId } });
+    if ((current?.planOverride ?? null) === override) {
+      return current;
+    }
+    const updated = await upsertUserBilling(tx, userId, planChangeData(current, { planOverride: override }, now));
+    await tx.billingEvent.create({
+      data: {
+        userId,
+        type: "plan_changed",
+        actorUserId: adminId,
+        note,
+        data: { oldPlan: chosenPlan(current), newPlan: chosenPlan(updated), override } satisfies {
+          oldPlan: PlanId;
+          newPlan: PlanId;
+          override: PlanId | null;
+        },
+      },
+    });
+    return updated;
+  });
+
+  return {
+    userId,
+    plan: effectivePlan(row, now),
+    chosen: chosenPlan(row),
+    source: planSource(row),
+    startsAt: planStartsAt(row, now)?.toISOString() ?? null,
   };
 }
 

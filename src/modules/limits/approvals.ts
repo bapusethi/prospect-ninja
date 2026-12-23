@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { formatTimeUntil, nextUtcMidnight, utcDateOnly } from "@/lib/dates";
+import { getUserPlanLimits } from "@/modules/billing/plans";
 
-/** Campaign messages a user may approve per UTC day, from any page (spec 001, DAL-1). */
-export const DAILY_APPROVAL_LIMIT = 15;
+/**
+ * Campaign messages a user may approve per UTC day, from any page (spec 001,
+ * DAL-1): as many as the connection requests their plan allows (spec 010, PLN-1).
+ */
+async function dailyApprovalLimit(userId: string, now: Date): Promise<number> {
+  return (await getUserPlanLimits(userId, now)).connectionRequestsPerUserPerDay;
+}
 
 export type ApprovalUsage = {
   limit: number;
@@ -13,12 +19,12 @@ export type ApprovalUsage = {
   resetsAt: string;
 };
 
-function usageFrom(used: number, now: Date): ApprovalUsage {
-  const clamped = Math.min(Math.max(used, 0), DAILY_APPROVAL_LIMIT);
+function usageFrom(used: number, limit: number, now: Date): ApprovalUsage {
+  const clamped = Math.min(Math.max(used, 0), limit);
   return {
-    limit: DAILY_APPROVAL_LIMIT,
+    limit,
     used: clamped,
-    remaining: DAILY_APPROVAL_LIMIT - clamped,
+    remaining: limit - clamped,
     resetsAt: nextUtcMidnight(now).toISOString(),
   };
 }
@@ -40,11 +46,14 @@ export async function getApprovalUsage(
   userId: string,
   now = new Date(),
 ): Promise<ApprovalUsage> {
-  const row = await prisma.approvalUsage.findUnique({
-    where: { userId_day: { userId, day: utcDateOnly(now) } },
-    select: { count: true },
-  });
-  return usageFrom(row?.count ?? 0, now);
+  const [row, limit] = await Promise.all([
+    prisma.approvalUsage.findUnique({
+      where: { userId_day: { userId, day: utcDateOnly(now) } },
+      select: { count: true },
+    }),
+    dailyApprovalLimit(userId, now),
+  ]);
+  return usageFrom(row?.count ?? 0, limit, now);
 }
 
 /**
@@ -57,12 +66,13 @@ export async function takeApprovalSlot(
   now = new Date(),
 ): Promise<{ day: Date } | null> {
   const day = utcDateOnly(now);
+  const limit = await dailyApprovalLimit(userId, now);
   const rows = await prisma.$queryRaw<Array<{ count: number }>>`
     INSERT INTO "ApprovalUsage" ("id", "userId", "day", "count", "updatedAt")
     VALUES (${randomUUID()}, ${userId}, ${day}::date, 1, now())
     ON CONFLICT ("userId", "day") DO UPDATE
       SET "count" = "ApprovalUsage"."count" + 1, "updatedAt" = now()
-      WHERE "ApprovalUsage"."count" < ${DAILY_APPROVAL_LIMIT}
+      WHERE "ApprovalUsage"."count" < ${limit}
     RETURNING "count"
   `;
   return rows.length > 0 ? { day } : null;

@@ -6,6 +6,8 @@ import { useState } from "react";
 import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { Field, TextArea } from "@/components/Field";
+import { type RequestLimitNumbers, SendStateNote } from "@/components/SendStateNote";
+import type { SendState } from "@/modules/limits/invitationText";
 import { MESSAGE_STATUS } from "@/modules/outreach/constants";
 
 /** LinkedIn's limit for the note on a connection request. */
@@ -17,12 +19,20 @@ export function MessageReview({
   status,
   linkedinLive,
   approvalLimitReached = false,
+  send,
 }: {
   id: string;
   body: string;
   status: string;
   /** No approvals left today: Approve is off, Send still works (spec 001, DAL-7). */
   approvalLimitReached?: boolean;
+  /** Where the approved message is on its way out (spec 010). */
+  send?: {
+    state: SendState;
+    reason: string | null;
+    after: string | null;
+    limits: RequestLimitNumbers;
+  };
   /**
    * Whether the user has a working Unipile LinkedIn account. When undefined
    * (callers that don't check), the Send hints are left out.
@@ -89,6 +99,13 @@ export function MessageReview({
       {status === MESSAGE_STATUS.sent && !info ? (
         <Banner>Sent on LinkedIn.</Banner>
       ) : null}
+      {send?.state === "sending" ? <Banner>Sending… This message is on its way.</Banner> : null}
+      {send?.state === "waiting" || send?.state === "gave_up" ? (
+        <Banner tone="warn">
+          {send.state === "waiting" ? <strong>Waiting to send. </strong> : null}
+          <SendStateNote reason={send.reason} sendAfter={send.after} limits={send.limits} />
+        </Banner>
+      ) : null}
       {linkedinLive === false && !locked ? (
         <Banner tone="warn">
           LinkedIn isn&apos;t linked, so Send only records a simulated send.{" "}
@@ -153,7 +170,12 @@ export function MessageReview({
         <Button
           type="button"
           variant="secondary"
-          disabled={pending || status !== MESSAGE_STATUS.approved}
+          disabled={
+            pending ||
+            status !== MESSAGE_STATUS.approved ||
+            send?.state === "sending" ||
+            send?.state === "waiting"
+          }
           onClick={() => call(`/api/v1/messages/${id}/send`)}
         >
           Send

@@ -7,12 +7,13 @@ import { judgeCompletion } from "@/modules/ai/judgeCompletion";
 import { env } from "@/lib/env";
 import { usableProductDescription } from "@/modules/ai/facts";
 import { parseIcp } from "@/modules/campaigns/schema";
-import { getActiveProvider } from "@/modules/integrations/service";
+import { getActiveProvider, getLiveUnipileAccountId } from "@/modules/integrations/service";
 import { markNeedsReconnect } from "@/modules/integrations/unipileAuth";
 import {
   getRecentPostsForProspect,
   type RecentPost,
 } from "@/modules/integrations/unipileActivity";
+import type { SendResult } from "@/modules/integrations/types";
 import type { DraftContext, OutreachMessageType } from "@/modules/ai/types";
 import {
   DailyApprovalLimitError,
@@ -20,6 +21,9 @@ import {
   giveBackApprovalSlot,
   takeApprovalSlot,
 } from "@/modules/limits/approvals";
+import { SEND_CLAIM_MS, WAIT_REASON, WAITING_REASONS } from "@/modules/limits/invitationText";
+import { NOT_SENDING, planWaits } from "@/modules/limits/invitations";
+import { queueSends } from "@/modules/outreach/sendQueue";
 import {
   AUDIT_ACTION,
   GENERATION_STATUS,
@@ -68,13 +72,15 @@ const PROTECTED_STATUSES = new Set<string>([
   MESSAGE_STATUS.demoRecorded,
 ]);
 
+const PROCESSED_STATUSES: string[] = [
+  MESSAGE_STATUS.sent,
+  MESSAGE_STATUS.invitationSent,
+  MESSAGE_STATUS.demoRecorded,
+];
+
 /** Delivered (or recorded) messages are final and can't be edited, approved or re-sent. */
 function isProcessed(status: string): boolean {
-  return (
-    status === MESSAGE_STATUS.sent ||
-    status === MESSAGE_STATUS.invitationSent ||
-    status === MESSAGE_STATUS.demoRecorded
-  );
+  return PROCESSED_STATUSES.includes(status);
 }
 
 function isUserEdited(message: {
@@ -90,6 +96,36 @@ function isUserEdited(message: {
 
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** No send of the message is in progress. */
+function notBeingSent(now = new Date()): Prisma.OutreachMessageWhereInput {
+  return {
+    OR: [{ sendStartedAt: null }, { sendStartedAt: { lt: new Date(now.getTime() - SEND_CLAIM_MS) } }],
+  };
+}
+
+const DEMO_PROSPECT_MESSAGE =
+  "This is a DEMO DATA prospect, not a real LinkedIn member, so it can't receive real messages.";
+const BEING_SENT_MESSAGE = "This message is being sent right now. Reload the page in a moment.";
+
+/**
+ * The user's change to a message (edit, reject, mark as sent). It also takes the
+ * message out of the send queue and off the waiting list (spec 010, PLN-8, PLN-9).
+ */
+async function changeMessage(
+  tx: Prisma.TransactionClient,
+  id: string,
+  data: Prisma.OutreachMessageUpdateManyMutationInput,
+) {
+  const { count } = await tx.outreachMessage.updateMany({
+    where: { id, status: { notIn: PROCESSED_STATUSES }, ...notBeingSent() },
+    data: { ...data, ...NOT_SENDING },
+  });
+  if (count === 0) {
+    throw new Error(BEING_SENT_MESSAGE);
+  }
+  return tx.outreachMessage.findUniqueOrThrow({ where: { id } });
 }
 
 export async function generateDraftForProspect(
@@ -364,14 +400,11 @@ export async function editMessage(userId: string, id: string, body: string) {
     throw new Error("Sent or recorded messages cannot be edited.");
   }
   return runInteractiveTransaction(async (tx) => {
-    const updated = await tx.outreachMessage.update({
-      where: { id },
-      data: {
-        body: parsed.body,
-        status: MESSAGE_STATUS.pendingReview,
-        approvedAt: null,
-        approvedBodyHash: null,
-      },
+    const updated = await changeMessage(tx, id, {
+      body: parsed.body,
+      status: MESSAGE_STATUS.pendingReview,
+      approvedAt: null,
+      approvedBodyHash: null,
     });
     await tx.messageAuditEvent.create({
       data: {
@@ -447,13 +480,10 @@ export async function rejectMessage(userId: string, id: string) {
     throw new Error("This message was already processed.");
   }
   return runInteractiveTransaction(async (tx) => {
-    const updated = await tx.outreachMessage.update({
-      where: { id },
-      data: {
-        status: MESSAGE_STATUS.rejected,
-        approvedAt: null,
-        approvedBodyHash: null,
-      },
+    const updated = await changeMessage(tx, id, {
+      status: MESSAGE_STATUS.rejected,
+      approvedAt: null,
+      approvedBodyHash: null,
     });
     await tx.messageAuditEvent.create({
       data: {
@@ -467,7 +497,17 @@ export async function rejectMessage(userId: string, id: string) {
   });
 }
 
-export async function sendMessage(userId: string, id: string) {
+/**
+ * Sends an approved message (INV-2). When a connection request limit is reached
+ * it isn't sent: it is returned still `approved`, with `sendAfter` and
+ * `sendWaitReason` set (spec 010, PLN-8). `queued` is set for background sends:
+ * only a message still in that queue is sent, and only from that account.
+ */
+export async function sendMessage(
+  userId: string,
+  id: string,
+  queued?: { queuedAt: Date; accountId: string },
+) {
   const message = await getMessage(userId, id);
   if (!message) {
     throw new Error("Message not found.");
@@ -483,7 +523,7 @@ export async function sendMessage(userId: string, id: string) {
     actorUserId: userId,
     action: AUDIT_ACTION.sendAttempted,
     bodySnapshot: message.body,
-    metadata: { approved },
+    metadata: { approved, ...(queued ? { background: true } : {}) },
   });
 
   if (isProcessed(message.status)) {
@@ -497,28 +537,55 @@ export async function sendMessage(userId: string, id: string) {
 
   const provider = await getActiveProvider(userId);
   if (provider.id === "unipile" && message.prospect.isDemo) {
-    throw new Error(
-      "This is a DEMO DATA prospect, not a real LinkedIn member, so it can't receive real messages.",
-    );
+    throw new Error(DEMO_PROSPECT_MESSAGE);
   }
-  const result = await provider.sendMessage({
-    linkedinProviderId: message.prospect.linkedinProviderId,
-    prospect: {
-      provider: message.prospect.provider as "demo" | "heyreach",
-      externalId: message.prospect.externalId,
-      linkedinUrl: message.prospect.linkedinUrl,
-      fullName: message.prospect.fullName,
-      headline: message.prospect.headline ?? undefined,
-      companyName: message.prospect.companyName ?? undefined,
-      location: message.prospect.location ?? undefined,
-      industry: message.prospect.industry ?? undefined,
-      rawProfile: (message.prospect.rawProfile ?? {}) as Record<
-        string,
-        string | number | undefined
-      >,
+  if (queued && provider.id !== "unipile") {
+    // LinkedIn was disconnected meanwhile: don't record a simulated send instead.
+    throw new Error("LinkedIn isn't linked any more.");
+  }
+
+  // Claim the message, so that it is sent once however many senders there are.
+  const claimedAt = new Date();
+  const claim = await prisma.outreachMessage.updateMany({
+    where: {
+      id,
+      status: MESSAGE_STATUS.approved,
+      body: message.body,
+      approvedBodyHash: message.approvedBodyHash,
+      ...(queued ? { sendQueuedAt: queued.queuedAt } : {}),
+      ...notBeingSent(claimedAt),
     },
-    body: message.body,
+    data: { sendStartedAt: claimedAt, sendQueuedAt: null },
   });
+  if (claim.count === 0) {
+    throw new Error(BEING_SENT_MESSAGE);
+  }
+
+  let result: SendResult;
+  try {
+    result = await provider.sendMessage({
+      approvedAt: message.approvedAt,
+      linkedinProviderId: message.prospect.linkedinProviderId,
+      prospect: {
+        provider: message.prospect.provider as "demo" | "heyreach",
+        externalId: message.prospect.externalId,
+        linkedinUrl: message.prospect.linkedinUrl,
+        fullName: message.prospect.fullName,
+        headline: message.prospect.headline ?? undefined,
+        companyName: message.prospect.companyName ?? undefined,
+        location: message.prospect.location ?? undefined,
+        industry: message.prospect.industry ?? undefined,
+        rawProfile: (message.prospect.rawProfile ?? {}) as Record<
+          string,
+          string | number | undefined
+        >,
+      },
+      body: message.body,
+    });
+  } catch (error) {
+    await prisma.outreachMessage.update({ where: { id }, data: { sendStartedAt: null } });
+    throw error;
+  }
 
   if (
     result.resolvedProviderId &&
@@ -530,6 +597,26 @@ export async function sendMessage(userId: string, id: string) {
     });
   }
 
+  if (result.wait) {
+    const { reason, until } = result.wait;
+    return runInteractiveTransaction(async (tx) => {
+      const waiting = await tx.outreachMessage.update({
+        where: { id },
+        data: { sendStartedAt: null, sendAfter: until, sendWaitReason: reason },
+      });
+      await tx.messageAuditEvent.create({
+        data: {
+          messageId: id,
+          actorUserId: userId,
+          action: AUDIT_ACTION.sendWaiting,
+          bodySnapshot: message.body,
+          metadata: { provider: provider.id, reason, until: until?.toISOString() ?? null },
+        },
+      });
+      return waiting;
+    });
+  }
+
   if (!result.ok) {
     if (result.needsReconnect) {
       await markNeedsReconnect(userId, result.error ?? "LinkedIn session expired.");
@@ -538,12 +625,10 @@ export async function sendMessage(userId: string, id: string) {
     // keep the message approved so the user can retry; others mark it failed.
     const keepApproved = Boolean(result.needsReconnect || result.retryable);
     await runInteractiveTransaction(async (tx) => {
-      if (!keepApproved) {
-        await tx.outreachMessage.update({
-          where: { id },
-          data: { status: MESSAGE_STATUS.failed },
-        });
-      }
+      await tx.outreachMessage.update({
+        where: { id },
+        data: { ...NOT_SENDING, ...(keepApproved ? {} : { status: MESSAGE_STATUS.failed }) },
+      });
       await tx.messageAuditEvent.create({
         data: {
           messageId: id,
@@ -562,6 +647,7 @@ export async function sendMessage(userId: string, id: string) {
       const recorded = await tx.outreachMessage.update({
         where: { id },
         data: {
+          ...NOT_SENDING,
           status: MESSAGE_STATUS.demoRecorded,
           sentAt: new Date(),
         },
@@ -587,6 +673,7 @@ export async function sendMessage(userId: string, id: string) {
     const sent = await tx.outreachMessage.update({
       where: { id },
       data: {
+        ...NOT_SENDING,
         status: invitation ? MESSAGE_STATUS.invitationSent : MESSAGE_STATUS.sent,
         sentAt: new Date(),
       },
@@ -643,6 +730,37 @@ const DRAFT_QUEUE_STATUSES = [
   MESSAGE_STATUS.approved,
 ];
 
+/** Not queued and not waiting: the app won't send it by itself, so it needs the user. */
+const NEEDS_USER: Prisma.OutreachMessageWhereInput = {
+  sendQueuedAt: null,
+  OR: [{ sendWaitReason: null }, { sendWaitReason: WAIT_REASON.gaveUp }],
+};
+
+/** Include: the latest failed send, for `sendProblem`. */
+const lastSendFailure = {
+  where: { action: AUDIT_ACTION.sendFailed },
+  orderBy: { createdAt: "desc" },
+  take: 1,
+  select: { createdAt: true, metadata: true },
+} satisfies Prisma.OutreachMessage$auditEventsArgs;
+
+/**
+ * Why an approved message is still here: the error of its last send since it
+ * was approved. Background sends have no page to show it on when it happens.
+ */
+export function sendProblem(message: {
+  status: string;
+  approvedAt: Date | null;
+  auditEvents: Array<{ createdAt: Date; metadata: Prisma.JsonValue }>;
+}): string | null {
+  const event = message.auditEvents[0];
+  if (message.status !== MESSAGE_STATUS.approved || !event || !message.approvedAt || event.createdAt < message.approvedAt) {
+    return null;
+  }
+  const error = (event.metadata as { error?: unknown } | null)?.error;
+  return typeof error === "string" ? error : null;
+}
+
 export async function listDraftQueue(userId: string, campaignId?: string) {
   return prisma.outreachMessage.findMany({
     where: {
@@ -653,6 +771,7 @@ export async function listDraftQueue(userId: string, campaignId?: string) {
     include: {
       prospect: true,
       campaign: { select: { id: true, name: true } },
+      auditEvents: lastSendFailure,
     },
     orderBy: { createdAt: "asc" },
   });
@@ -660,63 +779,79 @@ export async function listDraftQueue(userId: string, campaignId?: string) {
 
 export async function countDraftQueue(userId: string) {
   return prisma.outreachMessage.count({
-    where: { campaign: { userId }, status: { in: DRAFT_QUEUE_STATUSES } },
+    where: { campaign: { userId }, status: { in: DRAFT_QUEUE_STATUSES }, ...NEEDS_USER },
   });
 }
 
-/** Gap between bulk sends so LinkedIn doesn't see a burst. */
+/** Gap between bulk sends that aren't made through Unipile's background queue. */
 const BULK_SEND_THROTTLE_MS = 1500;
 
 /**
- * Approves and sends queued drafts one at a time: every one in the queue
- * (optionally for one campaign), or only `ids` when given. Ids not in the
- * user's queue are ignored. Already-approved messages (earlier failed sends)
- * are just re-sent.
+ * Approves queued drafts (every one, optionally for one campaign, or only `ids`)
+ * and sends them. Ids not in the user's queue are ignored. Already-approved
+ * messages (earlier failed sends) are just sent again; queued and waiting ones
+ * are left alone, because the app sends those by itself.
+ *
+ * With LinkedIn linked, the sends run in the background (spec 010, PLN-9):
+ * `queued` of them now, `waiting` when the connection request limits allow.
+ * `notQueued` were approved but the background system couldn't be reached.
+ * Without it they are recorded here, one at a time (`sent`, `simulated`).
  */
 export async function approveAndSendDrafts(
   userId: string,
   options: { campaignId?: string; ids?: string[] } = {},
 ) {
   const wanted = options.ids ? new Set(options.ids) : null;
-  const queued = (await listDraftQueue(userId, options.campaignId)).filter(
-    (message) => !wanted || wanted.has(message.id),
+  const drafts = (await listDraftQueue(userId, options.campaignId)).filter(
+    (message) =>
+      (!wanted || wanted.has(message.id)) &&
+      !message.sendQueuedAt &&
+      !WAITING_REASONS.includes(message.sendWaitReason ?? ""),
   );
-  let sent = 0;
-  let simulated = 0;
-  let limitSkipped = 0;
+  const accountId = await getLiveUnipileAccountId(userId);
+  const result = { queued: 0, waiting: 0, notQueued: 0, sent: 0, simulated: 0, limitSkipped: 0 };
+  const failed: Array<{ id: string; error: string }> = [];
+  const toQueue: Array<{ id: string; approvedAt: Date | null }> = [];
   let limitReached = false;
   let attempted = 0;
-  const failed: Array<{ id: string; error: string }> = [];
-  for (const message of queued) {
+  for (const message of drafts) {
     const needsApproval = message.status !== MESSAGE_STATUS.approved;
     // Past the daily limit, unapproved messages are left as they are, with no
     // LinkedIn call. Already-approved ones are still retried (DAL-6).
     if (needsApproval && limitReached) {
-      limitSkipped += 1;
+      result.limitSkipped += 1;
       continue;
     }
-    if (attempted > 0) {
-      await delay(BULK_SEND_THROTTLE_MS);
-    }
-    attempted += 1;
     try {
+      if (accountId && message.prospect.isDemo) {
+        throw new Error(DEMO_PROSPECT_MESSAGE);
+      }
+      let { approvedAt } = message;
       if (needsApproval) {
         try {
-          await approveMessage(userId, message.id);
+          ({ approvedAt } = await approveMessage(userId, message.id));
         } catch (error) {
           if (error instanceof DailyApprovalLimitError) {
             limitReached = true;
-            limitSkipped += 1;
+            result.limitSkipped += 1;
             continue;
           }
           throw error;
         }
       }
-      const result = await sendMessage(userId, message.id);
-      if (result.status === MESSAGE_STATUS.demoRecorded) {
-        simulated += 1;
+      if (accountId) {
+        toQueue.push({ id: message.id, approvedAt });
+        continue;
+      }
+      if (attempted > 0) {
+        await delay(BULK_SEND_THROTTLE_MS);
+      }
+      attempted += 1;
+      const sent = await sendMessage(userId, message.id);
+      if (sent.status === MESSAGE_STATUS.demoRecorded) {
+        result.simulated += 1;
       } else {
-        sent += 1;
+        result.sent += 1;
       }
     } catch (error) {
       failed.push({
@@ -725,13 +860,48 @@ export async function approveAndSendDrafts(
       });
     }
   }
-  return {
-    sent,
-    simulated,
-    failed,
-    limitSkipped,
-    usage: await getApprovalUsage(userId),
-  };
+  if (accountId && toQueue.length > 0) {
+    Object.assign(result, await queueApproved(userId, accountId, toQueue));
+  }
+  return { ...result, failed, usage: await getApprovalUsage(userId) };
+}
+
+/**
+ * Queues approved messages, oldest approval first. Those past the connection
+ * request limits show as waiting straight away. They are still tried, because a
+ * message to someone already connected isn't a connection request.
+ */
+async function queueApproved(
+  userId: string,
+  accountId: string,
+  messages: Array<{ id: string; approvedAt: Date | null }>,
+) {
+  const ordered = [...messages].sort(
+    (a, b) => (a.approvedAt?.getTime() ?? 0) - (b.approvedAt?.getTime() ?? 0),
+  );
+  const ids = ordered.map((message) => message.id);
+  const waits = await planWaits(userId, accountId, ids.length);
+  await prisma.outreachMessage.updateMany({
+    where: { id: { in: ids } },
+    data: { sendAfter: null, sendWaitReason: null },
+  });
+  for (const [index, wait] of waits.entries()) {
+    if (wait) {
+      await prisma.outreachMessage.update({
+        where: { id: ids[index] },
+        data: { sendAfter: wait.until, sendWaitReason: wait.reason },
+      });
+    }
+  }
+  if (!(await queueSends(userId, accountId, ids))) {
+    await prisma.outreachMessage.updateMany({
+      where: { id: { in: ids }, sendQueuedAt: null },
+      data: { sendAfter: null, sendWaitReason: null },
+    });
+    return { notQueued: ids.length };
+  }
+  const waiting = waits.filter(Boolean).length;
+  return { queued: ids.length - waiting, waiting };
 }
 
 /** Approved messages that haven't gone out yet. */
@@ -745,6 +915,7 @@ export async function listReadyToSend(userId: string, campaignId?: string) {
     include: {
       prospect: true,
       campaign: { select: { id: true, name: true } },
+      auditEvents: lastSendFailure,
     },
     orderBy: { approvedAt: "asc" },
   });
@@ -769,9 +940,9 @@ export async function markMessageSent(userId: string, id: string) {
     throw new Error("Only approved messages can be marked as sent.");
   }
   return runInteractiveTransaction(async (tx) => {
-    const updated = await tx.outreachMessage.update({
-      where: { id },
-      data: { status: MESSAGE_STATUS.sent, sentAt: new Date() },
+    const updated = await changeMessage(tx, id, {
+      status: MESSAGE_STATUS.sent,
+      sentAt: new Date(),
     });
     await tx.messageAuditEvent.create({
       data: {

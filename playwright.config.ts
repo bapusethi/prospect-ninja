@@ -58,6 +58,7 @@ export default defineConfig({
       STRIPE_SECRET_KEY: "",
       STRIPE_WEBHOOK_SECRET: "",
       STRIPE_PRICE_ID: "",
+      STRIPE_PRICE_ID_GROWTH: "",
       SMTP_HOST: "",
       ADMIN_EMAILS: "",
     },

@@ -53,6 +53,16 @@ export class UnipileError extends Error {
     return this.status === 429;
   }
 
+  /** LinkedIn (403) or Unipile's own limiter (429) refuses more of this for now; nothing was done. */
+  get isLimitReached(): boolean {
+    return this.isRateLimited || (this.status === 403 && /usage_limit_reached/i.test(this.body ?? ""));
+  }
+
+  /** A clear "no": the request was not carried out. After a timeout or a 5xx it may have been. */
+  get isRefused(): boolean {
+    return this.status !== undefined && this.status >= 400 && this.status < 500 && this.status !== 408;
+  }
+
   /** The LinkedIn session behind the account is gone and must be re-authenticated. */
   get needsReconnect(): boolean {
     return /disconnected|invalid_credentials|expired_credentials|checkpoint|requires authentication/i.test(

@@ -4,17 +4,19 @@ How to set up Stripe and the billing environment variables for **development** (
 
 ## How it fits together
 
-- Users pay **AUD $99/month** through **Stripe Checkout**, and manage their card, invoices and cancellation in the **Stripe Customer Portal**. Card details never reach our servers.
+- Users pick a plan, **Starter** (AUD $99/month) or **Growth**, and pay through **Stripe Checkout**, and manage their card, invoices and cancellation in the **Stripe Customer Portal**. Card details never reach our servers.
 - Stripe tells the app what happened through **webhooks** sent to `/api/webhooks/stripe`. The webhooks are the source of truth: a user counts as paid only once the webhook has arrived.
 - A user is billed only if they have a **free period end date**. New sign-ups get one (sign-up + 7 days) when `BILLING_ENFORCED=true`. Admins give existing users one in `/admin`.
-- Without all three `STRIPE_*` variables, billing is off for everyone: no banners, no holds, no emails.
+- Each plan is its own Stripe **product**. The product a user subscribes to decides their plan, and the prices shown in the app are read from Stripe. Limits are in `src/config/plans.ts`.
+- Without `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` and `STRIPE_WEBHOOK_SECRET`, billing is off for everyone: no banners, no holds, no emails.
 
 ## Environment variables
 
 | Variable | Required | Development | Production |
 | --- | --- | --- | --- |
 | `STRIPE_SECRET_KEY` | For billing | Test key, `sk_test_…` | Live key, `sk_live_…` |
-| `STRIPE_PRICE_ID` | For billing | Test-mode price, `price_…` | Live-mode price, `price_…` (a different ID) |
+| `STRIPE_PRICE_ID` | For billing | The Starter price in test mode, `price_…` | The Starter price in live mode, `price_…` (a different ID) |
+| `STRIPE_PRICE_ID_GROWTH` | No | The Growth price in test mode, `price_…` | The Growth price in live mode. Without it, Growth isn't offered |
 | `STRIPE_WEBHOOK_SECRET` | For billing | Printed by `stripe listen`, `whsec_…` | Signing secret of the production webhook endpoint, `whsec_…` |
 | `BILLING_ENFORCED` | No (default `false`) | `true` to test new sign-ups being billed | `true` once you're ready to bill new sign-ups |
 | `FREE_PERIOD_DAYS` | No (default `7`) | Leave unset | Leave unset |
@@ -38,14 +40,18 @@ All of these are server-only. Never commit them, and never expose them in client
 
 In the [Stripe dashboard](https://dashboard.stripe.com), switch on **Test mode** (top right).
 
-1. **Create the product and price.**
+1. **Create the Starter product and price.**
    1. Go to **Product catalogue → Add product**.
-   2. Name it `Prospect Ninja` and choose **Recurring**, **AUD 99.00**, **Monthly**. Save.
+   2. Name it `Prospect Ninja Starter` and choose **Recurring**, **AUD 99.00**, **Monthly**. Save.
    3. Open the product and copy the **price ID** under *Pricing* (`price_…`). This is `STRIPE_PRICE_ID`. Use the price ID, not the product ID (`prod_…`).
+
+   Then **create the Growth product** the same way, as a **separate product** (`Prospect Ninja Growth`) with its own monthly price. Its price ID is `STRIPE_PRICE_ID_GROWTH`. Don't add the Growth price to the Starter product: the app tells plans apart by product.
 2. **Configure the Customer Portal.** Go to **Settings → Billing → Customer portal** and turn on:
    - customers can update their **payment methods**;
    - **invoice history** is shown;
    - customers can **cancel subscriptions**, at the **end of the billing period**.
+
+   Leave **switching plans** off: how paying users change plan isn't decided yet (spec 010, PLN-6).
 
    Then click **Save**. Until the portal is saved, **Manage billing** in the app fails.
 3. **Copy the secret key.** Go to **Developers → API keys** and copy the **Secret key** (`sk_test_…`). This is `STRIPE_SECRET_KEY`.
@@ -65,7 +71,8 @@ stripe listen --forward-to localhost:3000/api/webhooks/stripe
 ```bash
 BILLING_ENFORCED="true"
 STRIPE_SECRET_KEY="sk_test_…"
-STRIPE_PRICE_ID="price_…"
+STRIPE_PRICE_ID="price_…"           # Starter
+STRIPE_PRICE_ID_GROWTH="price_…"    # Growth
 STRIPE_WEBHOOK_SECRET="whsec_…"   # from stripe listen
 AUTH_URL="http://localhost:3000"
 ```
@@ -74,8 +81,8 @@ Leave `SMTP_HOST` empty if you don't want test emails actually sent. Then restar
 
 ### 4. Try it
 
-1. Register a new account. With `BILLING_ENFORCED=true`, it gets 7 free days and a **Free period: 7 days left** banner.
-2. Go to **Billing → Add card** and pay with a test card:
+1. Register a new account and pick a plan to try. With `BILLING_ENFORCED=true`, it gets 7 free days and a **Free period: 7 days left** banner.
+2. Go to **Billing**, choose a plan and pay with a test card:
 
 | Card number | Result |
 | --- | --- |
@@ -104,8 +111,8 @@ The hourly emails (reminder 2 days before the end, hold started, grace ending) a
 
 Switch **Test mode** off, then:
 
-1. **Create the product and price** as in development (`Prospect Ninja`, AUD 99.00, Monthly), and copy the live **price ID**.
-2. **Configure the Customer Portal** as in development: payment methods, invoice history, cancel at the end of the billing period. Click **Save**.
+1. **Create the products and prices** as in development, and copy the live **price IDs**. If you already have the AUD $99 product, keep it: it is Starter, and its subscribers become Starter users.
+2. **Configure the Customer Portal** as in development: payment methods, invoice history, cancel at the end of the billing period, no plan switching. Click **Save**.
 3. **Set the failed-payment retries.**
    1. Go to **Settings → Billing → Revenue recovery → Retries**.
    2. Retry failed payments for **1 month**.
@@ -132,7 +139,8 @@ In the Vercel project, under **Settings → Environment Variables**, environment
 | Variable | Value |
 | --- | --- |
 | `STRIPE_SECRET_KEY` | `sk_live_…` |
-| `STRIPE_PRICE_ID` | the live `price_…` |
+| `STRIPE_PRICE_ID` | the live Starter `price_…` |
+| `STRIPE_PRICE_ID_GROWTH` | the live Growth `price_…` |
 | `STRIPE_WEBHOOK_SECRET` | the endpoint's signing secret, `whsec_…` |
 | `BILLING_ENFORCED` | `true` |
 
@@ -145,7 +153,7 @@ Don't put live keys in **Preview** or **Development** environments. Use test key
 ### 3. Deploy and check
 
 1. Redeploy so the new variables take effect.
-2. Sign up with a fresh account. It should show **Free period: 7 days left**, and **Billing → Add card** should open Stripe Checkout.
+2. Sign up with a fresh account. It should show **Free period: 7 days left**, and choosing a plan on **Billing** should open Stripe Checkout.
 
 3. After the first real payment, open the webhook endpoint in Stripe: every delivery should show a **200** response. If your dashboard offers **Send test event**, you can check this earlier: any test event should get a **200**, and the app ignores it because no user matches.
 
@@ -158,6 +166,12 @@ Existing users have no end date, so they aren't billed until you give them one.
 1. In `/admin/user`, apply the filter **No end date (not billed)**.
 2. Tick the users, then choose **Set free period end…**. Pick a date (for example a week from today), add an optional note, and confirm.
 3. Each user gets a *"Prospect Ninja is moving to a paid plan"* email with their date, straight away. Resend's free tier sends at most 100 emails a day, so do no more than about 90 users a day.
+
+### Changing a price or a user's plan
+
+- **Raise a price:** add the new price to the **same product**, then update the environment variable and redeploy. Existing subscribers stay on their old price and keep their plan.
+- **Move a paying user to the other plan:** change the product on their subscription in the Stripe dashboard. The app follows within seconds, and the new limits start at the next 00:00 UTC.
+- **Give someone Growth without charging for it:** use the **Billing** panel in `/admin/user/{id}`. That changes limits only.
 
 ### Turning billing off
 
@@ -172,8 +186,11 @@ Existing users have no end date, so they aren't billed until you give them one.
 
 | Symptom | Likely cause |
 | --- | --- |
-| The Billing page says *Billing is not enabled* | One of the three `STRIPE_*` variables is missing, the user has no end date, or the user is an admin |
-| **Add card** says *Stripe is unavailable* | Stripe rejected the request. The server log has the reason after `[billing] Stripe request failed`: often a product ID used instead of a price ID, or a test price used with a live key (or the other way round) |
+| The Billing page says *Billing is not enabled* | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` or `STRIPE_WEBHOOK_SECRET` is missing, the user has no end date, or the user is an admin |
+| Growth isn't offered | `STRIPE_PRICE_ID_GROWTH` isn't set, or the app wasn't redeployed after setting it |
+| The plan form shows no prices | The app can't read a price from Stripe. The server log has the reason after `[billing] could not read the … price` |
+| Paid, but the plan didn't change | The subscription is for a product the app doesn't know. The log says `unknown product (prod_…)`. Check both price IDs |
+| Choosing a plan says *Stripe is unavailable* | Stripe rejected the request. The server log has the reason after `[billing] Stripe request failed`: often a product ID used instead of a price ID, or a test price used with a live key (or the other way round) |
 | **Manage billing** says *Stripe is unavailable* | The Customer Portal isn't saved in this mode (test or live) |
 | Paid in Stripe, but the app still shows the banner or hold screen | The webhook isn't arriving. Check Stripe's webhook deliveries: a **404** means a wrong URL (it must end in `/api/webhooks/stripe`); a **400** means `STRIPE_WEBHOOK_SECRET` doesn't match this endpoint's signing secret. Locally, check that `stripe listen` is running |
 | Webhook deliveries return **500** | The app hit an error processing the event; Stripe retries automatically. Check the server logs |

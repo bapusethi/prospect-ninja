@@ -59,7 +59,7 @@ export function BulkFreePeriodDialog({ resourceIds, onClose }: ClientActionDialo
       <h2 style={{ fontSize: 18, fontWeight: 600 }}>Set free period end</h2>
       <p style={{ fontSize: 14, color: "#475569" }}>
         For {count} selected user{count === 1 ? "" : "s"}. Users who had no end date start being billed: they get an
-        email with the date, a banner, and must add a card by then. A past date ends the free period now. Admins stay
+        email with the date, a banner, and must choose a plan by then. A past date ends the free period now. Admins stay
         exempt.
       </p>
       <label style={label}>

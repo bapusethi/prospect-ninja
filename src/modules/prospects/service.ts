@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma, runInteractiveTransaction } from "@/lib/db";
 import { utcDateOnly } from "@/lib/dates";
 import { requestCampaignDiscovery, requestDrafts } from "@/inngest/client";
+import { campaignProspectLimit, getUserPlanLimits } from "@/modules/billing/plans";
 import { activeBillingUserWhere } from "@/modules/billing/state";
 import { demoAiProvider, getAiProvider } from "@/modules/ai";
 import {
@@ -18,7 +19,6 @@ import {
 import type { AiProvider } from "@/modules/ai/types";
 import {
   companySizeRange,
-  DAILY_PROSPECT_LIMIT,
   parseIcp,
   type Icp,
 } from "@/modules/campaigns/schema";
@@ -56,7 +56,7 @@ export async function getDiscoveryQuota(userId: string, campaignId: string) {
   if (!campaign) {
     throw new Error("Campaign not found.");
   }
-  const limit = Math.min(campaign.dailyDiscoverLimit, DAILY_PROSPECT_LIMIT);
+  const limit = campaignProspectLimit(campaign.dailyDiscoverLimit, await getUserPlanLimits(userId));
   const run = await prisma.discoveryRun.findUnique({
     where: {
       campaignId_runDate: { campaignId, runDate: utcDateOnly() },
@@ -112,6 +112,10 @@ export async function listProspects(
           select: {
             id: true,
             status: true,
+            sendQueuedAt: true,
+            sendStartedAt: true,
+            sendAfter: true,
+            sendWaitReason: true,
             generationStatus: true,
             aiProvider: true,
             body: true,
@@ -658,7 +662,7 @@ export async function prepareDiscovery(
   overrides: DiscoveryOverrides = {},
 ): Promise<{ quotaReached: true; result: DiscoveryResult } | { quotaReached: false; plan: DiscoveryPlan }> {
   const campaign = await loadActiveCampaign(userId, campaignId);
-  const limit = Math.min(campaign.dailyDiscoverLimit, DAILY_PROSPECT_LIMIT);
+  const limit = campaignProspectLimit(campaign.dailyDiscoverLimit, await getUserPlanLimits(userId));
   const provider = overrides.provider ?? (await getProspectProvider(userId));
   const demo = provider.id === "demo";
   const base = {

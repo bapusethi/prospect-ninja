@@ -1,5 +1,6 @@
 import type { ModelName, ModelOptions, NextAdminOptions } from "@premieroctet/next-admin";
 import { Prisma } from "@prisma/client";
+import { PLANS, PLAN_IDS } from "@/config/plans";
 import { BulkFreePeriodDialog } from "@/components/admin/BulkFreePeriodDialog";
 import { UNIPILE_PROVIDER } from "@/modules/integrations/unipileAuth";
 import { bestOfLabel, latestBestOf } from "@/modules/ai/bestOf";
@@ -12,6 +13,7 @@ import {
   paidUserWhere,
   unpaidUserWhere,
 } from "@/modules/billing/state";
+import { chosenPlan, chosenPlanWhere, planStartsAt, type PlanRow } from "@/modules/billing/plans";
 
 function toDate(value: unknown): Date | null {
   if (!value) {
@@ -29,6 +31,25 @@ type BillingCell = {
 
 /** The billing columns a User row needs (from its UserBilling row). */
 const billingDependsOn = ["billing.freePeriodEndsAt", "billing.subscriptionStatus", "billing.pastDueSince"] as const;
+
+/** The plan columns a User row needs (spec 010, PLN-10). */
+const planDependsOn = [
+  "billing.plan",
+  "billing.planOverride",
+  "billing.previousPlan",
+  "billing.planChangedAt",
+] as const;
+
+/** "Growth", "Growth (admin)" or "Growth (from 00:00 UTC)". */
+function planLabel(row: { billing?: unknown } | undefined): string {
+  const billing = (row?.billing ?? null) as (Omit<PlanRow, "planChangedAt"> & { planChangedAt?: unknown }) | null;
+  const plan = billing && { ...billing, planChangedAt: toDate(billing.planChangedAt) };
+  const notes = [
+    plan?.planOverride ? "admin" : "",
+    planStartsAt(plan, new Date()) ? "from 00:00 UTC" : "",
+  ].filter(Boolean);
+  return PLANS[chosenPlan(plan)].name + (notes.length > 0 ? ` (${notes.join(", ")})` : "");
+}
 
 function rowBilling(row: { email?: unknown; billing?: unknown } | undefined) {
   const billing = (row?.billing ?? null) as BillingCell;
@@ -56,6 +77,7 @@ async function billingFilters() {
     { name: "On hold + LinkedIn linked", group: "billing", value: { AND: [onHold, linkedInLinked] } },
     { name: "Not on hold", group: "billing", value: activeBillingUserWhere(now) ?? {} },
     { name: "No end date (not billed)", group: "billing", value: noFreePeriodEndWhere },
+    ...PLAN_IDS.map((plan) => ({ name: `Plan: ${PLANS[plan].name}`, group: "plan", value: chosenPlanWhere(plan) })),
     { name: "LinkedIn linked", group: "linkedin", value: linkedInLinked },
   ];
 }
@@ -78,6 +100,12 @@ const overrides: ModelOptions<ModelName> = {
           label: "Billing state",
           dependsOn: ["email", ...billingDependsOn],
           formatter: ({ row }) => (row ? getBillingState(rowBilling(row), new Date()) : ""),
+        },
+        {
+          key: "plan",
+          label: "Plan",
+          dependsOn: [...planDependsOn],
+          formatter: ({ row }) => planLabel(row),
         },
         {
           key: "freePeriodEnds",
@@ -125,6 +153,8 @@ const overrides: ModelOptions<ModelName> = {
     list: {
       display: [
         "user",
+        "plan",
+        "planOverride",
         "freePeriodEndsAt",
         "subscriptionStatus",
         "cancelAtPeriodEnd",

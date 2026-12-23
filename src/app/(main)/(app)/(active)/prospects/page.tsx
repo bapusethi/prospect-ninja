@@ -15,7 +15,9 @@ import {
 } from "@/components/ProspectSelection";
 import { formatDateShort } from "@/lib/dates";
 import { requireUser } from "@/lib/session";
+import { getUserPlanLimits } from "@/modules/billing/plans";
 import { listCampaigns } from "@/modules/campaigns/service";
+import { SEND_STATE_LABEL, type SendFields, sendState } from "@/modules/limits/invitationText";
 import { GENERATION_STATUS, MESSAGE_STATUS, isContactedStatus } from "@/modules/outreach/constants";
 import { listProspects } from "@/modules/prospects/service";
 import styles from "./prospects.module.css";
@@ -29,7 +31,7 @@ function initials(name: string): string {
 }
 
 /** One pill per row: contacted, otherwise where the draft is. */
-function prospectStatus(message?: { status: string; generationStatus: string | null } | null): {
+function prospectStatus(message?: (SendFields & { status: string; generationStatus: string | null }) | null): {
   key: string;
   label: string;
 } {
@@ -40,6 +42,10 @@ function prospectStatus(message?: { status: string; generationStatus: string | n
     return { key: "sent", label: "Contacted" };
   }
   if (message.status === MESSAGE_STATUS.approved) {
+    const state = sendState(message);
+    if (state === "sending" || state === "waiting") {
+      return { key: state, label: SEND_STATE_LABEL[state] };
+    }
     return { key: "approved", label: "Approved" };
   }
   if (message.status === MESSAGE_STATUS.failed) {
@@ -80,13 +86,14 @@ export default async function ProspectsPage({
   const user = await requireUser();
   const params = await searchParams;
   const page = params.page ? Number(params.page) : 1;
-  const [campaigns, listed] = await Promise.all([
+  const [campaigns, listed, { prospectsPerCampaignPerDay }] = await Promise.all([
     listCampaigns(user.id),
     listProspects(user.id, {
       campaignId: params.campaignId,
       q: params.q,
       page,
     }),
+    getUserPlanLimits(user.id),
   ]);
   const deletableIds = listed.prospects
     .filter((prospect) => !isContactedStatus(prospect.messages[0]?.status))
@@ -97,7 +104,7 @@ export default async function ProspectsPage({
       <PageHeader
         kicker="Discovery"
         title="Prospects"
-        description="Up to 15 new prospects per campaign per day. Delete a prospect you don't want to free its slot and discover another today."
+        description={`Up to ${prospectsPerCampaignPerDay} new prospects per campaign per day. Delete a prospect you don't want to free its slot and discover another today.`}
       />
       <Card>
         <ProspectDiscoveryBar

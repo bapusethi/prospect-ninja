@@ -4,6 +4,7 @@ import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { EmptyState } from "@/components/EmptyState";
 import { IconSparkles } from "@/components/icons";
+import { MessageStatusBadge } from "@/components/MessageStatusBadge";
 import { PageHeader } from "@/components/PageHeader";
 import { requireUser } from "@/lib/session";
 import { draftGenerationLabel } from "@/modules/outreach/constants";
@@ -67,7 +68,7 @@ export default async function StudioPage() {
                     flexWrap: "wrap",
                   }}
                 >
-                  <Badge status={message.status} />
+                  <MessageStatusBadge message={message} />
                   <Badge status={generation.key}>{generation.label}</Badge>
                   <Link href={`/approval/${message.id}`}>
                     <Button variant="secondary">Open draft</Button>

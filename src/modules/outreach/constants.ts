@@ -69,6 +69,8 @@ export const AUDIT_ACTION = {
   sendSucceeded: "send_succeeded",
   invitationSent: "invitation_sent",
   sendFailed: "send_failed",
+  /** Nothing sent: a connection request limit is reached, so it waits (spec 010, PLN-8). */
+  sendWaiting: "send_waiting",
   demoSend: "demo_send",
   /** The user sent it outside the app (e.g. pasted into LinkedIn) and recorded that here. */
   markedSent: "marked_sent",

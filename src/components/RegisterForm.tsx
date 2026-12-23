@@ -1,17 +1,27 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import Link from "next/link";
 import { registerAction } from "@/app/actions/auth";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { Field, TextInput } from "@/components/Field";
+import { SignUpPlanChoice } from "@/components/PlanForm";
+import { DEFAULT_PLAN, type PlanId } from "@/config/plans";
 import styles from "./AuthForm.module.css";
 
-export function RegisterForm() {
+/** `plans`: the plans to choose from for the free period, or none to not ask (spec 010, PLN-4). */
+export function RegisterForm({ plans = [] }: { plans?: PlanId[] }) {
+  const [plan, setPlan] = useState<PlanId>(plans[0] ?? DEFAULT_PLAN);
+  // React resets the form's inputs when sign-up fails (say, the email is taken).
+  // A new key per attempt redraws the plan choice, so it still shows their pick.
+  const [attempt, setAttempt] = useState(0);
   const [state, action, pending] = useActionState(
-    async (_prev: { error?: string } | undefined, formData: FormData) =>
-      registerAction(formData),
+    async (_prev: { error?: string } | undefined, formData: FormData) => {
+      const result = await registerAction(formData);
+      setAttempt((count) => count + 1);
+      return result;
+    },
     undefined,
   );
 
@@ -41,6 +51,7 @@ export function RegisterForm() {
               autoComplete="new-password"
             />
           </Field>
+          {plans.length > 1 ? <SignUpPlanChoice key={attempt} plans={plans} value={plan} onChange={setPlan} /> : null}
           <Button type="submit" block disabled={pending}>
             {pending ? "Creating…" : "Create account"}
           </Button>

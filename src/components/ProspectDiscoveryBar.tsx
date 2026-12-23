@@ -112,7 +112,7 @@ export function ProspectDiscoveryBar({
         ? " Source: DEMO DATA — not real LinkedIn users."
         : "";
       setMessage(
-        `Added ${data.result?.added ?? 0} new prospects. ${data.result?.skippedDuplicates ?? 0} duplicates skipped. ${data.result?.remainingAfter ?? 0} of ${data.result?.dailyLimit ?? 15} remaining today.${extra}`,
+        `Added ${data.result?.added ?? 0} new prospects. ${data.result?.skippedDuplicates ?? 0} duplicates skipped. ${data.result?.remainingAfter ?? 0} remaining today.${extra}`,
       );
     }
     if (data.result?.quota) {
@@ -121,7 +121,7 @@ export function ProspectDiscoveryBar({
       setQuota({
         used: data.result.usedToday,
         remaining: data.result.remainingAfter,
-        limit: data.result.dailyLimit ?? 15,
+        limit: data.result.dailyLimit ?? data.result.usedToday + data.result.remainingAfter,
       });
     }
     router.push(`/prospects?campaignId=${campaignId}`);

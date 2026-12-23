@@ -6,13 +6,13 @@ import { campaignInput, createUser, deleteCreatedUsers, hasDatabase } from "./su
 describe.skipIf(!hasDatabase)("campaigns", () => {
   afterAll(deleteCreatedUsers);
 
-  it("creates a campaign for its owner and caps the daily limit at 15", async () => {
+  it("creates a campaign for its owner and ignores a daily cap above every plan", async () => {
     const owner = await createUser("campaign-owner");
 
     const campaign = await createCampaign(owner.id, { ...campaignInput("APAC founders"), dailyDiscoverLimit: 99 });
 
     expect(campaign.userId).toBe(owner.id);
-    expect(campaign.dailyDiscoverLimit).toBe(15);
+    expect(campaign.dailyDiscoverLimit).toBeNull();
     expect((await listCampaigns(owner.id)).map((c) => c.id)).toContain(campaign.id);
   });
 

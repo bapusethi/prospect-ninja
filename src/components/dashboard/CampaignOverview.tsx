@@ -65,7 +65,7 @@ export function CampaignOverview({
       <section className={styles.panel}>
         <EmptyState
           title="No campaigns yet"
-          description="Create an Ideal Customer Profile to start daily discovery (max 15 new prospects per campaign per day)."
+          description="Create an Ideal Customer Profile to start daily discovery."
           action={
             <Link href="/targeting/new">
               <Button>Create campaign</Button>

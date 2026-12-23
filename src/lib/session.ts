@@ -92,7 +92,7 @@ export const getSessionContext = cache(async (): Promise<SessionContext> => {
  * `allowOnHold: true` are
  *   - /billing and /settings (pages; every other app page sits in the (active)
  *     route group, whose layout shows the hold screen), and the app layout;
- *   - GET /api/v1/billing, POST /api/v1/billing/checkout, POST /api/v1/billing/portal;
+ *   - GET /api/v1/billing, POST /api/v1/billing/checkout, /portal and /plan;
  *   - the Settings APIs: GET/POST /api/v1/integrations, GET/DELETE
  *     /api/v1/integrations/unipile (status and disconnecting LinkedIn).
  * scripts/test-billing.ts fails if any other route passes it.

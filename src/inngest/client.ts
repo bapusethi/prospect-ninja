@@ -18,6 +18,20 @@ export const prospectDraftRequested = eventType("prospect/draft.requested", {
   schema: staticSchema<{ prospectId: string }>(),
 });
 
+/** Sends a batch of one user's approved messages in the background (spec 010, PLN-9). */
+export const sendRequested = eventType("outreach/send.requested", {
+  schema: staticSchema<{
+    userId: string;
+    /** The Unipile account to send from. */
+    accountId: string;
+    messageIds: string[];
+    /** The messages' sendQueuedAt; one with another value isn't this batch's any more. */
+    queuedAt: string;
+    /** From the waiting list (PLN-8). */
+    resumed: boolean;
+  }>(),
+});
+
 /** One event per prospect; the id dedupes repeat requests for the same prospect. */
 export function draftRequestEvents(prospectIds: string[]) {
   return prospectIds.map((prospectId) =>

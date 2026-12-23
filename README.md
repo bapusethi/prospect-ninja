@@ -60,9 +60,10 @@ Open http://localhost:3000, register, create an ICP campaign, then **Discover no
 | `SMTP_USER` / `SMTP_PASS` | With `SMTP_HOST` | Resend: user `resend`, password = API key |
 | `EMAIL_FROM` | No | Defaults to `Prospect Ninja <no-reply@{AUTH_URL hostname}>`. The domain must be verified in Resend |
 | `BILLING_ENFORCED` | No | `true`: new sign-ups get a 7-day free period end date, so they are billed (spec 006). That is all it does; users who already have an end date are billed either way |
-| `STRIPE_SECRET_KEY` | With billing | Stripe secret key (`sk_test_…` in development). Server-only. Without all three `STRIPE_*` values, every user is exempt (the global off switch) |
+| `STRIPE_SECRET_KEY` | With billing | Stripe secret key (`sk_test_…` in development). Server-only. Without this, the webhook secret and the Starter price, every user is exempt (the global off switch) |
 | `STRIPE_WEBHOOK_SECRET` | With billing | Signing secret of the `/api/webhooks/stripe` endpoint (`whsec_…`) |
-| `STRIPE_PRICE_ID` | With billing | The AUD $99/month recurring price (`price_…`) |
+| `STRIPE_PRICE_ID` | With billing | The **Starter** recurring price, AUD $99/month (`price_…`) |
+| `STRIPE_PRICE_ID_GROWTH` | No | The **Growth** recurring price (`price_…`), on its own Stripe product. Empty: Growth isn't offered to users |
 | `FREE_PERIOD_DAYS` | No | Free period for new sign-ups. Default `7` |
 | `PAYMENT_GRACE_DAYS` | No | Days a failed payment is tolerated before the hold. Default `30` |
 | `HEYREACH_API_KEY` | No | Official send later; demo provider is used when empty |
@@ -72,7 +73,7 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 
 ## Daily discovery
 
-- Max **15** new prospects per campaign per day (`dailyDiscoverLimit`, hard-capped).
+- Max new prospects per campaign per day comes from the user's plan: **15** on Starter, **30** on Growth (see [Plans](#plans)). A campaign's `dailyDiscoverLimit` can only lower it.
 - Duplicates skipped by LinkedIn URL and provider external ID.
 - **Deleting a prospect** (Prospects list or prospect page, or `DELETE /api/v1/prospects/{id}`) also deletes its draft. If it was discovered today, its slot goes back to today's quota so you can discover someone else. Deleted people are remembered as `discarded` and never discovered again, in any of your campaigns. Prospects already contacted (sent / invitation sent / demo recorded) can't be deleted.
 - Local: `npm run job:discover`
@@ -80,7 +81,7 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 
 ## Daily approval limit
 
-- Max **15** message approvals per user per UTC day, from the Draft Queue, the message review page or the API. Resets at 00:00 UTC.
+- Max message approvals per user per UTC day comes from the user's plan: **15** on Starter, **30** on Growth. Counts approvals from the Draft Queue, the message review page and the API. Resets at 00:00 UTC.
 - Discovery and draft generation are not limited by it.
 - Tests: `npm run test:approval-limit`. See [`specs/001-daily-approval-limit.md`](specs/001-daily-approval-limit.md).
 
@@ -109,13 +110,26 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 ## Billing (payment firewall)
 
 - **A user is billed only if they have a free period end date.** New sign-ups get one (sign-up + 7 days) when `BILLING_ENFORCED=true`; anyone else gets one when an admin sets it. Users without an end date are exempt: no banner, no emails, never held.
-- A billed user pays **AUD $99/month** by card through Stripe Checkout, any time before their end date (first charge on that date). Cards never touch our servers. A **Free period: N days left** banner shows on every page, in amber from 2 days left.
+- A billed user picks **Starter** or **Growth** (see [Plans](#plans)) and pays by card through Stripe Checkout, any time before their end date (first charge on that date). Cards never touch our servers. A **Free period: N days left** banner shows on every page, in amber from 2 days left.
 - When the free period ends without a card, the account is **on hold**: every page except `/billing` and `/settings` shows a hold screen, `/api/v1` answers `402 billing_required`, and scheduled discovery and draft jobs skip the user. Campaigns keep their active/paused setting and no data is lost. Adding a card lifts the hold as soon as Stripe's webhook arrives.
 - A paying user whose card fails keeps access for 30 days (with a warning banner), then is on hold. Users cancel themselves in the Stripe Customer Portal; access lasts to the end of the paid month.
 - Admins are exempt. In `/admin/user/{id}` the **Billing** panel sets or extends the end date (+7/+14/+30 days, or any date up to a year; a past date ends it) and has **Deactivate user**, which puts the user on hold and unlinks their LinkedIn at Unipile. On the `/admin/user` list, tick users and use **Set free period end…** to give them all the same date. The list has **Billing state**, **Free period ends** and **LinkedIn linked** columns, and filters such as *No end date (not billed)* and *On hold + LinkedIn linked*.
 - Emails go out over the SMTP setup above: "moving to a paid plan" when a user gets their first end date, "N more days" on an extension, the reminder 2 days before the end, hold started, payment failed and grace ending.
 - **Setup:** see [`docs/stripe-setup.md`](docs/stripe-setup.md) for the Stripe dashboard, webhooks and environment variables, for both development (test mode) and production (live mode), and for starting billing for existing users.
 - Tests: `npm run test:billing` (Stripe and Unipile mocked). See [`specs/006-payment-firewall.md`](specs/006-payment-firewall.md).
+
+## Plans
+
+- Two plans, **Starter** and **Growth**. Their limits are in one file, [`src/config/plans.ts`](src/config/plans.ts): change a number there and deploy. `connectionRequestsPerUserPerDay` is also the daily approval limit; `connectionRequestsPerUserPerWeek` covers any 7 UTC days in a row.
+- The plan is stored in `UserBilling`: `planOverride` (set by an admin) wins over `plan`. A user with neither is on Starter.
+- Admins set it in the **Billing** panel on `/admin/user/{id}` (**Starter**, **Growth** or **Follow Stripe**). The user list has a **Plan** column and filters. It changes limits only: not access, and not what Stripe charges.
+- A plan change starts at the next 00:00 UTC.
+- New sign-ups pick the plan to try free, and can switch on `/billing` during the free period without a card. When it ends, the hold screen shows both plans with prices read from Stripe.
+- The **Stripe product** a user subscribes to sets their plan, by webhook. When that payment ends a hold, the new limits start at once.
+- A paying user can't change plan themselves yet: change their subscription in the Stripe dashboard, and the app follows.
+- Growth is offered once `STRIPE_PRICE_ID_GROWTH` is set.
+- **Sending:** at a connection request limit, or when LinkedIn refuses more, an approved message shows **Waiting to send** and goes out by itself later, oldest approval first. Bulk sends run in the background, 20–60 seconds apart. Both need Inngest (`outreach/send.requested`, and `outreach/resume-waiting` every hour); after deploying, check that both functions are listed in the Inngest dashboard.
+- Tests: `npx vitest run tests/plans.test.ts tests/plan-billing.test.ts tests/sending-limits.test.ts`. See [`specs/010-payment-plans.md`](specs/010-payment-plans.md).
 
 ## Inbox campaigns
 
@@ -147,5 +161,5 @@ npm run test:e2e
 - Private routes require a session.
 - Send requires `approved` status, `approvedAt`, and a body hash that still matches the approved text.
 - Any edit clears approval.
-- At most 15 approvals per user per UTC day.
+- At most 15 (Starter) or 30 (Growth) approvals per user per UTC day.
 - Demo provider cannot mark a message as `sent`.

@@ -25,7 +25,7 @@ export function BillingBanner({ billing }: { billing: BillingInfo | null }) {
         </span>
         <span aria-hidden>·</span>
         <Link className={styles.link} href="/billing">
-          Add card
+          Choose a plan
         </Link>
       </div>
     );

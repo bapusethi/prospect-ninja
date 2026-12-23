@@ -1,7 +1,9 @@
 import type { Prisma, UserBilling } from "@prisma/client";
 import { isAdminEmail } from "@/lib/adminEmails";
 import { prisma } from "@/lib/db";
-import { DAY_MS, PRICE, isBillingActive, paymentGraceDays } from "./config";
+import { DEFAULT_PLAN, isPlanId, type PlanId } from "@/config/plans";
+import { DAY_MS, isBillingActive, paymentGraceDays } from "./config";
+import { chosenPlan, effectivePlan, planSource, planStartsAt, type PlanSource } from "./plans";
 
 /**
  * Spec 006 — billing state, computed on every request and never stored.
@@ -36,6 +38,10 @@ export const EMPTY_BILLING: BillingRow = {
   cancelAtPeriodEnd: false,
   currentPeriodEnd: null,
   pastDueSince: null,
+  plan: null,
+  planOverride: null,
+  previousPlan: null,
+  planChangedAt: null,
 };
 
 /** Select on User: the email plus the billing row. Flatten with `withBilling`. */
@@ -55,6 +61,10 @@ export function withBilling<T extends { billing: UserBilling | null }>(
         cancelAtPeriodEnd: billing.cancelAtPeriodEnd,
         currentPeriodEnd: billing.currentPeriodEnd,
         pastDueSince: billing.pastDueSince,
+        plan: billing.plan,
+        planOverride: billing.planOverride,
+        previousPlan: billing.previousPlan,
+        planChangedAt: billing.planChangedAt,
       }
     : EMPTY_BILLING;
   return { ...rest, ...row };
@@ -134,7 +144,14 @@ export type BillingInfo = {
   hasCustomer: boolean;
   /** The user has had a subscription (hold screen: "Your subscription has ended"). */
   hadSubscription: boolean;
-  price: typeof PRICE;
+  /** Spec 010: the plan whose limits apply now. */
+  plan: PlanId;
+  /** The plan that applies from `planStartsAt` (the same as `plan` when that is null). */
+  chosenPlan: PlanId;
+  planStartsAt: string | null;
+  planSource: PlanSource;
+  /** The plan they picked or pay for, whatever an admin set. Preselected in the plan form. */
+  ownPlan: PlanId;
 };
 
 export function billingInfoFrom(row: BillingRow & { email: string }, now: Date, ctx: BillingContext): BillingInfo {
@@ -150,7 +167,11 @@ export function billingInfoFrom(row: BillingRow & { email: string }, now: Date, 
     graceEndsAt: grace?.toISOString() ?? null,
     hasCustomer: Boolean(row.stripeCustomerId),
     hadSubscription: Boolean(row.stripeSubscriptionId),
-    price: PRICE,
+    plan: effectivePlan(row, now),
+    chosenPlan: chosenPlan(row),
+    planStartsAt: planStartsAt(row, now)?.toISOString() ?? null,
+    planSource: planSource(row),
+    ownPlan: isPlanId(row.plan) ? row.plan : DEFAULT_PLAN,
   };
 }
 

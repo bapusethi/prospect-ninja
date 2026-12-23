@@ -49,7 +49,8 @@ model Campaign {
   description        String   @default("")
   icp                Json
   isActive           Boolean  @default(true)
-  dailyDiscoverLimit Int      @default(15)
+  /// Optional lower cap for this campaign. Null: the owner's plan limit (spec 010, PLN-7).
+  dailyDiscoverLimit Int?
   /// AI fit score (1-100) a candidate needs to become a prospect.
   minMatchScore      Int      @default(50)
   /// Unipile next_cursor where the next discovery run resumes; null starts over.
@@ -237,6 +238,25 @@ model UnipileSearchUsage {
   @@unique([accountId, day])
 }
 
+/// Connection requests per LinkedIn account per UTC day (spec 010, PLN-8). No
+/// foreign key, so rows survive the account being unlinked. The state columns
+/// of the newest row apply; a new day's row starts with a copy of them.
+model InvitationUsage {
+  id           String    @id @default(cuid())
+  accountId    String
+  day          DateTime  @db.Date
+  count        Int       @default(0)
+  /// LinkedIn or Unipile refused more requests until this time.
+  blockedUntil DateTime?
+  /// First refusal of the current run of refusals; the app gives up 7 days later.
+  refusedSince DateTime?
+  /// When the next background send from this account may start (PLN-9).
+  nextTurnAt   DateTime?
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([accountId, day])
+}
+
 /// One person returned by a discovery search, saved before any exclusion check
 /// or AI call so later steps (and retries) never pay for the search again.
 /// Kept after scoring: the profile and posts let a later run re-score or pick
@@ -290,6 +310,14 @@ model OutreachMessage {
   approvedAt              DateTime?
   approvedBodyHash        String?
   sentAt                  DateTime?
+  /// Set while a background send is queued (spec 010, PLN-9).
+  sendQueuedAt            DateTime?
+  /// Set while a send is in progress, so nothing else can send or change the message.
+  sendStartedAt           DateTime?
+  /// Set while the message waits for a connection request limit (PLN-8): not sent before this.
+  sendAfter               DateTime?
+  /// daily_limit | weekly_limit | linkedin_limit | gave_up. Picks the text shown.
+  sendWaitReason          String?
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 
@@ -297,6 +325,7 @@ model OutreachMessage {
 
   @@index([campaignId])
   @@index([status])
+  @@index([sendWaitReason])
 }
 
 model Lead {
@@ -518,10 +547,10 @@ model BillingEvent {
   id          String    @id @default(cuid())
   userId      String
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  /// free_period_changed | user_deactivated | reminder_sent | hold_email_sent |
+  /// free_period_changed | user_deactivated | plan_changed | reminder_sent | hold_email_sent |
   /// grace_ending_sent | payment_failed_sent | stripe_event
   type        String
-  /// Admin who made the change (free_period_changed, user_deactivated).
+  /// Admin who made the change (free_period_changed, user_deactivated, plan_changed).
   actorUserId String?
   oldEndsAt   DateTime?
   newEndsAt   DateTime?
@@ -550,6 +579,14 @@ model UserBilling {
   currentPeriodEnd     DateTime?
   /// First failed charge not yet recovered; the 30-day grace runs from here (PAY-9).
   pastDueSince         DateTime?
+  /// starter | growth (spec 010). Picked for the free period, then set from Stripe.
+  plan                 String?
+  /// starter | growth. Set by an admin; wins over `plan`. Null: follow `plan`.
+  planOverride         String?
+  /// The plan in force before the latest change. It still applies until the end
+  /// of planChangedAt's UTC day (PLN-1).
+  previousPlan         String?
+  planChangedAt        DateTime?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 

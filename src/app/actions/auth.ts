@@ -74,6 +74,7 @@ export async function registerAction(formData: FormData) {
       name: String(formData.get("name") ?? ""),
       email: String(formData.get("email") ?? ""),
       password: String(formData.get("password") ?? ""),
+      plan: formData.get("plan") ?? undefined,
     });
   } catch (error) {
     if (isPrismaUnavailable(error)) {

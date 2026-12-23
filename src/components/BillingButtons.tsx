@@ -3,8 +3,12 @@
 import { useState } from "react";
 import { Button } from "./Button";
 
-async function openStripe(path: string): Promise<void> {
-  const response = await fetch(path, { method: "POST" });
+/** Asks our API for a Stripe page and goes there. */
+export async function openStripe(path: string, body?: object): Promise<void> {
+  const response = await fetch(path, {
+    method: "POST",
+    ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
   const data = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
   if (!response.ok || !data.url) {
     throw new Error(data.error ?? "Could not reach Stripe. Try again.");
@@ -46,11 +50,6 @@ function StripeButton({
       {error ? <span style={{ color: "var(--danger)", fontSize: 13 }}>{error}</span> : null}
     </span>
   );
-}
-
-/** Spec 006, PAY-3: opens Stripe Checkout for the AUD $99/month plan. */
-export function CheckoutButton({ label = "Add card — AUD $99/month" }: { label?: string }) {
-  return <StripeButton path="/api/v1/billing/checkout" label={label} busyLabel="Opening Stripe…" variant="primary" />;
 }
 
 /** Spec 006, PAY-4: opens the Stripe Customer Portal (card, invoices, cancel). */
