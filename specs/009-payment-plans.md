@@ -46,8 +46,8 @@ Prefix: `PLN` (plans).
 | | Config key | Starter | Growth |
 | --- | --- | --- | --- |
 | New prospects per **campaign** per UTC day | `prospectsPerCampaignPerDay` | **15** | **30** |
-| Connection requests per **user** per UTC day | `connectionRequestsPerDay` | **15** | **30** |
-| Connection requests per user in any 7 UTC days | `connectionRequestsPerWeek` | **150** | **150** |
+| Connection requests per **user** per UTC day | `connectionRequestsPerUserPerDay` | **15** | **30** |
+| Connection requests per user in any 7 UTC days | `connectionRequestsPerUserPerWeek` | **150** | **150** |
 | Price | read from Stripe | AUD $99/month | set in Stripe |
 
 - All limits MUST live in one configuration file, `src/config/plans.ts`, and nowhere else. Changing a number there and deploying is all it takes to change a limit. No other code or UI text may hard-code 15 or 30.
@@ -57,28 +57,31 @@ export const PLANS = {
   starter: {
     name: "Starter",
     prospectsPerCampaignPerDay: 15,
-    connectionRequestsPerDay: 15,
-    connectionRequestsPerWeek: 150,
+    connectionRequestsPerUserPerDay: 15,
+    connectionRequestsPerUserPerWeek: 150,
   },
   growth: {
     name: "Growth",
     prospectsPerCampaignPerDay: 30,
-    connectionRequestsPerDay: 30, // Unipile refuses more than 50 a day by default
-    connectionRequestsPerWeek: 150, // LinkedIn: ~200 a week on a paid account, ~150 on a free one
+    connectionRequestsPerUserPerDay: 30, // Unipile refuses more than 50 a day by default
+    connectionRequestsPerUserPerWeek: 150, // LinkedIn: ~200 a week on a paid account, ~150 on a free one
   },
 } as const;
 ```
 
-- The daily **approval** limit (INV-10) equals `connectionRequestsPerDay`; it has no key of its own. Every connection request needs an approval (INV-2), so two separate numbers could contradict each other.
+- The daily **approval** limit (INV-10) equals `connectionRequestsPerUserPerDay`; it has no key of its own. Every connection request needs an approval (INV-2), so two separate numbers could contradict each other.
 - A unit test MUST fail if a limit isn't a whole number of at least 1, if a weekly limit is below its daily one, or if a daily connection request limit is above 50.
-- Limits MUST be read when they are checked, so a plan change applies to the next check. Usage already counted today stays counted: a user who used 20 and drops to Starter has 0 left, not −5.
+- Unused requests are lost: nothing carries over to the next day.
+- **A plan change takes effect at the next 00:00 UTC** (10 or 11 am in Sydney), when the daily counts restart. Until then the old plan's limits apply, so no day ever mixes two limits. This holds for upgrades, downgrades and admin changes. A user's first plan, chosen at sign-up, applies at once. The UI MUST say when the new limits start.
 
 **Acceptance criteria**
 
 - [ ] Given a Growth user with 15 approvals today, when they approve a 16th message, then it succeeds; the 31st returns 429 `daily_approval_limit`.
 - [ ] Given a Starter user, then the 16th approval returns 429, as today.
-- [ ] Given `growth.connectionRequestsPerDay` is changed to 25 in the file, then the approval limit, the connection request limit and the plan form all show and apply 25, with no other change.
-- [ ] Given a user with 20 approvals today who moves from Growth to Starter, then `GET /api/v1/limits/approvals` returns limit 15, remaining 0.
+- [ ] Given `growth.connectionRequestsPerUserPerDay` is changed to 25 in the file, then the approval limit, the connection request limit and the plan form all show and apply 25, with no other change.
+- [ ] Given a Starter user who moves to Growth today, then their limits are 15 for the rest of the UTC day and 30 from 00:00 UTC.
+- [ ] Given a Growth user who moves to Starter today, then they keep 30 until 00:00 UTC, then get 15.
+- [ ] Given a user who changes plan twice in one day, then the plan they had at the start of the day applies until 00:00 UTC, and the last one chosen after it.
 
 ### PLN-2 — Where the plan is stored
 
@@ -87,14 +90,14 @@ export const PLANS = {
 - **`plan`**: chosen by the user for their free period, then set from Stripe.
 - **`planOverride`**: set by an admin.
 
-The **effective plan** is `planOverride ?? plan ?? "starter"`. One function (`getUserPlan(userId)`) computes it, and every limit check uses it. A user with no `UserBilling` row, an exempt user, and every user when Stripe isn't configured are all Starter unless an admin overrides them.
+The **chosen plan** is `planOverride ?? plan ?? "starter"`. The **effective plan** is the chosen plan, except on the UTC day it changed, when it is still the plan before the change (PLN-1). One function (`getUserPlan(userId)`) computes it, and every limit check uses it. A user with no `UserBilling` row, an exempt user, and every user when Stripe isn't configured are all Starter unless an admin overrides them.
 
 The plan never decides access. That stays with the billing state (spec 006): an override to Growth doesn't lift a hold.
 
 **Acceptance criteria**
 
 - [ ] Given a user with no billing row, then their plan is Starter.
-- [ ] Given `plan = starter` and `planOverride = growth`, then every limit is Growth's.
+- [ ] Given `plan = starter` and `planOverride = growth`, then every limit is Growth's (from the day after it was set).
 - [ ] Given an `on_hold` user with `planOverride = growth`, then they are still on hold.
 
 ### PLN-3 — The Stripe product decides the plan
@@ -118,7 +121,7 @@ Each plan has its own Stripe **product**, found from the plan's configured price
 
 ### PLN-4 — Choosing a plan for the free period
 
-- When new sign-ups get a free period (`BILLING_ENFORCED=true` with Stripe configured), the sign-up form MUST ask which plan to try. Starter is preselected and no card is needed. The choice is saved as `plan`, and its limits apply at once.
+- When new sign-ups get a free period (`BILLING_ENFORCED=true` with Stripe configured), the sign-up form MUST ask which plan to try. Starter is preselected and no card is needed. The choice is saved as `plan`, and its limits apply at once, because there is no earlier plan.
 - During the free period the user MUST be able to switch plan on `/billing`, without a card. Switching doesn't change `freePeriodEndsAt`: there is one free period, not one per plan.
 - When sign-ups don't get a free period, the form doesn't ask.
 - An existing user whose first end date is set by an admin (PAY-2) starts on Starter and can switch the same way.
@@ -126,7 +129,7 @@ Each plan has its own Stripe **product**, found from the plan's configured price
 **Acceptance criteria**
 
 - [ ] Given a sign-up that picks Growth, then `plan` is `growth`, the state is `free`, and each campaign can discover 30 prospects that day.
-- [ ] Given a `free` user on day 5 who switches to Growth, then the limits change at once and the end date doesn't.
+- [ ] Given a `free` user on day 5 who switches to Growth, then the new limits start at 00:00 UTC and the end date doesn't change.
 - [ ] Given a `paid` or `on_hold` user, when they call the switch route, then 409 `plan_change_not_allowed` and nothing changes.
 - [ ] Given an invalid plan at sign-up, then 400 and no user is created.
 
@@ -153,14 +156,14 @@ The hold screen (PAY-5) and `/billing` MUST show a **plan form** to any user who
 
 A `paid` user changes plan in the **Stripe Customer Portal** (**Manage billing**), like cancelling today. Portal settings:
 
-- **Upgrade:** at once, with the prorated difference invoiced immediately.
+- **Upgrade:** charged at once, with the prorated difference invoiced immediately.
 - **Downgrade:** at the end of the billing period ("Manage downgrades" in the portal, off by default).
 
-The app only reacts to the webhook (PLN-3). Stripe's docs don't say how a scheduled downgrade behaves while a subscription is `trialing`; this MUST be checked in test mode before launch, and the result written in §10.
+The app only reacts to the webhook (PLN-3), and the new limits start at the next 00:00 UTC (PLN-1). `/billing` MUST tell the user this before they open the portal, since an upgrade is charged straight away. Stripe's docs don't say how a scheduled downgrade behaves while a subscription is `trialing`; this MUST be checked in test mode before launch, and the result written in §10.
 
 **Acceptance criteria**
 
-- [ ] Given a paid Starter user who upgrades, then Growth limits apply as soon as the webhook arrives.
+- [ ] Given a paid Starter user who upgrades, then Growth limits apply from 00:00 UTC after the webhook arrives.
 - [ ] Given a paid Growth user who downgrades mid-month, then they keep Growth until the period ends, then get Starter.
 - [ ] Manual: a downgrade during `trialing` was tried in Stripe test mode and the behaviour recorded.
 
@@ -170,7 +173,7 @@ The daily prospect limit stays **per campaign**, as today, but comes from the ow
 
 - `Campaign.dailyDiscoverLimit` becomes an optional lower cap for one campaign. Empty means "whatever the plan allows". The campaign's limit is the smaller of the two.
 - Existing values of 15 (the old maximum, which the form always saves) MUST be migrated to empty; otherwise a Growth user's old campaigns would stay at 15. The form no longer sends the field.
-- The limit is checked before any paid search (DISC-2) and again when prospects are inserted, under the existing per-campaign lock. The second check reads the plan again, so a downgrade during a run applies.
+- The limit is checked before any paid search (DISC-2) and again when prospects are inserted, under the existing per-campaign lock.
 - Deleting a prospect found today still gives its slot back.
 
 **Acceptance criteria**
@@ -179,7 +182,6 @@ The daily prospect limit stays **per campaign**, as today, but comes from the ow
 - [ ] Given a Starter user with 2 active campaigns, then each can add up to 15.
 - [ ] Given a campaign saved with 15 before the migration, when its owner moves to Growth, then it can find 30.
 - [ ] Given a campaign with a cap of 5, then it finds at most 5 on either plan.
-- [ ] Given a campaign that found 20 today, when its owner drops to Starter, then discovery returns `quotaReached` with no Unipile or AI call.
 
 ### PLN-8 — Connection request limits
 
@@ -234,9 +236,9 @@ The Billing panel on `/admin/user/{id}` MUST show the effective plan and where i
 
 **Acceptance criteria**
 
-- [ ] Given an exempt user, when an admin sets Growth, then their next approval check uses 30, and a `plan_changed` event exists.
-- [ ] Given a paid Starter user set to Growth, then limits are Growth's, Stripe is not called, and the panel shows the mismatch.
-- [ ] Given that user is set to **Follow Stripe**, then they are back on Starter.
+- [ ] Given an exempt user, when an admin sets Growth, then their approval limit is 30 from 00:00 UTC, and a `plan_changed` event exists.
+- [ ] Given a paid Starter user set to Growth, then limits are Growth's from 00:00 UTC, Stripe is not called, and the panel shows the mismatch.
+- [ ] Given that user is set to **Follow Stripe**, then they are back on Starter from 00:00 UTC.
 - [ ] Given a non-admin, then the route returns 404.
 
 ## 6. Invariants touched
@@ -260,6 +262,10 @@ model UserBilling {
   plan         String?
   /// starter | growth. Set by an admin; wins over `plan`. Null: follow `plan`.
   planOverride String?
+  /// The effective plan before the latest change; applies until the end of
+  /// planChangedAt's UTC day. A second change that day leaves both as they are.
+  previousPlan  String?
+  planChangedAt DateTime?
 }
 
 model Campaign {
@@ -396,3 +402,4 @@ Resolved (2026-12-22):
 
 - 2026-12-22 — Draft created.
 - 2026-12-22 — Q1, Q2 and Q4 resolved: prospects per campaign (not per user); limits in `src/config/plans.ts`; prices and products read from Stripe, so `STRIPE_PRICE_ID_GROWTH` is the only new variable; 3-active-campaign limit split into its own PR.
+- 2026-12-23 — PLN-1 review: limit keys renamed to `connectionRequestsPerUserPerDay` / `PerWeek`; plan changes take effect at the next 00:00 UTC instead of at once.
