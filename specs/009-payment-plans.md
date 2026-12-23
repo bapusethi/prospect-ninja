@@ -194,6 +194,8 @@ Each user gets the daily and weekly connection request limits of their plan (PLN
 
 A user has one linked LinkedIn account, and requests MUST be counted against that **account** (Unipile `account_id`), because that is what LinkedIn limits.
 
+**Known gap, accepted:** disconnecting LinkedIn deletes the account at Unipile, so connecting again probably gives it a new `account_id`, and its counts start from zero. Counting per user as well would close this; we decided not to (2026-12-23).
+
 **Why 200 a week:** LinkedIn also limits by the week, at about 200 for a paid account (see §7, *External providers*). 30 a day for 7 days is 210, so the limit only affects a user who sends 30 every day: they get 20 on the seventh. Starter can't reach it (105). Unipile's lower figure of ~150 is for free accounts sending without a note, which the app never does.
 
 - A slot is reserved atomically just before the request is sent. It is given back only if LinkedIn or Unipile clearly refused it (a 4xx). After a timeout or 5xx it stays used, because the request may have gone out.
@@ -445,3 +447,4 @@ Resolved (2026-12-22):
 - 2026-12-23 — PLN-2 to PLN-5 reviewed. Added: a plan paid for to end a hold applies at once.
 - 2026-12-23 — PLN-6 parked (Q6).
 - 2026-12-23 — PLN-7 reviewed. PLN-8: messages over a limit now wait and are sent automatically, with clear texts for each cause.
+- 2026-12-23 — PLN-8 reviewed. Relinking LinkedIn can reset the counts: accepted as a known gap.
