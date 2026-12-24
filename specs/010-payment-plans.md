@@ -242,6 +242,7 @@ A user has one linked LinkedIn account, and requests MUST be counted against tha
 - Each send goes through the existing `sendMessage`, so INV-2 is checked again at that moment. A message edited or rejected while queued isn't sent. A user who goes on hold while messages are queued sends nothing (PAY-6).
 - A retried job MUST NOT send a message twice.
 - The response reports how many were queued and how many were skipped at the approval limit. Queued messages show as **Sending…**
+- A message still queued after 1 hour was never picked up by the background system. It MUST stop showing as **Sending…** and go back to the user to send, without needing the background system for that.
 - If the queue can't be reached, the messages stay `approved` on `/send`, and the user is told to send them from there.
 - This applies to both plans. Sending a single message stays immediate.
 
@@ -481,3 +482,4 @@ Resolved (2026-12-22):
 - 2026-12-23 — Approved. Renumbered from 009 (taken by inbox campaign tags). Part 1 built.
 - 2026-12-23 — Part 2 built (PLN-3, PLN-4, PLN-5).
 - 2026-12-23 — Part 3 built (PLN-8, PLN-9). Added columns `sendStartedAt` and `nextTurnAt`. PLN-6 stays parked.
+- 2026-12-24 — PLN-9: a message still queued after 1 hour goes back to the user. The 12-hour cleanup runs in Inngest, so it could not help when Inngest itself was not running the sends.

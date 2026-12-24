@@ -14,7 +14,7 @@ import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { getLinkedInConnection } from "@/modules/integrations/service";
 import { getInvitationUsage } from "@/modules/limits/invitations";
-import { sendState } from "@/modules/limits/invitationText";
+import { isSendLost, sendState } from "@/modules/limits/invitationText";
 import { listReadyToSend, sendProblem } from "@/modules/outreach/service";
 
 export default async function SendPage({
@@ -52,7 +52,7 @@ export default async function SendPage({
       ) : null}
 
       {linkedin.live ? <InvitationUsage usage={invitationUsage} /> : null}
-      <RefreshWhileSending active={messages.some((message) => message.sendQueuedAt !== null)} />
+      <RefreshWhileSending active={messages.some((message) => message.sendQueuedAt !== null && !isSendLost(message))} />
 
       <div className={styles.toolbar}>
         <span className={styles.count}>

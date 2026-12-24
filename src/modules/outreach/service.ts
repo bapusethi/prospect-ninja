@@ -21,7 +21,7 @@ import {
   giveBackApprovalSlot,
   takeApprovalSlot,
 } from "@/modules/limits/approvals";
-import { SEND_CLAIM_MS, WAIT_REASON, WAITING_REASONS } from "@/modules/limits/invitationText";
+import { isSendLost, SEND_CLAIM_MS, SEND_LOST_MS, WAIT_REASON, WAITING_REASONS } from "@/modules/limits/invitationText";
 import { NOT_SENDING, planWaits } from "@/modules/limits/invitations";
 import { queueSends } from "@/modules/outreach/sendQueue";
 import {
@@ -730,11 +730,15 @@ const DRAFT_QUEUE_STATUSES = [
   MESSAGE_STATUS.approved,
 ];
 
-/** Not queued and not waiting: the app won't send it by itself, so it needs the user. */
-const NEEDS_USER: Prisma.OutreachMessageWhereInput = {
-  sendQueuedAt: null,
-  OR: [{ sendWaitReason: null }, { sendWaitReason: WAIT_REASON.gaveUp }],
-};
+/** Not queued (or the queued send was lost) and not waiting: the app won't send it by itself, so it needs the user. */
+function needsUser(now = new Date()): Prisma.OutreachMessageWhereInput {
+  return {
+    AND: [
+      { OR: [{ sendQueuedAt: null }, { sendQueuedAt: { lte: new Date(now.getTime() - SEND_LOST_MS) } }] },
+      { OR: [{ sendWaitReason: null }, { sendWaitReason: WAIT_REASON.gaveUp }] },
+    ],
+  };
+}
 
 /** Include: the latest failed send, for `sendProblem`. */
 const lastSendFailure = {
@@ -751,8 +755,12 @@ const lastSendFailure = {
 export function sendProblem(message: {
   status: string;
   approvedAt: Date | null;
+  sendQueuedAt: Date | null;
   auditEvents: Array<{ createdAt: Date; metadata: Prisma.JsonValue }>;
 }): string | null {
+  if (message.status === MESSAGE_STATUS.approved && isSendLost(message)) {
+    return "the background send didn't start within an hour, so this hasn't been sent. You can send it now.";
+  }
   const event = message.auditEvents[0];
   if (message.status !== MESSAGE_STATUS.approved || !event || !message.approvedAt || event.createdAt < message.approvedAt) {
     return null;
@@ -779,7 +787,7 @@ export async function listDraftQueue(userId: string, campaignId?: string) {
 
 export async function countDraftQueue(userId: string) {
   return prisma.outreachMessage.count({
-    where: { campaign: { userId }, status: { in: DRAFT_QUEUE_STATUSES }, ...NEEDS_USER },
+    where: { campaign: { userId }, status: { in: DRAFT_QUEUE_STATUSES }, ...needsUser() },
   });
 }
 
@@ -805,7 +813,7 @@ export async function approveAndSendDrafts(
   const drafts = (await listDraftQueue(userId, options.campaignId)).filter(
     (message) =>
       (!wanted || wanted.has(message.id)) &&
-      !message.sendQueuedAt &&
+      (!message.sendQueuedAt || isSendLost(message)) &&
       !WAITING_REASONS.includes(message.sendWaitReason ?? ""),
   );
   const accountId = await getLiveUnipileAccountId(userId);
