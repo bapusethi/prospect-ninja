@@ -20,6 +20,14 @@ export const WAITING_REASONS: string[] = [WAIT_REASON.daily, WAIT_REASON.weekly,
 /** A send that started longer ago than this is taken to have been cut off. */
 export const SEND_CLAIM_MS = 5 * 60 * 1000;
 
+/**
+ * A background send still queued after this long never ran (Inngest is down, or
+ * doesn't know the function), so the user can send it. A full batch takes about 30
+ * minutes. If the job runs after all, a message the user has sent or
+ * queued again is skipped.
+ */
+export const SEND_LOST_MS = 60 * 60 * 1000;
+
 export type SendFields = {
   sendQueuedAt: Date | string | null;
   sendStartedAt: Date | string | null;
@@ -29,6 +37,11 @@ export type SendFields = {
 
 export type SendState = "sending" | "waiting" | "gave_up" | null;
 
+/** Queued for a background send that never ran. */
+export function isSendLost(message: Pick<SendFields, "sendQueuedAt">, now = new Date()): boolean {
+  return message.sendQueuedAt !== null && now.getTime() - new Date(message.sendQueuedAt).getTime() >= SEND_LOST_MS;
+}
+
 /** Where an approved message is on its way out. Null: it waits for the user. */
 export function sendState(message: SendFields, now = new Date()): SendState {
   if (message.sendStartedAt && now.getTime() - new Date(message.sendStartedAt).getTime() < SEND_CLAIM_MS) {
@@ -37,7 +50,7 @@ export function sendState(message: SendFields, now = new Date()): SendState {
   if (message.sendWaitReason && WAITING_REASONS.includes(message.sendWaitReason)) {
     return "waiting";
   }
-  if (message.sendQueuedAt) {
+  if (message.sendQueuedAt && !isSendLost(message, now)) {
     return "sending";
   }
   return message.sendWaitReason === WAIT_REASON.gaveUp ? "gave_up" : null;

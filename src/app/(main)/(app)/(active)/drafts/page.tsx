@@ -14,7 +14,7 @@ import { requireUser } from "@/lib/session";
 import { getLinkedInConnection } from "@/modules/integrations/service";
 import { getApprovalUsage } from "@/modules/limits/approvals";
 import { getInvitationUsage } from "@/modules/limits/invitations";
-import { sendState } from "@/modules/limits/invitationText";
+import { isSendLost, sendState } from "@/modules/limits/invitationText";
 import { listDraftQueue, sendProblem } from "@/modules/outreach/service";
 
 export default async function DraftQueuePage({
@@ -53,7 +53,7 @@ export default async function DraftQueuePage({
 
       <ApprovalUsage usage={approvalUsage} />
       {linkedin.live ? <InvitationUsage usage={invitationUsage} /> : null}
-      <RefreshWhileSending active={drafts.some((draft) => draft.sendQueuedAt !== null)} />
+      <RefreshWhileSending active={drafts.some((draft) => draft.sendQueuedAt !== null && !isSendLost(draft))} />
 
       <DraftQueueBoard
         campaigns={campaigns}

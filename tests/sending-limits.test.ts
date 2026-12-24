@@ -90,6 +90,24 @@ describe("texts", () => {
   });
 });
 
+describe("a background send that never ran", () => {
+  const queued = (minutesAgo: number) => ({
+    sendQueuedAt: new Date(noon.getTime() - minutesAgo * 60_000),
+    sendStartedAt: null,
+    sendAfter: null,
+    sendWaitReason: null,
+  });
+
+  it("shows as sending for an hour, then goes back to the user", () => {
+    expect(sendState(queued(59), noon)).toBe("sending");
+    expect(sendState(queued(61), noon)).toBeNull();
+  });
+
+  it("is still sending if it has just been started", () => {
+    expect(sendState({ ...queued(61), sendStartedAt: noon }, noon)).toBe("sending");
+  });
+});
+
 /** What the stubbed Unipile answers to a connection request, and what it was asked to send. */
 let answer: () => Response | Promise<Response>;
 let distance: string;
@@ -583,6 +601,32 @@ describe.skipIf(!hasDatabase)("background bulk sends (PLN-9)", () => {
     await prisma.outreachMessage.update({ where: { id: ids[0] }, data: { sendQueuedAt: new Date(Date.now() - 13 * HOUR) } });
     await resumeWaitingMessages();
     expect((await get(ids[0])).sendQueuedAt).toBeNull();
+  });
+
+  it("gives a send back after an hour without the background system, and sends it once", async () => {
+    const { user, ids } = await seed(2, { approved: false });
+    await approveAndSendDrafts(user.id);
+    expect(await countDraftQueue(user.id)).toBe(0);
+    const [late] = events.splice(0);
+
+    // Inngest took the event but never ran the job.
+    const queuedAt = new Date(Date.now() - 2 * HOUR);
+    await prisma.outreachMessage.updateMany({ where: { id: { in: ids } }, data: { sendQueuedAt: queuedAt } });
+    const [message] = await listReadyToSend(user.id);
+    expect(sendState(message)).toBeNull();
+    expect(sendProblem(message)).toContain("hasn't been sent");
+    expect(await countDraftQueue(user.id)).toBe(2);
+
+    // The user sends one from its card and the other with "Approve all".
+    await sendMessage(user.id, ids[0]);
+    expect(await approveAndSendDrafts(user.id)).toMatchObject({ queued: 1 });
+    await runJobs();
+    expect(invited).toHaveLength(2);
+
+    // The first job runs after all: nothing goes out twice.
+    events.push({ data: { ...late.data, queuedAt: queuedAt.toISOString() } });
+    expect((await runJobs()).outcomes).toEqual(["skipped", "skipped"]);
+    expect(invited).toHaveLength(2);
   });
 
   it("gives two batches of one account separate turns", async () => {
