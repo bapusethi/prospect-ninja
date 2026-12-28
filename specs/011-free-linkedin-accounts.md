@@ -114,10 +114,18 @@ The 300-character limit is in two places today: the text of the draft system pro
 | 0.5 | 240–269 | 160–179 |
 | 0.25 | under 240 | under 160 |
 
+**The admin playground** (`/admin/prompts`)
+
+- When the admin picks a prospect, the playground MUST use the limit of the user who **owns** that prospect: 200 if they are Non-premium, 300 if Premium. It is read on the server, for each run.
+- The prospect list and details MUST show the owner's type and limit beside their email, for example *"Non-premium · 200 characters"*.
+- The admin can switch a test to the other limit, to try a prompt without changing any user. Picking another prospect goes back to its owner's limit.
+- The limit applies to the drafts (same block as real drafting), the judge, **Judge again** and the character counter. The results MUST say which limit was used, and **Judge again** uses that same one.
+- The length block is shown read-only under the prompt when it applies. It is never saved as part of a prompt version.
+- The playground doesn't make the second attempt when drafts are too long, so the admin sees what the prompt really produces.
+
 **Everywhere else**
 
 - The character counters on `/drafts`, `/send` and the message page MUST show the user's own limit.
-- The admin playground MUST let the admin test a prompt with either limit, using the same block and judge limits as real drafting. The default stays 300.
 - The separate cap of 300 **words** on any message (`MAX_DRAFT_WORDS`) is unrelated and stays.
 - Existing drafts are not rewritten. Those over 200 characters are marked as too long for a note, and the user can edit or regenerate them.
 
@@ -128,6 +136,10 @@ The 300-character limit is in two places today: the text of the draft system pro
 - [ ] Given every candidate for a free account is over 200 characters, then exactly one more attempt is made.
 - [ ] Given a 195-character draft, then C5 is 1 for a free account and 0.25 for a paid one.
 - [ ] Given a paid account, then the prompt and scores are the same as before this spec.
+- [ ] Given a prospect owned by a Non-premium user, when the admin picks it and runs a test, then the drafts are written for 200 characters, the counter shows /200, and a 201-character draft fails the judge's length gate.
+- [ ] Given the admin then picks a Premium user's prospect, then the limit is 300 again.
+- [ ] Given the admin switches the limit for a test, then the owner's type is unchanged.
+- [ ] Given the admin saves a prompt after a 200-character test, then the saved version doesn't contain the length block.
 - [ ] Given a free user with an old 280-character draft, then `/drafts` shows 280/200 and marks it as too long.
 - [ ] Given a free account and a 201-character approved message to someone they aren't connected to, when it would go out with a note, then nothing is sent, it stays `approved`, and the error names the 200-character limit.
 
@@ -283,6 +295,8 @@ model OutreachMessage {
 | --- | --- | --- | --- | --- |
 | POST | `/api/admin/users/:userId/linkedin-type` | `{ premium: boolean }` | `{ premium }` | 400, 404 |
 | PATCH | `/api/v1/integrations/unipile` | `{ noteFallback: "wait" \| "without_note" }` | connection | 400 |
+| GET | `/api/admin/prompts/prospects` | as today | existing + `ownerPremium`, `noteLimit` per prospect | as today |
+| POST | `/api/admin/prompts/test`, `/judge` | existing + `linkedinPremium?` (default: the owner's type) | existing + `noteLimit` | as today |
 | GET | `/api/v1/limits/invitations` | — | existing + `linkedinPremium`, `notes` (limit, used, remaining, `nextNoteAt`; null when unlimited) | — |
 | POST | `/api/v1/messages/approve-all` | as today | existing + `withoutNote` | as today |
 
@@ -296,6 +310,7 @@ model OutreachMessage {
 - `modules/integrations/unipileProvider.ts`: with a note, without one, or wait.
 - `modules/outreach/service.ts`: the outcome of a request without a note. `unipileWebhook.ts`: `relation.new` sets `connectedAt`.
 - `modules/ai/facts.ts`, `judge.ts`, `demoProvider.ts`, `aiProviderImpl.ts`: the limit as an input.
+- `modules/prompts/playground.ts`: the owner's limit for tests and judging.
 - UI with a written-in 300 today: `DraftQueue`, `SendQueue`, `MessageReview`, `JudgePanel`, `PromptPlayground`, `/connect-linkedin`. Also `PlanForm`, `ConnectLinkedInPanel` and Settings.
 
 ### Background jobs
@@ -352,3 +367,4 @@ Resolved (2026-12-28):
 - 2026-12-28 — FLA-1 changed: an admin sets the account type, and everyone is Premium by default. The app no longer detects it.
 - 2026-12-28 — FLA-6 changed: when LinkedIn refuses a note, any user is offered to send without notes.
 - 2026-12-28 — FLA-3 detailed: how the 300 in the draft prompt and in the judge is handled.
+- 2026-12-28 — FLA-3: the admin playground uses the limit of the prospect's owner.
