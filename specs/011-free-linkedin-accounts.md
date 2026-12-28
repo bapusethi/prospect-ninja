@@ -291,12 +291,16 @@ Until part 2 ships, a free account that runs out of notes is handled by PLN-8, a
 
 ## 9. Open questions
 
-Each has a proposal that stands unless changed.
+Open, with a proposal that stands unless changed:
 
-- **Q1. Should the app offer requests without a note?** Proposed: yes, if the user chooses it (FLA-4). Without it, a free user gets about 5 requests a month from a plan that allows 15 or 30 a day. If no, FLA-5 goes and free users only wait.
 - **Q2. 100 or 150 requests a week for free accounts?** Proposed: 100, the safer figure. Starter's 15 a day (105 a week) then just reaches it.
 - **Q3. Should the message go out by itself once they accept?** Proposed: not in this version, the user presses send. It was already approved, so INV-2 would allow it, but it may be weeks old by then.
+
+Resolved (2026-12-28):
+
+- **Q1. Free users may send requests without a note** once the month's notes are used, if they choose to (FLA-4, FLA-5). **Wait** stays the default until they choose.
 
 ## 10. Changelog
 
 - 2026-12-28 — Draft created.
+- 2026-12-28 — Q1 resolved: requests without a note are allowed, by the user's choice.
