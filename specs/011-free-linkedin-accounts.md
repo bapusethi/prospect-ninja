@@ -15,11 +15,11 @@ The app treats every LinkedIn account as a paid one: notes of up to 300 characte
 | Requests **with** a note | **~5 a month** | 80–100 a day, ~200 a week | 15 or 30 a day, 200 a week |
 | Requests **without** a note | **~150 a week** (others say ~100) | 80–100 a day, ~200 a week | Never sent |
 
-So for a free user, a normal draft (240–300 characters) is too long. Even with short notes, sending stops after about 5 requests, while they pay for 15 or 30 a day. The app never checks the account type; the plan form only says a paid LinkedIn account is needed (spec 010, Q3). Sources are in §7.
+So for a free user, a normal draft (240–300 characters) is too long. Even with short notes, sending stops after about 5 requests, while they pay for 15 or 30 a day. The app has no record of the account type; the plan form only says a paid LinkedIn account is needed (spec 010, Q3). Sources are in §7.
 
 ## 2. Goals
 
-- The app knows whether a linked LinkedIn account is free or paid.
+- An admin can mark a user as non-premium. Everyone else is treated as premium, as today.
 - Drafts for a free account fit in 200 characters, so they can be sent as they are.
 - A free user can keep connecting after the month's notes are used, if they choose to.
 - A free account stays inside LinkedIn's weekly and monthly limits.
@@ -28,6 +28,7 @@ So for a free user, a normal draft (240–300 characters) is too long. Even with
 ## 3. Non-goals
 
 - Changing anything for paid LinkedIn accounts.
+- Detecting the account type. An admin sets it (FLA-1).
 - A cheaper plan for free LinkedIn users.
 - Sending the message by itself once someone accepts (Q3).
 - InMail, or withdrawing old requests.
@@ -38,27 +39,34 @@ So for a free user, a normal draft (240–300 characters) is too long. Even with
 - *As a free LinkedIn user*, I want drafts that fit my note limit, so I don't have to shorten each one.
 - *As a free LinkedIn user*, I want to keep connecting after my 5 notes, and send my message once people accept.
 - *As a free LinkedIn user*, I want to see how many notes and requests I have left.
-- *As a user who buys Premium*, I want the higher limits without linking my account again.
+- *As a user who buys Premium*, I want an admin to switch me back, without linking my account again.
+- *As an admin*, I want to mark a user as non-premium, so the app keeps to their LinkedIn limits.
 
 ## 5. Requirements
 
 Prefix: `FLA` (free LinkedIn accounts).
 
-### FLA-1 — Know the account type
+### FLA-1 — An admin sets the account type
 
-Each linked account MUST have a type: `free`, `paid` or unknown (null). It is read from `is_premium` on the account owner's own profile (`GET /v2/{account_id}/users/me`).
+Every user has a LinkedIn account type: **Premium** (default) or **Non-premium**. In this spec, a *free account* is the linked account of a user set to Non-premium, and a *paid account* is anyone else's.
 
-- It is read when the account is linked or reconnected, and again before a send or a draft if the last check is over 24 hours old. Settings MUST show the type, with a **Check again** button.
-- A failed check, or a reply without `is_premium`, MUST NOT block linking, drafting or sending. The last known type stays, and the next attempt is at least an hour later.
-- **Unknown** accounts get 200-character drafts, which fit either type, and today's sending limits. If LinkedIn refuses, PLN-8 applies.
-- A new type applies at once.
+- New and existing users MUST be Premium until an admin changes it. The app MUST NOT detect or change the type itself.
+- An admin sets it on `/admin/user/{id}`. The `/admin/user` list MUST have a **LinkedIn type** column and filter.
+- The type belongs to the user, so it stays when LinkedIn is unlinked or linked again.
+- A change applies at once, to the next draft and the next send. Drafts already written are not changed (FLA-3).
+- When a user goes back to Premium, messages waiting for a note are released, within the other limits. Requests already sent still count.
+- Settings MUST show the user their type, and say to contact us if it is wrong. Users can't change it.
+- Non-admins get 404, as for the other admin routes.
+
+**Known gap, accepted:** a free user nobody has marked is treated as Premium, as today: drafts can be too long for LinkedIn, and sending stops after about 5 requests, handled by PLN-8.
 
 **Acceptance criteria**
 
-- [ ] Given an account whose own profile has `is_premium: false`, when it is linked, then its type is `free` and Settings says so.
-- [ ] Given the profile call fails while linking, then the account is still linked, with an unknown type.
-- [ ] Given a free user who buys Premium and presses **Check again**, then the type is `paid` and the paid limits apply to the next send.
-- [ ] Given an account linked before this ships, then its type is read before its next draft or send.
+- [ ] Given a new user, or one from before this ships, then their type is Premium and nothing changes for them.
+- [ ] Given an admin sets a user to Non-premium, then their next draft is written for 200 characters and the free limits apply to their next send.
+- [ ] Given a Non-premium user who unlinks LinkedIn and links it again, then they are still Non-premium.
+- [ ] Given a Non-premium user with messages waiting for a note, when an admin sets them to Premium, then those messages go out within the premium limits.
+- [ ] Given a non-admin, then the route returns 404 and nothing changes.
 
 ### FLA-2 — The limits and their configuration file
 
@@ -82,7 +90,7 @@ Each linked account MUST have a type: `free`, `paid` or unknown (null). It is re
 
 ### FLA-3 — Drafts that fit
 
-- Drafts for a free or unknown account MUST be written for `noteMaxChars`. The limit is added to the prompt when the draft is written and MUST override the "300 characters" in the stored prompt version, so admins don't need a second prompt. The `generated` audit event records the full text used (AI-7).
+- Drafts for a free account MUST be written for `noteMaxChars`. The limit is added to the prompt when the draft is written and MUST override the "300 characters" in the stored prompt version, so admins don't need a second prompt. The `generated` audit event records the full text used (AI-7).
 - The judge (specs 007, 008) MUST take the limit as an input. Drafts over it fail gate G1. The length score C5 scales with it:
 
 | C5 score | Limit 300 (as today) | Limit 200 |
@@ -114,7 +122,7 @@ The user MUST choose what happens once a free account's notes are used:
 | **Connect without a note** | The request goes out with no note. The message is kept, to send once they accept (FLA-5). |
 
 - **Wait** is the default because a request without a note is not what the user approved. The app MUST NOT send one until the user has made this choice.
-- The choice is shown when a free account is linked and when the notes first run out, and can be changed in Settings. Changing it to **Connect without a note** releases the messages waiting for a note, within the other limits.
+- The choice is in Settings for every Non-premium user, and is also shown when the notes first run out. Changing it to **Connect without a note** releases the messages waiting for a note, within the other limits.
 - Notes go to the oldest approvals first.
 - A note is reserved and given back under the same rules as a request (PLN-8).
 - Without a note, the message length isn't checked, because the text goes out later as a direct message.
@@ -176,14 +184,15 @@ LinkedIn's refusal (403 `usage_limit_reached`) doesn't say whether the notes or 
 ### FLA-7 — Tell users early
 
 - The plan form's note ("you need a paid LinkedIn account") MUST be replaced with the real difference: *"With a free LinkedIn account, about 5 connection requests a month can include a note, of up to 200 characters. You can send more without a note, then message people once they accept."*
-- `/connect-linkedin` MUST give both note lengths, and after linking MUST tell a free user their limits and ask for the choice in FLA-4.
+- The plan form and `/connect-linkedin` MUST ask users without LinkedIn Premium to contact us, so that an admin can set their type.
+- `/connect-linkedin` MUST give both note lengths, and MUST show a Non-premium user their limits and the choice in FLA-4.
 - The numbers come from the configuration files.
 
 **Acceptance criteria**
 
 - [ ] Given a user choosing a plan, then the form shows the text above before they pay.
-- [ ] Given a free account was just linked, then the page shows its limits and the choice.
-- [ ] Given a paid account was just linked, then no warning is shown.
+- [ ] Given a Non-premium user, then `/connect-linkedin` shows their limits and the choice.
+- [ ] Given a Premium user, then it shows neither.
 
 ## 6. Invariants touched
 
@@ -199,14 +208,16 @@ LinkedIn's refusal (403 `usage_limit_reached`) doesn't say whether the notes or 
 Migration `0023_free_linkedin_accounts`:
 
 ```prisma
+model User {
+  // …existing fields
+  /// Has a paid LinkedIn account. Set by an admin only (spec 011, FLA-1).
+  linkedinPremium Boolean @default(true)
+}
+
 model IntegrationConnection {
   // …existing fields
-  /// free | paid. Null: not known yet (spec 011, FLA-1).
-  accountType          String?
-  /// Last attempt to read accountType, successful or not.
-  accountTypeCheckedAt DateTime?
   /// wait | without_note. Null: the user hasn't chosen, treated as wait (FLA-4).
-  noteFallback         String?
+  noteFallback String?
 }
 
 model InvitationUsage {
@@ -230,21 +241,24 @@ model OutreachMessage {
 
 - Every request so far had a note, so the migration sets `noteCount = count`. `InvitationUsage` started with spec 010 and was seeded with 7 days, so the migration also adds days 8–31 from the `invitation_sent` audit events.
 - `sendWaitReason` gains `note_limit`, which the app sends by itself later. A message waiting for acceptance is known by `connectionRequestedAt`, not by a wait reason, so the hourly job and `clearPendingSends` leave it alone.
-- Unlinking clears `accountType` and `accountTypeCheckedAt`, and keeps `noteFallback`. The relinking gap in PLN-8 applies to notes too.
+- Existing users get `linkedinPremium = true` from the column's default.
+- Unlinking keeps `linkedinPremium` and `noteFallback`. The relinking gap in PLN-8 applies to notes too.
 
 ### API
 
 | Method | Route | Request | Response | Errors |
 | --- | --- | --- | --- | --- |
-| POST | `/api/v1/integrations/unipile/account-type` | — | `{ accountType }` | 409 not linked; 502 Unipile failed |
+| POST | `/api/admin/users/:userId/linkedin-type` | `{ premium: boolean }` | `{ premium }` | 400, 404 |
 | PATCH | `/api/v1/integrations/unipile` | `{ noteFallback: "wait" \| "without_note" }` | connection | 400 |
-| GET | `/api/v1/limits/invitations` | — | existing + `accountType`, `notes` (limit, used, remaining, `nextNoteAt`; null when unlimited) | — |
+| GET | `/api/v1/limits/invitations` | — | existing + `linkedinPremium`, `notes` (limit, used, remaining, `nextNoteAt`; null when unlimited) | — |
 | POST | `/api/v1/messages/approve-all` | as today | existing + `withoutNote` | as today |
 
 ### Modules and UI
 
 - `config/linkedinAccounts.ts` (new): the limits. No server-only imports.
-- `modules/integrations/accountType.ts` (new): reads, stores and refreshes the type. `unipileClient.ts`: `getOwnProfile`; `sendRelationRequest` leaves out `message` when there is no note. `unipileAuth.ts`: calls it on linking.
+- `modules/limits/linkedinAccount.ts` (new): `getLinkedinLimits(userId)`, used by every check, and the admin change.
+- Admin: a LinkedIn panel on `/admin/user/{id}`; column and filter in `nextAdminOptions.tsx`.
+- `unipileClient.ts`: `sendRelationRequest` leaves out `message` when there is no note.
 - `modules/limits/invitations.ts`: monthly notes in `projectSend` and `reserveInvitation`, under the same per-account lock. It loads 31 days instead of 7. `invitationText.ts`: the new texts.
 - `modules/integrations/unipileProvider.ts`: with a note, without one, or wait.
 - `modules/outreach/service.ts`: the outcome of a request without a note. `unipileWebhook.ts`: `relation.new` sets `connectedAt`.
@@ -262,22 +276,19 @@ No new jobs. `outreach/resume-waiting` also resumes `note_limit` messages. `outr
 | 200 characters on free, 300 on paid | [Unipile v2, Provider limits](https://developer.unipile.com/v2.0/docs/provider-limits-and-restrictions), read 2026-12-28 | High: other vendors agree |
 | ~5 requests with a note a month on free | Same page. Search excerpts of [LinkedIn's help](https://www.linkedin.com/help/linkedin/answer/46662) also say five | High, though some vendors say 3, or 5 to 10 |
 | ~150 requests a week without a note on free | Same Unipile page | Medium: many vendors say ~100. LinkedIn publishes no number |
-| `is_premium` on the owner's profile (`users/me`) | [Unipile v2, Get a User Profile](https://developer.unipile.com/v2.0/reference/getuserprofile) | In the docs, not tried on a real account |
 | 403 `usage_limit_reached` when the notes run out | Unipile documents it for relation requests in general | **Unconfirmed** for notes |
 
 - LinkedIn's help pages couldn't be opened from the development environment, so its wording comes from search excerpts.
-- The type check costs one profile request a day per account, out of about 100.
-- **Demo mode:** no type, notes or limits. Drafts keep the 300 limit.
+- **Demo mode:** nothing is sent, so there are no notes or limits to count. Drafts still follow the user's type.
 
 ## 8. Tasks
 
 One PR each, in this order.
 
-0. **Check on real accounts, before building**
-   - [ ] `is_premium` for one free and one paid account (Premium and, if possible, Sales Navigator)
+0. **Check on a real free account, before part 2**
    - [ ] The error for a note over 200 characters, and for one note more than the month allows
 1. **Account type and drafts**
-   - [ ] Migration, `src/config/linkedinAccounts.ts`, account type (FLA-1, FLA-2)
+   - [ ] Migration, `src/config/linkedinAccounts.ts`, admin setting (FLA-1, FLA-2)
    - [ ] Drafts, judge and counters (FLA-3)
    - [ ] Plan form and connect page texts (FLA-7)
 2. **Sending**
@@ -304,3 +315,4 @@ Resolved (2026-12-28):
 
 - 2026-12-28 — Draft created.
 - 2026-12-28 — Q1 resolved: requests without a note are allowed, by the user's choice.
+- 2026-12-28 — FLA-1 changed: an admin sets the account type, and everyone is Premium by default. The app no longer detects it.
