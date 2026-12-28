@@ -58,7 +58,7 @@ Every user has a LinkedIn account type: **Premium** (default) or **Non-premium**
 - Settings MUST show the user their type, and say to contact us if it is wrong. Users can't change it.
 - Non-admins get 404, as for the other admin routes.
 
-**Known gap, accepted:** a free user nobody has marked is treated as Premium, as today: drafts can be too long for LinkedIn, and sending stops after about 5 requests, handled by PLN-8.
+**Known gap, accepted:** a free user nobody has marked is treated as Premium, as today: drafts can be too long for LinkedIn, and sending stops after about 5 requests. When LinkedIn refuses, they get the offer in FLA-6.
 
 **Acceptance criteria**
 
@@ -122,12 +122,12 @@ The user MUST choose what happens once a free account's notes are used:
 | **Connect without a note** | The request goes out with no note. The message is kept, to send once they accept (FLA-5). |
 
 - **Wait** is the default because a request without a note is not what the user approved. The app MUST NOT send one until the user has made this choice.
-- The choice is in Settings for every Non-premium user, and is also shown when the notes first run out. Changing it to **Connect without a note** releases the messages waiting for a note, within the other limits.
+- The choice is in Settings for every Non-premium user, and is also offered when the notes run out, by our count or because LinkedIn refused one (FLA-6). Changing it to **Connect without a note** releases the messages waiting for a note, within the other limits.
 - Notes go to the oldest approvals first.
 - A note is reserved and given back under the same rules as a request (PLN-8).
 - Without a note, the message length isn't checked, because the text goes out later as a direct message.
 - Messages to existing connections are chats. They use no note and no request.
-- Paid accounts never see this choice.
+- A Premium user sees this choice only after LinkedIn refuses a note (FLA-6).
 
 **What the user sees.** These join the texts in PLN-8, with the same **Waiting to send** label:
 
@@ -165,21 +165,33 @@ The user MUST choose what happens once a free account's notes are used:
 - [ ] Given the message was edited meanwhile, then it can't be sent until it is approved again.
 - [ ] Given the acceptance webhook never arrives, when the user presses **Send** after the person accepted, then it goes out as a chat.
 
-### FLA-6 — When LinkedIn refuses
+### FLA-6 — When LinkedIn refuses a note
 
-LinkedIn's refusal (403 `usage_limit_reached`) doesn't say whether the notes or the weekly requests ran out. A free user may also have used notes on LinkedIn itself.
+The app can see that LinkedIn refused a request because of **a** limit (403 `usage_limit_reached`), but not **which** one: the error is the same for the monthly notes and the weekly requests. So when a request **with a note** is refused this way, the app MUST assume the notes ran out, and offer to continue without them. This applies to **every** user, whatever type the admin set, and also covers notes used on LinkedIn itself.
 
-- If a request **with a note** from a free account is refused, the app MUST treat the month's notes as used, and MUST NOT stop requests without a note:
-  - On **Wait**, it tries one note again after 7 days, and gives up after 31 days of refusals, as in PLN-8.
-  - On **Connect without a note**, the message goes back in the queue, to go out without a note at its next turn.
-- If a request **without a note** is refused, PLN-8 applies unchanged: the account stops for 24 hours.
-- Unipile's own 429 also follows PLN-8 unchanged.
+**The offer.** `/send`, `/drafts` and the message page MUST show it until the user answers:
+
+> **LinkedIn isn't accepting more connection requests with a note from your account.** You have probably used this month's notes: free LinkedIn accounts get about 5. You can still send your connection requests, but **the notes will be dropped**. We keep your messages, so you can send them once people accept.
+>
+> **[Send without notes]** **[Keep waiting]**
+
+- The refused message stays `approved` and shows **Waiting to send**. Nothing goes out without a note until the user presses **Send without notes**.
+- **Send without notes** saves the choice **Connect without a note** (FLA-4) and queues the refused and waiting messages, oldest approval first, within the daily and weekly limits.
+- **Keep waiting** saves **Wait**. The user can change it in Settings, and the waiting messages keep a link to the choice.
+- A user who already chose **Connect without a note** isn't asked again: the refused message goes back in the queue, to go out without a note.
+- After a refusal, no note is tried for 7 days. Then one is tried, and if LinkedIn accepts it, notes are used again. On **Wait**, the app gives up after 31 days of refusals, as in PLN-8.
+- If the request **without** a note is refused too, the limit wasn't the notes. PLN-8 then applies unchanged: the account stops for 24 hours, with its text instead of the offer.
+- Unipile's own 429 is not about notes. It follows PLN-8 and never shows the offer.
+- The app MUST NOT change the user's type. The admin's LinkedIn panel MUST show when LinkedIn last refused a note, so an admin can spot users to mark as Non-premium.
 
 **Acceptance criteria**
 
-- [ ] Given a free account on **Wait** that is refused on its 3rd note, then no request with a note is tried for 7 days.
-- [ ] Given a free account on **Connect without a note** that is refused on a note, then the next request goes out without one.
-- [ ] Given that request is refused too, then nothing is sent from the account for 24 hours.
+- [ ] Given a Premium user whose request with a note gets 403 `usage_limit_reached`, then the message stays `approved`, the offer is shown, and no other request goes out.
+- [ ] Given that user presses **Send without notes**, then the waiting requests go out with no `message` field, oldest approval first, and their messages are kept (FLA-5).
+- [ ] Given that user presses **Keep waiting**, then nothing goes out, and no note is tried for 7 days.
+- [ ] Given a request without a note is refused too, then nothing is sent from the account for 24 hours and the offer is replaced by PLN-8's text.
+- [ ] Given Unipile returns 429, then the offer isn't shown.
+- [ ] Given a refused note, then the admin's panel shows its date and the user's type hasn't changed.
 
 ### FLA-7 — Tell users early
 
@@ -218,6 +230,8 @@ model IntegrationConnection {
   // …existing fields
   /// wait | without_note. Null: the user hasn't chosen, treated as wait (FLA-4).
   noteFallback String?
+  /// Last time LinkedIn refused a note, for the admin's panel (FLA-6).
+  noteRefusedAt DateTime?
 }
 
 model InvitationUsage {
@@ -276,7 +290,7 @@ No new jobs. `outreach/resume-waiting` also resumes `note_limit` messages. `outr
 | 200 characters on free, 300 on paid | [Unipile v2, Provider limits](https://developer.unipile.com/v2.0/docs/provider-limits-and-restrictions), read 2026-12-28 | High: other vendors agree |
 | ~5 requests with a note a month on free | Same page. Search excerpts of [LinkedIn's help](https://www.linkedin.com/help/linkedin/answer/46662) also say five | High, though some vendors say 3, or 5 to 10 |
 | ~150 requests a week without a note on free | Same Unipile page | Medium: many vendors say ~100. LinkedIn publishes no number |
-| 403 `usage_limit_reached` when the notes run out | Unipile documents it for relation requests in general | **Unconfirmed** for notes |
+| 403 `usage_limit_reached` when the notes run out | Unipile documents it for relation requests in general | **Unconfirmed** for notes. If it is a different error, FLA-6 must recognise that one instead |
 
 - LinkedIn's help pages couldn't be opened from the development environment, so its wording comes from search excerpts.
 - **Demo mode:** nothing is sent, so there are no notes or limits to count. Drafts still follow the user's type.
@@ -316,3 +330,4 @@ Resolved (2026-12-28):
 - 2026-12-28 — Draft created.
 - 2026-12-28 — Q1 resolved: requests without a note are allowed, by the user's choice.
 - 2026-12-28 — FLA-1 changed: an admin sets the account type, and everyone is Premium by default. The app no longer detects it.
+- 2026-12-28 — FLA-6 changed: when LinkedIn refuses a note, any user is offered to send without notes.
