@@ -23,7 +23,8 @@ So for a free user, a normal draft (240–300 characters) is too long. Even with
 - Drafts for a free account fit in 200 characters, so they can be sent as they are.
 - A free user can keep connecting after the month's notes are used, if they choose to.
 - A free account stays inside LinkedIn's weekly and monthly limits.
-- Free users know these limits before they pay us.
+- Non-premium users can see their limits.
+- Premium users see no change at all (FLA-8).
 
 ## 3. Non-goals
 
@@ -55,10 +56,10 @@ Every user has a LinkedIn account type: **Premium** (default) or **Non-premium**
 - The type belongs to the user, so it stays when LinkedIn is unlinked or linked again.
 - A change applies at once, to the next draft and the next send. Drafts already written are not changed (FLA-3).
 - When a user goes back to Premium, messages waiting for a note are released, within the other limits. Requests already sent still count.
-- Settings MUST show the user their type, and say to contact us if it is wrong. Users can't change it.
+- Settings MUST show a Non-premium user their type, and say to contact us if they now have Premium. Users can't change it. Premium users see nothing new.
 - Non-admins get 404, as for the other admin routes.
 
-**Known gap, accepted:** a free user nobody has marked is treated as Premium, as today: drafts can be too long for LinkedIn, and sending stops after about 5 requests. When LinkedIn refuses, they get the offer in FLA-6.
+**Known gap, accepted:** a free user nobody has marked is treated as Premium, as today: drafts can be too long for LinkedIn, and sending stops after about 5 requests. The app then behaves as today (PLN-8), and the admin's panel shows the refusal, so an admin can mark them (FLA-6).
 
 **Acceptance criteria**
 
@@ -74,7 +75,7 @@ Every user has a LinkedIn account type: **Premium** (default) or **Non-premium**
 | --- | --- | --- | --- |
 | Characters in a note | `noteMaxChars` | **200** | **300** |
 | Requests with a note, in any 31 UTC days | `requestsWithNotePerMonth` | **5** | no limit |
-| Requests in total, in any 7 UTC days | `requestsPerWeek` | **100** | **200** |
+| Requests in total, in any 7 UTC days | `requestsPerWeek` | **100** | no limit of its own: the plan's 200 applies |
 
 - These MUST live in one file, `src/config/linkedinAccounts.ts`. No other code or UI text may hard-code them. Today 300 is written in at least 8 places (§7).
 - The limits that apply are the **lower** of the plan's (PLN-1) and the account's. The daily limit still comes only from the plan.
@@ -158,7 +159,7 @@ The user MUST choose what happens once a free account's notes are used:
 - A note is reserved and given back under the same rules as a request (PLN-8).
 - Without a note, the message length isn't checked, because the text goes out later as a direct message.
 - Messages to existing connections are chats. They use no note and no request.
-- A Premium user sees this choice only after LinkedIn refuses a note (FLA-6).
+- Premium users never see this choice.
 
 **What the user sees.** These join the texts in PLN-8, with the same **Waiting to send** label:
 
@@ -167,8 +168,8 @@ The user MUST choose what happens once a free account's notes are used:
 | Notes used, **Wait** | "You've used your 5 connection notes for this month. Free LinkedIn accounts get about 5. This one hasn't been sent yet. Your approval is saved, and we'll send it automatically from {date}." It links to the choice above. |
 | Request sent without a note | "Connection request sent without a note. Your message hasn't been sent. You can send it once {name} accepts." |
 
-- `/send` and `/drafts` MUST show notes left this month beside the day's and week's usage. The UI SHOULD say that notes sent on LinkedIn itself aren't counted.
-- The bulk-send summary MUST count requests without a note separately.
+- For a Non-premium user, `/send` and `/drafts` MUST show notes left this month beside the day's and week's usage. The UI SHOULD say that notes sent on LinkedIn itself aren't counted.
+- The bulk-send summary MUST count requests without a note separately, when there are any.
 
 **Acceptance criteria**
 
@@ -198,9 +199,11 @@ The user MUST choose what happens once a free account's notes are used:
 
 ### FLA-6 — When LinkedIn refuses a note
 
-The app can see that LinkedIn refused a request because of **a** limit (403 `usage_limit_reached`), but not **which** one: the error is the same for the monthly notes and the weekly requests. So when a request **with a note** is refused this way, the app MUST assume the notes ran out, and offer to continue without them. This applies to **every** user, whatever type the admin set, and also covers notes used on LinkedIn itself.
+The app can see that LinkedIn refused a request because of **a** limit (403 `usage_limit_reached`), but not **which** one: the error is the same for the monthly notes and the weekly requests. So when a **Non-premium** user's request **with a note** is refused this way, the app MUST assume the notes ran out, and offer to continue without them. This also covers notes used on LinkedIn itself.
 
-**The offer.** `/send`, `/drafts` and the message page MUST show it until the user answers:
+For a **Premium** user the refusal is handled exactly as today (PLN-8): same text, same 24-hour retry, no offer. For them it is most likely the weekly limit.
+
+**The offer.** `/send`, `/drafts` and the message page MUST show it to the Non-premium user until they answer:
 
 > **LinkedIn isn't accepting more connection requests with a note from your account.** You have probably used this month's notes: free LinkedIn accounts get about 5. You can still send your connection requests, but **the notes will be dropped**. We keep your messages, so you can send them once people accept.
 >
@@ -213,29 +216,53 @@ The app can see that LinkedIn refused a request because of **a** limit (403 `usa
 - After a refusal, no note is tried for 7 days. Then one is tried, and if LinkedIn accepts it, notes are used again. On **Wait**, the app gives up after 31 days of refusals, as in PLN-8.
 - If the request **without** a note is refused too, the limit wasn't the notes. PLN-8 then applies unchanged: the account stops for 24 hours, with its text instead of the offer.
 - Unipile's own 429 is not about notes. It follows PLN-8 and never shows the offer.
-- The app MUST NOT change the user's type. The admin's LinkedIn panel MUST show when LinkedIn last refused a note, so an admin can spot users to mark as Non-premium.
+- The app MUST NOT change the user's type. The admin's LinkedIn panel MUST show when LinkedIn last refused a note, for users of either type, so an admin can spot users to mark as Non-premium.
+- When an admin marks a user as Non-premium while their account is stopped after such a refusal, the 24-hour stop MUST become a notes refusal: the waiting messages wait for a note, and the user sees the offer.
 
 **Acceptance criteria**
 
-- [ ] Given a Premium user whose request with a note gets 403 `usage_limit_reached`, then the message stays `approved`, the offer is shown, and no other request goes out.
+- [ ] Given a Non-premium user whose request with a note gets 403 `usage_limit_reached`, then the message stays `approved`, the offer is shown, and no other request goes out.
+- [ ] Given a Premium user gets the same error, then they see today's text, no offer, and one request is tried again after 24 hours.
+- [ ] Given an admin then marks that user as Non-premium, then the user sees the offer.
 - [ ] Given that user presses **Send without notes**, then the waiting requests go out with no `message` field, oldest approval first, and their messages are kept (FLA-5).
 - [ ] Given that user presses **Keep waiting**, then nothing goes out, and no note is tried for 7 days.
 - [ ] Given a request without a note is refused too, then nothing is sent from the account for 24 hours and the offer is replaced by PLN-8's text.
 - [ ] Given Unipile returns 429, then the offer isn't shown.
 - [ ] Given a refused note, then the admin's panel shows its date and the user's type hasn't changed.
 
-### FLA-7 — Tell users early
+### FLA-7 — Tell non-premium users their limits
 
-- The plan form's note ("you need a paid LinkedIn account") MUST be replaced with the real difference: *"With a free LinkedIn account, about 5 connection requests a month can include a note, of up to 200 characters. You can send more without a note, then message people once they accept."*
-- The plan form and `/connect-linkedin` MUST ask users without LinkedIn Premium to contact us, so that an admin can set their type.
-- `/connect-linkedin` MUST give both note lengths, and MUST show a Non-premium user their limits and the choice in FLA-4.
+- For a Non-premium user, the plan form's note ("you need a paid LinkedIn account") MUST be replaced with: *"With a free LinkedIn account, about 5 connection requests a month can include a note, of up to 200 characters. You can send more without a note, then message people once they accept."*
+- For a Non-premium user, `/connect-linkedin` MUST give the 200-character limit, their other limits and the choice in FLA-4.
+- Premium users keep today's text on both pages. It already says that free accounts can send only about 5 a month.
 - The numbers come from the configuration files.
 
 **Acceptance criteria**
 
-- [ ] Given a user choosing a plan, then the form shows the text above before they pay.
-- [ ] Given a Non-premium user, then `/connect-linkedin` shows their limits and the choice.
-- [ ] Given a Premium user, then it shows neither.
+- [ ] Given a Non-premium user, then the plan form and `/connect-linkedin` show the texts above.
+- [ ] Given a Premium user, then both pages are the same as before this spec.
+
+### FLA-8 — Premium users see no change
+
+For a user whose type is Premium, which is everyone until an admin changes it, the app MUST behave and look as it did before this spec:
+
+| Area | For a Premium user |
+| --- | --- |
+| Drafting | Same prompt text, sent unchanged. Same number of drafts, no second attempt |
+| Judge | Same 300 limit and scores |
+| Sending | Always with a note, up to 300 characters. Same daily and weekly limits, waiting list and texts |
+| LinkedIn refuses | Same as today (PLN-8) |
+| Pages | No new text, counter, setting or question on any page |
+
+Only admins see something new: the LinkedIn panel, the column and filter, and the owner's type in the playground.
+
+**Acceptance criteria**
+
+- [ ] The existing tests for drafting, the judge, sending limits, messages and plans pass **without being edited**. Tests that need a change for a Premium user mean the change is wrong.
+- [ ] Given a Premium user, then the prompt sent to the AI is identical, character for character, to the active version.
+- [ ] Given a Premium user, then no request is ever sent without a note.
+- [ ] Given a user with drafts, waiting messages and usage from before the migration, then after it they have the same drafts, waiting list, limits and usage.
+- [ ] Manual: `/drafts`, `/send`, the message page, `/connect-linkedin`, `/billing` and Settings look the same before and after, for a Premium user.
 
 ## 6. Invariants touched
 
@@ -368,3 +395,4 @@ Resolved (2026-12-28):
 - 2026-12-28 — FLA-6 changed: when LinkedIn refuses a note, any user is offered to send without notes.
 - 2026-12-28 — FLA-3 detailed: how the 300 in the draft prompt and in the judge is handled.
 - 2026-12-28 — FLA-3: the admin playground uses the limit of the prospect's owner.
+- 2026-12-28 — FLA-8 added: no change for Premium users. FLA-1, FLA-2, FLA-4, FLA-6 and FLA-7 narrowed to Non-premium users to match.
