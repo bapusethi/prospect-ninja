@@ -90,8 +90,22 @@ Every user has a LinkedIn account type: **Premium** (default) or **Non-premium**
 
 ### FLA-3 — Drafts that fit
 
-- Drafts for a free account MUST be written for `noteMaxChars`. The limit is added to the prompt when the draft is written and MUST override the "300 characters" in the stored prompt version, so admins don't need a second prompt. The `generated` audit event records the full text used (AI-7).
-- The judge (specs 007, 008) MUST take the limit as an input. Drafts over it fail gate G1. The length score C5 scales with it:
+The 300-character limit is in two places today: the text of the draft system prompt, and the judge's code.
+
+**The draft prompt**
+
+- The active prompt version stays as it is, for every user. For a free account, the app MUST add this block at the **end** of the prompt, with the number from `noteMaxChars`:
+
+> LENGTH LIMIT FOR THIS SENDER. This replaces every other length limit or target above, including 300 characters. The message must be 200 characters or fewer, counting every letter, space, punctuation mark and line break. Aim for 180 to 199. If everything doesn't fit, keep one specific detail about the prospect, what the sender offers and one short question, and cut the rest.
+
+- It is added when the draft is written, so it works with whatever version an admin makes active, and admins don't keep a second prompt. Paid accounts get the prompt unchanged.
+- The `generated` audit event records the full text used, block included (AI-7).
+- Models count characters poorly. If none of a free account's drafts fits, the app MUST make **one** more attempt, telling the model how long the drafts were. If that fails too, the best draft is stored as today, marked as too long.
+
+**The judge** (specs 007, 008)
+
+- The judge's LLM never checks length: its prompt says code does. So its prompt doesn't change.
+- The two length checks in code MUST take the limit as an input: gate G1 (over the limit gets the minimum score) and the length score C5, which scales with it:
 
 | C5 score | Limit 300 (as today) | Limit 200 |
 | --- | --- | --- |
@@ -100,14 +114,19 @@ Every user has a LinkedIn account type: **Premium** (default) or **Non-premium**
 | 0.5 | 240–269 | 160–179 |
 | 0.25 | under 240 | under 160 |
 
+**Everywhere else**
+
 - The character counters on `/drafts`, `/send` and the message page MUST show the user's own limit.
-- The admin playground SHOULD let the admin test with either limit. The default stays 300.
+- The admin playground MUST let the admin test a prompt with either limit, using the same block and judge limits as real drafting. The default stays 300.
+- The separate cap of 300 **words** on any message (`MAX_DRAFT_WORDS`) is unrelated and stays.
 - Existing drafts are not rewritten. Those over 200 characters are marked as too long for a note, and the user can edit or regenerate them.
-- If no draft fits, the best one is stored as today, marked as too long.
 
 **Acceptance criteria**
 
-- [ ] Given a free account, when a draft is generated, then the prompt asks for at most 200 characters and a 201-character candidate loses to any candidate that fits.
+- [ ] Given a free account, when a draft is generated, then the prompt ends with the length block, and a 201-character candidate loses to any candidate that fits.
+- [ ] Given an admin makes a new prompt version active, then free accounts get that version with the block, with no other change.
+- [ ] Given every candidate for a free account is over 200 characters, then exactly one more attempt is made.
+- [ ] Given a 195-character draft, then C5 is 1 for a free account and 0.25 for a paid one.
 - [ ] Given a paid account, then the prompt and scores are the same as before this spec.
 - [ ] Given a free user with an old 280-character draft, then `/drafts` shows 280/200 and marks it as too long.
 - [ ] Given a free account and a 201-character approved message to someone they aren't connected to, when it would go out with a note, then nothing is sent, it stays `approved`, and the error names the 200-character limit.
@@ -304,6 +323,7 @@ One PR each, in this order.
 1. **Account type and drafts**
    - [ ] Migration, `src/config/linkedinAccounts.ts`, admin setting (FLA-1, FLA-2)
    - [ ] Drafts, judge and counters (FLA-3)
+   - [ ] Compare drafts at 200 characters in the playground, with the live prompt, before release: do they fit, and do they still read well?
    - [ ] Plan form and connect page texts (FLA-7)
 2. **Sending**
    - [ ] Weekly and monthly limits, the choice, and refusals (FLA-2, FLA-4, FLA-6)
@@ -331,3 +351,4 @@ Resolved (2026-12-28):
 - 2026-12-28 — Q1 resolved: requests without a note are allowed, by the user's choice.
 - 2026-12-28 — FLA-1 changed: an admin sets the account type, and everyone is Premium by default. The app no longer detects it.
 - 2026-12-28 — FLA-6 changed: when LinkedIn refuses a note, any user is offered to send without notes.
+- 2026-12-28 — FLA-3 detailed: how the 300 in the draft prompt and in the judge is handled.
