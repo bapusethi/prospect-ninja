@@ -1,12 +1,19 @@
-/* Floating like ImpersonateButton, so it never collides with next-admin's layout. */
-.panel {
+/* Holds the user panels one above the other. Floating like ImpersonateButton, so it
+   never collides with next-admin's layout. */
+.stack {
   position: fixed;
   right: 24px;
   bottom: 88px;
   z-index: 1000;
+  display: grid;
+  gap: 8px;
   width: min(440px, calc(100vw - 48px));
   max-height: calc(100vh - 140px);
   overflow: auto;
+}
+
+.panel {
+  overflow: hidden;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   background: #ffffff;
