@@ -183,5 +183,13 @@ The other fields are for the sender's review only and are never sent to the pros
 
 Return JSON only with exactly these keys: message, personalizationReason, personalizationEvidence, confidence.`;
 
+/**
+ * The same prompt for Non-premium users, who can only send 200 characters (spec
+ * 011, FLA-3). The fallback for its own key; migration 0024 stored version 1.
+ */
+export const DEFAULT_FREE_DRAFT_SYSTEM_PROMPT = `${DEFAULT_DRAFT_SYSTEM_PROMPT.replaceAll("{{NOTE_LIMIT}}", "200")}
+
+LENGTH. The message must be 200 characters or fewer, counting every letter, space, punctuation mark and line break. This replaces any other length limit or target above. Aim for 180 to 199. If everything doesn't fit, keep one specific detail about the prospect, what the sender offers and one short question, and cut the rest.`;
+
 /** @deprecated The old name. Real drafting uses getActivePrompt() (spec 004). */
 export const AI_SYSTEM_PROMPT = DEFAULT_DRAFT_SYSTEM_PROMPT;

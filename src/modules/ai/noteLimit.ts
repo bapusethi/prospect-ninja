@@ -13,13 +13,14 @@ export const NOTE_LIMIT_PLACEHOLDER = "{{NOTE_LIMIT}}";
 const PLACEHOLDER = /\{\{\s*NOTE_LIMIT\s*\}\}/g;
 
 /**
- * The text added at the end of a prompt that doesn't adapt by itself: it has no
- * placeholder, or still has the paid limit written in somewhere. Null when it
- * isn't needed, and always for a paid account.
+ * The text added at the end of a prompt that doesn't give the sender's limit, or
+ * still has the paid limit written in somewhere. Null when it isn't needed, and
+ * always for a paid account.
  */
 export function noteLimitBlock(prompt: string, noteLimit: number = DEFAULT_NOTE_LIMIT): string | null {
-  const adapts = prompt.search(PLACEHOLDER) >= 0 && !new RegExp(`\\b${DEFAULT_NOTE_LIMIT}\\b`).test(prompt);
-  if (noteLimit === DEFAULT_NOTE_LIMIT || adapts) {
+  const filled = prompt.replace(PLACEHOLDER, String(noteLimit));
+  const says = (limit: number) => new RegExp(`\\b${limit}\\b`).test(filled);
+  if (noteLimit === DEFAULT_NOTE_LIMIT || (says(noteLimit) && !says(DEFAULT_NOTE_LIMIT))) {
     return null;
   }
   return `LENGTH LIMIT FOR THIS SENDER. This replaces every other length limit or target above, including ${DEFAULT_NOTE_LIMIT} characters. The message must be ${noteLimit} characters or fewer, counting every letter, space, punctuation mark and line break. Aim for ${Math.ceil(noteLimit * 0.9)} to ${noteLimit - 1}. If everything doesn't fit, keep one specific detail about the prospect, what the sender offers and one short question, and cut the rest.`;

@@ -8,13 +8,14 @@ import { env } from "@/lib/env";
 import * as ai from "@/modules/ai";
 import { resolveDraftPrompt } from "@/modules/ai/aiProviderImpl";
 import { writeBestDraft } from "@/modules/ai/bestOf";
-import { DEFAULT_DRAFT_SYSTEM_PROMPT } from "@/modules/ai/facts";
+import { DEFAULT_DRAFT_SYSTEM_PROMPT, DEFAULT_FREE_DRAFT_SYSTEM_PROMPT } from "@/modules/ai/facts";
 import { checkGate, judgeConnectionNotes, lengthDescription, lengthValue } from "@/modules/ai/judge";
 import type { DraftContext, GeneratedDraft, GenerateOptions } from "@/modules/ai/types";
 import { createCampaign } from "@/modules/campaigns/service";
 import { generateLeadOutreach } from "@/modules/lead-outreach/service";
 import { getLinkedinLimits } from "@/modules/limits/linkedinAccount";
 import { generateDraftForProspect, sendMessage } from "@/modules/outreach/service";
+import { activateVersion, createVersion, getActivePrompt, listVersions, PROMPT_KEYS } from "@/modules/prompts/service";
 import { judgeMessagesForProspect, searchProspects, testDraftForProspect } from "@/modules/prompts/playground";
 import { campaignInput, createdUserIds, createUser, deleteCreatedUsers, hasDatabase } from "./support/db";
 
@@ -284,6 +285,35 @@ describe.skipIf(!hasDatabase)("with a user", () => {
       admin.allowed = false;
       expect((await post(id, { premium: false })).status).toBe(404);
       expect(await getLinkedinLimits(id)).toMatchObject({ premium: true });
+    });
+  });
+
+  describe("the Non-premium prompt (FLA-3)", () => {
+    it("starts as a copy of the Premium one with a limit of 200, and needs no block", async () => {
+      const active = await getActivePrompt(PROMPT_KEYS.outreachDraftFree);
+      expect(active).toMatchObject({ version: 1, content: DEFAULT_FREE_DRAFT_SYSTEM_PROMPT });
+      expect(active.content).not.toMatch(/300|NOTE_LIMIT/);
+      expect((await resolveDraftPrompt({ noteLimit: 200 })).content).toBe(active.content);
+    });
+
+    it("is used, and versioned, apart from the Premium one", async () => {
+      const premium = await resolveDraftPrompt({ noteLimit: 300 });
+      const key = PROMPT_KEYS.outreachDraftFree;
+      const { activeVersionId } = await listVersions(key);
+      const created = await createVersion({ key, content: "Short notes, 200 characters.", activate: true }, null);
+      try {
+        expect(await resolveDraftPrompt({ noteLimit: 200 })).toEqual({
+          version: created.version,
+          content: "Short notes, 200 characters.",
+          promptKey: key,
+        });
+        expect(await resolveDraftPrompt({ noteLimit: 300 })).toEqual(premium);
+        expect(await resolveDraftPrompt({})).toEqual(premium);
+        expect(premium.promptKey).toBeUndefined();
+      } finally {
+        await activateVersion(activeVersionId!, null);
+        await prisma.systemPromptVersion.delete({ where: { id: created.id } });
+      }
     });
   });
 

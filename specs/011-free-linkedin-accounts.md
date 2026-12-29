@@ -95,13 +95,17 @@ The 300-character limit is in two places today: the text of the draft system pro
 
 **The draft prompt**
 
-- A prompt says where the limit goes with the placeholder `{{NOTE_LIMIT}}`. Each time a draft is written, the app MUST replace it with the sender's `noteMaxChars`: 300 or 200. The default prompt in code uses it, and with 300 filled in it is the same text as before.
-- The prompt in the database is not changed by a migration. An admin puts the placeholder in the live prompt, saves it as a new version and makes it active, **after** this code is deployed: older code would send the placeholder to the AI as it is.
-- As a safety net, for a free account the app MUST add this block at the **end** of a prompt that has no placeholder, or that still says 300 somewhere:
+- Non-premium users have their **own** draft prompt, key `outreach_draft_free`, with its own versions and active version (spec 004). Premium users keep `outreach_draft`, unchanged.
+- Migration `0024_free_draft_prompt` MUST create its version 1 from the Premium prompt in use at that moment, admins' edits included, with 300 changed to 200 and a paragraph at the end on fitting in 200 characters. If no prompt is active, the copy in code is used.
+- After that the two are separate: a change to one MUST NOT change the other.
+- `/admin/prompts` has a **Premium users** and a **Non-premium users** prompt. It MUST warn when the picked prospect's owner uses the other one.
+- The `generated` audit event also records `promptKey` for a Non-premium user's draft.
+- The placeholder `{{NOTE_LIMIT}}` MAY be used in either prompt, and becomes the sender's `noteMaxChars`.
+- As a safety net, for a free account the app MUST add this block at the **end** of a prompt that doesn't say 200, or that still says 300 somewhere:
 
 > LENGTH LIMIT FOR THIS SENDER. This replaces every other length limit or target above, including 300 characters. The message must be 200 characters or fewer, counting every letter, space, punctuation mark and line break. Aim for 180 to 199. If everything doesn't fit, keep one specific detail about the prospect, what the sender offers and one short question, and cut the rest.
 
-- It is added when the draft is written, so it works with whatever version an admin makes active, and admins don't keep a second prompt. Paid accounts get the prompt unchanged.
+- It is added when the draft is written and never stored in a version. Paid accounts never get it.
 - The `generated` audit event records the full text used, block included (AI-7).
 - Models count characters poorly. If none of a free account's drafts fits, the app MUST make **one** more attempt, telling the model how long the drafts were. If that fails too, the best draft is stored as today, marked as too long.
 
@@ -135,7 +139,7 @@ The 300-character limit is in two places today: the text of the draft system pro
 **Acceptance criteria**
 
 - [x] Given a free account, when a draft is generated, then the prompt has the 200-character limit (in place of the placeholder, or in the block at the end), and a 201-character candidate loses to any candidate that fits.
-- [x] Given an admin makes a new prompt version active, then free accounts get that version with their limit, with no other change.
+- [x] Given an admin makes a new Non-premium prompt version active, then free accounts get it and paid accounts' prompt is unchanged.
 - [x] Given every candidate for a free account is over 200 characters, then exactly one more attempt is made.
 - [x] Given a 195-character draft, then C5 is 1 for a free account and 0.25 for a paid one.
 - [x] Given a paid account, then the prompt and scores are the same as before this spec.
@@ -278,7 +282,7 @@ Only admins see something new: the LinkedIn panel, the column and filter, and th
 
 ### Data model
 
-Part 1's migration, `0023_linkedin_premium`, adds only `User.linkedinPremium`. Part 2's migration adds the rest:
+Part 1's migration, `0023_linkedin_premium`, adds only `User.linkedinPremium`; `0024_free_draft_prompt` adds the Non-premium prompt. Part 2's migration adds the rest:
 
 ```prisma
 model User {
@@ -368,7 +372,7 @@ One PR each, in this order.
 1. **Account type and drafts**
    - [x] Migration, `src/config/linkedinAccounts.ts`, admin setting (FLA-1, FLA-2)
    - [x] Drafts, judge and counters (FLA-3)
-   - [ ] After deploying: put `{{NOTE_LIMIT}}` in the live prompt and make that version active (admin, by hand)
+   - [ ] After deploying: read version 1 of the Non-premium prompt and adjust it (admin, by hand)
    - [ ] Compare drafts at 200 characters in the playground, with the live prompt, before release: do they fit, and do they still read well?
    - [x] Plan form, connect page and Settings texts (FLA-1, FLA-7)
 2. **Sending**
@@ -403,3 +407,4 @@ Resolved (2026-12-28):
 - 2026-12-28 — Approved.
 - 2026-12-29 — Part 1 built (FLA-1, FLA-3, and the parts of FLA-2, FLA-7 and FLA-8 it needs). The weekly and monthly limits, the choice and refusals come with part 2.
 - 2026-12-29 — FLA-3: the limit is a `{{NOTE_LIMIT}}` placeholder in the prompt. The block at the end is only for prompts that still have a fixed 300.
+- 2026-12-29 — FLA-3: Non-premium users get their own prompt, copied from the one in use. Editing the live prompt by hand is no longer needed.

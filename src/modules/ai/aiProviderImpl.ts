@@ -24,7 +24,7 @@ import {
 } from "@/modules/ai/fit";
 import { env } from "@/lib/env";
 import { buildFactPack } from "@/modules/ai/facts";
-import { withNoteLimit } from "@/modules/ai/noteLimit";
+import { DEFAULT_NOTE_LIMIT, withNoteLimit } from "@/modules/ai/noteLimit";
 import { getActivePrompt, PROMPT_KEYS } from "@/modules/prompts/service";
 import { parseAiDraftOutput } from "@/modules/ai/output";
 import type { AiProvider, DraftContext, GenerateOptions, GeneratedDraft } from "@/modules/ai/types";
@@ -127,14 +127,20 @@ function toProviderError(error: unknown, provider: string, model: string): Error
 
 /**
  * The playground's prompt when given (an unsaved prompt has no version), else
- * the active one; with the sender's note limit put in.
+ * the active one for the sender's LinkedIn type; with the sender's note limit put in.
  */
 export async function resolveDraftPrompt(options: GenerateOptions) {
+  // Non-premium users have their own prompt (spec 011, FLA-3).
+  const free = options.noteLimit !== undefined && options.noteLimit !== DEFAULT_NOTE_LIMIT;
   const prompt =
     options.systemPrompt !== undefined
       ? { content: options.systemPrompt, version: null }
-      : await getActivePrompt(PROMPT_KEYS.outreachDraft);
-  return { ...prompt, content: withNoteLimit(prompt.content, options.noteLimit, options.tooLong) };
+      : await getActivePrompt(free ? PROMPT_KEYS.outreachDraftFree : PROMPT_KEYS.outreachDraft);
+  return {
+    version: prompt.version,
+    content: withNoteLimit(prompt.content, options.noteLimit, options.tooLong),
+    promptKey: free && options.systemPrompt === undefined ? PROMPT_KEYS.outreachDraftFree : undefined,
+  };
 }
 
 export class AIProviderImpl implements AiProvider {
@@ -214,6 +220,7 @@ export class AIProviderImpl implements AiProvider {
       model: this.model,
       demo: false,
       promptVersion: prompt.version,
+      promptKey: prompt.promptKey,
       systemPrompt: prompt.content,
     };
   }

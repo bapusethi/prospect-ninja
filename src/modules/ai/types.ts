@@ -42,6 +42,8 @@ export type GeneratedDraft = AiDraftOutput & {
    * null for the prompt in code, an unsaved playground prompt, or demo output.
    */
   promptVersion: number | null;
+  /** The prompt `promptVersion` belongs to, when it isn't the usual one (spec 011, FLA-3). */
+  promptKey?: string;
   /**
    * The exact system prompt text sent to the model (spec 004, PRM-7): the
    * active version's, the prompt in code, or the playground's. null for demo output.

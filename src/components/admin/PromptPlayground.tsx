@@ -88,6 +88,8 @@ type MessageType = "" | "connection_request" | "follow_up" | "professional";
 
 type Props = {
   promptKey: string;
+  /** Whose drafts this prompt writes (spec 011, FLA-3). */
+  forPremium: boolean;
   initialVersions: Version[];
   initialActiveVersionId: string | null;
   provider: { id: string; label: string; model: string; demo: boolean };
@@ -119,10 +121,11 @@ const muted = "text-xs text-gray-500 dark:text-gray-400";
 const input =
   "w-full rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 focus:border-indigo-500 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100";
 
-export function PromptPlayground({ promptKey, initialVersions, initialActiveVersionId, provider }: Props) {
+export function PromptPlayground({ promptKey, forPremium, initialVersions, initialActiveVersionId, provider }: Props) {
   const [versions, setVersions] = useState(initialVersions);
   const [activeVersionId, setActiveVersionId] = useState(initialActiveVersionId);
   const latest = versions[0] ?? null;
+  const users = forPremium ? "Premium users" : "Non-premium users";
 
   // Editor: starts from the latest version (not necessarily the active one).
   const [base, setBase] = useState<Version | null>(latest);
@@ -196,7 +199,7 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
   }
 
   async function activate(version: Version) {
-    if (!window.confirm(`Make v${version.version} the prompt every new draft uses?`)) {
+    if (!window.confirm(`Make v${version.version} the prompt every new draft for ${users} uses?`)) {
       return;
     }
     setNotice(null);
@@ -210,7 +213,7 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
   }
 
   async function save(activate: boolean) {
-    if (activate && !window.confirm("Save this prompt as a new version and make it the one every new draft uses?")) {
+    if (activate && !window.confirm(`Save this prompt as a new version and make it the one every new draft for ${users} uses?`)) {
       return;
     }
     setSaving(true);
@@ -322,9 +325,27 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
     <div className="space-y-4 p-4 text-gray-900 dark:text-gray-100">
       <div>
         <h1 className="text-xl font-semibold">Prompt playground</h1>
+        <nav aria-label="Prompt" className="my-2 flex gap-2">
+          {[true, false].map((premium) => (
+            // A full page load, so the editor starts from the other prompt.
+            <a
+              key={String(premium)}
+              href={premium ? "/admin/prompts" : "/admin/prompts?for=non-premium"}
+              aria-current={premium === forPremium ? "page" : undefined}
+              className={premium === forPremium ? primaryButton : secondaryButton}
+              onClick={(event) => {
+                if (dirty && !window.confirm("Discard your unsaved changes?")) {
+                  event.preventDefault();
+                }
+              }}
+            >
+              {premium ? "Premium users" : "Non-premium users"}
+            </a>
+          ))}
+        </nav>
         <p className={muted}>
           Prompt <code>{promptKey}</code>. Edit the prompt, test it on a real prospect (nothing is saved), then save it as a new
-          version. Drafts use the <strong>active</strong> version{activeVersion ? ` (v${activeVersion.version})` : " (none: the prompt in code)"}.
+          version. Drafts for {users} use the <strong>active</strong> version{activeVersion ? ` (v${activeVersion.version})` : " (none: the prompt in code)"}.
         </p>
       </div>
 
@@ -411,7 +432,7 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
           />
           <p className={`${muted} mt-1`}>{content.length.toLocaleString()} characters</p>
           <p className={`${muted} mt-1`}>
-            Write {NOTE_LIMIT_PLACEHOLDER} where the length limit goes: it becomes {linkedinAccountLimits(true).noteMaxChars}{" "}
+            You can write {NOTE_LIMIT_PLACEHOLDER} for the length limit: it becomes {linkedinAccountLimits(true).noteMaxChars}{" "}
             for Premium users and {linkedinAccountLimits(false).noteMaxChars} for Non-premium.
           </p>
           <label className="mt-3 block text-sm font-medium" htmlFor="prompt-note">
@@ -549,11 +570,18 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
               : " Only connection requests are scored."}
           </p>
 
+          {prospect && linkedinPremium !== forPremium ? (
+            <p className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+              This test is for a {linkedinPremium ? "Premium" : "Non-premium"} user, but you are editing the prompt for {users}.
+              Their real drafts use the other prompt.
+            </p>
+          ) : null}
+
           {limitBlock ? (
             <div className="mt-3 rounded-md border border-gray-200 bg-gray-50 p-2 text-xs dark:border-gray-700 dark:bg-gray-800">
               <p className="font-medium">
-                Added at the end of this prompt for a non-premium user (not saved with it), because the prompt has no{" "}
-                {NOTE_LIMIT_PLACEHOLDER} or still says {linkedinAccountLimits(true).noteMaxChars}
+                Added at the end of this prompt for a non-premium user (not saved with it), because the prompt
+                doesn&apos;t say {noteLimit} or still says {linkedinAccountLimits(true).noteMaxChars}
               </p>
               <p className="mt-1">{limitBlock}</p>
             </div>

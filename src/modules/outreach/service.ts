@@ -283,6 +283,7 @@ async function draftProspect(
           regenerated: Boolean(existing),
           recentPosts: activity.posts.length,
           promptVersion: draft.promptVersion,
+          promptKey: draft.promptKey,
           systemPrompt: draft.systemPrompt,
           ...(judge ? { judge } : {}),
         },
