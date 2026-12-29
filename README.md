@@ -68,6 +68,8 @@ Open http://localhost:3000, register, create an ICP campaign, then **Discover no
 | `PAYMENT_GRACE_DAYS` | No | Days a failed payment is tolerated before the hold. Default `30` |
 | `HEYREACH_API_KEY` | No | Official send later; demo provider is used when empty |
 | `HEYREACH_API_BASE_URL` | No | Only when HeyReach is wired |
+| `APP_BASE_URL` | No | Origin the website's Log in and sign-up buttons use. Empty: this site's own `/login` and `/register` |
+| `MARKETING_SHOW_DRAFTS` | No | `true`: show unapproved website pages, marked as drafts. Ignored in production |
 
 Never put API keys in client components. Do not commit `.env` or `.env.local`.
 
@@ -136,6 +138,14 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 - Each inbox thread shows the campaign of its matching prospect, and the inbox can be filtered by any mix of campaigns and "No campaign".
 - To fill in threads with no campaign: `npm run tag:inbox -- <user email> <campaign id>` lists them, and adding `--apply` saves. Add `--thread <threadId>` (repeatable) to pick threads. Threads that have a campaign are never changed.
 - Tests: `npx vitest run tests/inbox-campaigns.test.ts`. See [`specs/009-inbox-campaign-tags.md`](specs/009-inbox-campaign-tags.md).
+
+## Public website
+
+- Pages: `/` (home, signed-out visitors), `/pricing`, `/privacy`, `/terms`. None is approved yet: `/` goes to `/login` and the others return 404.
+- To review the drafts, run `npm run dev` with `MARKETING_SHOW_DRAFTS=true`. On a Vercel preview, anyone who can open the preview can read them.
+- To publish a page, set its `approved` switch in `src/config/marketing.ts`. Pricing also needs a currency, and the legal pages must have no `[TO CONFIRM]` left (`src/components/marketing/legalContent.ts`).
+- The price and pilot length there are display only. Keep them equal to the Stripe Starter price and `FREE_PERIOD_DAYS`.
+- Tests: `npx vitest run tests/marketing.test.ts`, and `e2e/marketing.spec.ts` (add `MARKETING_SHOW_DRAFTS=true` to check the drafts). See [`specs/011-marketing-site.md`](specs/011-marketing-site.md).
 
 ## Browser tests (Playwright)
 

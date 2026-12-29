@@ -214,6 +214,16 @@ Spec 006. A user is billed only if they have a free period end date (`UserBillin
 - **PLN** (spec 010, parts 1 and 2) Plans `starter` and `growth`, with limits in `src/config/plans.ts`. Effective plan: `UserBilling.planOverride` (admin), else `plan`, else Starter. A change starts at the next 00:00 UTC (`previousPlan`, `planChangedAt`). Admins set it from the Billing panel; each change is a `plan_changed` `BillingEvent`. The plan never grants access. Sign-ups with a free period pick the plan to try; `free` users switch it with `POST /billing/plan`. Webhooks set `plan` from the Stripe product (never `planOverride`), reading the current subscription from Stripe; an unknown product changes nothing. A payment that ends a hold starts the plan at once. Growth is offered only when `STRIPE_PRICE_ID_GROWTH` is set.
 - **PAY-10** The hourly `billing/sweep` Inngest job sends the reminder (≤ 2 days left), hold-started and grace-ending emails, each at most once, recorded as `BillingEvent`s.
 
+### 4.14 Public website — `WEB`
+
+Spec 011. Built, with every page still unapproved.
+
+- **WEB-1** `/` sends signed-in users to `/dashboard`. Signed-out visitors get the home page once approved; until then, `/login`.
+- **WEB-2** `/pricing`, `/privacy` and `/terms` return 404 until approved in `src/config/marketing.ts`. `MARKETING_SHOW_DRAFTS=true` shows drafts with a banner and `noindex`, never in production.
+- **WEB-3** The displayed price needs approval and a currency. It is display only; Stripe sets the charge.
+- **WEB-4** Login and sign-up links stay on this site unless `APP_BASE_URL` is set.
+- **WEB-5** A legal page with a `[TO CONFIRM]` marker can't be published.
+
 ---
 
 ## 5. API surface (`/api/v1`, session required)
