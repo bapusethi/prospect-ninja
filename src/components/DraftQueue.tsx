@@ -17,9 +17,6 @@ import { SEND_STATE_LABEL, type SendState } from "@/modules/limits/invitationTex
 import { MESSAGE_STATUS } from "@/modules/outreach/constants";
 import styles from "./DraftQueue.module.css";
 
-/** LinkedIn's limit for the note on a connection request. */
-const INVITATION_NOTE_LIMIT = 300;
-
 export type DraftCardData = {
   id: string;
   body: string;
@@ -134,9 +131,12 @@ export function DraftCard({
   disabled = false,
   approvalLimitReached = false,
   limits,
+  noteLimit,
 }: {
   draft: DraftCardData;
   limits: RequestLimitNumbers;
+  /** Characters LinkedIn allows in the user's connection notes (spec 011). */
+  noteLimit: number;
   selected: boolean;
   onToggleSelected: () => void;
   /** Locks the card while a bulk send is running. */
@@ -282,10 +282,10 @@ export function DraftCard({
           <IconSkipForward size={16} />
         </Button>
         <span
-          className={`${styles.chars} ${length > INVITATION_NOTE_LIMIT ? styles.over : ""}`}
-          title="Connection-request notes are limited to 300 characters"
+          className={`${styles.chars} ${length > noteLimit ? styles.over : ""}`}
+          title={`Connection-request notes are limited to ${noteLimit} characters`}
         >
-          {length}/{INVITATION_NOTE_LIMIT}
+          {length}/{noteLimit}
         </span>
       </div>
       {error ? <p className={styles.error}>{error}</p> : <CardSendNote draft={draft} limits={limits} />}
@@ -334,6 +334,7 @@ export function DraftQueueBoard({
   campaignId,
   approvalsLeft,
   limits,
+  noteLimit,
 }: {
   drafts: Array<DraftCardData & { key: string }>;
   campaigns: Array<{ id: string; name: string }>;
@@ -342,6 +343,7 @@ export function DraftQueueBoard({
   approvalsLeft: number;
   /** Connection request limits, for the texts. */
   limits: RequestLimitNumbers;
+  noteLimit: number;
 }) {
   const router = useRouter();
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -496,6 +498,7 @@ export function DraftQueueBoard({
               disabled={pending}
               approvalLimitReached={approvalsLeft === 0}
               limits={limits}
+              noteLimit={noteLimit}
             />
           ))}
         </div>

@@ -8,6 +8,7 @@ import { PLANS } from "@/config/plans";
 import { getRequestBilling, requireUser } from "@/lib/session";
 import { getPlanOptions } from "@/modules/billing/prices";
 import type { BillingInfo } from "@/modules/billing/state";
+import { isLinkedinPremium } from "@/modules/limits/linkedinAccount";
 
 export const metadata: Metadata = { title: "Billing" };
 
@@ -48,7 +49,7 @@ export default async function BillingPage({
 }: {
   searchParams: Promise<{ checkout?: string }>;
 }) {
-  await requireUser({ allowOnHold: true });
+  const user = await requireUser({ allowOnHold: true });
   const billing = await getRequestBilling();
   const { checkout } = await searchParams;
 
@@ -64,7 +65,9 @@ export default async function BillingPage({
   }
 
   const formState = billing.state === "paid" ? null : billing.state;
-  const plans = formState ? await getPlanOptions() : [];
+  const [plans, linkedinPremium] = formState
+    ? await Promise.all([getPlanOptions(), isLinkedinPremium(user.id)])
+    : [[], true];
   return (
     <>
       <PageHeader
@@ -101,6 +104,7 @@ export default async function BillingPage({
               hadSubscription={billing.hadSubscription}
               state={formState}
               firstChargeOn={billing.freePeriodEndsAt ? formatDay(billing.freePeriodEndsAt) : null}
+              linkedinPremium={linkedinPremium}
             />
           </div>
         ) : null}

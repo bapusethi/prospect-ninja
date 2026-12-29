@@ -79,6 +79,9 @@ async function billingFilters() {
     { name: "No end date (not billed)", group: "billing", value: noFreePeriodEndWhere },
     ...PLAN_IDS.map((plan) => ({ name: `Plan: ${PLANS[plan].name}`, group: "plan", value: chosenPlanWhere(plan) })),
     { name: "LinkedIn linked", group: "linkedin", value: linkedInLinked },
+    // Spec 011, FLA-1.
+    { name: "LinkedIn: Premium", group: "linkedinType", value: { linkedinPremium: true } },
+    { name: "LinkedIn: Non-premium", group: "linkedinType", value: { linkedinPremium: false } },
   ];
 }
 
@@ -90,6 +93,12 @@ const overrides: ModelOptions<ModelName> = {
   // Spec 006, PAY-8: billing columns and filters. Change billing from the
   // Billing panel on the user page, so every change is logged.
   User: {
+    edit: {
+      fields: {
+        // Changed in the LinkedIn panel; a second control here could save an old value over it.
+        linkedinPremium: { disabled: true, helperText: "Change it in the LinkedIn type panel." },
+      },
+    },
     list: {
       display: [
         "email",
@@ -124,6 +133,12 @@ const overrides: ModelOptions<ModelName> = {
             const connections = (row?.connections ?? []) as Array<{ provider?: string; externalAccountId?: string | null }>;
             return connections.some((c) => c.provider === UNIPILE_PROVIDER && c.externalAccountId) ? "Yes" : "No";
           },
+        },
+        {
+          key: "linkedinType",
+          label: "LinkedIn type",
+          dependsOn: ["linkedinPremium"],
+          formatter: ({ row }) => (row?.linkedinPremium === false ? "Non-premium" : "Premium"),
         },
       ],
       filters: [billingFilters],

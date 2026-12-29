@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { LINKEDIN_ACCOUNTS } from "@/config/linkedinAccounts";
 import { PLANS, type PlanId } from "@/config/plans";
 import type { PlanOption } from "@/modules/billing/prices";
 import { Button } from "./Button";
@@ -16,10 +17,12 @@ export type PlanFormProps = {
   state: "free" | "on_hold";
   /** First charge for a `free` user, already formatted. */
   firstChargeOn: string | null;
+  /** The user's LinkedIn type (spec 011, FLA-7). */
+  linkedinPremium: boolean;
 };
 
 /** Spec 010, PLN-4 and PLN-5: pick a plan and pay for it on Stripe's page. */
-export function PlanForm({ plans, ownPlan, hadSubscription, state, firstChargeOn }: PlanFormProps) {
+export function PlanForm({ plans, ownPlan, hadSubscription, state, firstChargeOn, linkedinPremium }: PlanFormProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // If their plan is no longer sold, highlight the first one instead.
@@ -114,10 +117,18 @@ export function PlanForm({ plans, ownPlan, hadSubscription, state, firstChargeOn
         ) : (
           <p>You&apos;ll be charged today, and your plan starts as soon as the payment goes through.</p>
         )}
-        <p>
-          Connection requests include a note, so you need a paid LinkedIn account (Premium, Sales Navigator or
-          Recruiter). LinkedIn allows free accounts only about 5 a month.
-        </p>
+        {linkedinPremium ? (
+          <p>
+            Connection requests include a note, so you need a paid LinkedIn account (Premium, Sales Navigator or
+            Recruiter). LinkedIn allows free accounts only about 5 a month.
+          </p>
+        ) : (
+          <p>
+            Your LinkedIn account is set as free. With a free account, about{" "}
+            {LINKEDIN_ACCOUNTS.free.requestsWithNotePerMonth} connection requests a month can include a note, of up to{" "}
+            {LINKEDIN_ACCOUNTS.free.noteMaxChars} characters.
+          </p>
+        )}
       </div>
     </div>
   );

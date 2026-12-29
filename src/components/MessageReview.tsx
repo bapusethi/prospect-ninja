@@ -10,9 +10,6 @@ import { type RequestLimitNumbers, SendStateNote } from "@/components/SendStateN
 import type { SendState } from "@/modules/limits/invitationText";
 import { MESSAGE_STATUS } from "@/modules/outreach/constants";
 
-/** LinkedIn's limit for the note on a connection request. */
-const INVITATION_NOTE_LIMIT = 300;
-
 export function MessageReview({
   id,
   body,
@@ -20,10 +17,13 @@ export function MessageReview({
   linkedinLive,
   approvalLimitReached = false,
   send,
+  noteLimit,
 }: {
   id: string;
   body: string;
   status: string;
+  /** Characters LinkedIn allows in the user's connection notes (spec 011). */
+  noteLimit: number;
   /** No approvals left today: Approve is off, Send still works (spec 001, DAL-7). */
   approvalLimitReached?: boolean;
   /** Where the approved message is on its way out (spec 010). */
@@ -189,11 +189,11 @@ export function MessageReview({
             {" "}
             Connections get a direct message. Anyone else gets a connection
             request with this as the note, which must be{" "}
-            {INVITATION_NOTE_LIMIT} characters or fewer (currently{" "}
+            {noteLimit} characters or fewer (currently{" "}
             <span
               style={{
                 color:
-                  noteLength > INVITATION_NOTE_LIMIT ? "var(--danger)" : undefined,
+                  noteLength > noteLimit ? "var(--danger)" : undefined,
               }}
             >
               {noteLength}

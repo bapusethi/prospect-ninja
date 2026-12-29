@@ -6,7 +6,8 @@ import {
   type FitCampaign,
   type FitCandidate,
 } from "@/modules/ai/fit";
-import type { AiProvider, DraftContext, GeneratedDraft } from "@/modules/ai/types";
+import { DEFAULT_NOTE_LIMIT } from "@/modules/ai/noteLimit";
+import type { AiProvider, DraftContext, GeneratedDraft, GenerateOptions } from "@/modules/ai/types";
 
 function hits(text: string, terms: string[]): string[] {
   const haystack = text.toLowerCase();
@@ -60,7 +61,7 @@ export class DemoAiProvider implements AiProvider {
   label = "Demo AI provider";
   model = "demo-template";
 
-  async generate(context: DraftContext): Promise<GeneratedDraft> {
+  async generate(context: DraftContext, options: GenerateOptions = {}): Promise<GeneratedDraft> {
     const pack = buildFactPack(context);
     const first =
       pack.verifiedProfile.firstName ??
@@ -92,7 +93,7 @@ export class DemoAiProvider implements AiProvider {
       ]
         .filter(Boolean)
         .join(" ");
-      lines.push(note.slice(0, 300));
+      lines.push(note.slice(0, options.noteLimit ?? DEFAULT_NOTE_LIMIT));
     } else if (messageType === "follow_up") {
       lines.push(
         title && company

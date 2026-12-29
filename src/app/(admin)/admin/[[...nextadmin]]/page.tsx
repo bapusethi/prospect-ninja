@@ -9,6 +9,7 @@ import { getAdminAccess } from "@/lib/admin";
 import { prisma as db } from "@/lib/db";
 import { ImpersonateButton } from "@/components/ImpersonateButton";
 import { BillingPanel } from "@/components/admin/BillingPanel";
+import { LinkedinTypePanel } from "@/components/admin/LinkedinTypePanel";
 import { JudgePanel } from "@/components/admin/JudgePanel";
 import { latestBestOf } from "@/modules/ai/bestOf";
 import { TestUnipileConnectionButton } from "@/components/TestUnipileConnectionButton";
@@ -53,6 +54,7 @@ export default async function AdminPage(props: PromisePageProps) {
       {impersonateTarget ? (
         <>
           <BillingPanel userId={impersonateTarget.id} />
+          <LinkedinTypePanel userId={impersonateTarget.id} premium={impersonateTarget.linkedinPremium} />
           <ImpersonateButton
             userId={impersonateTarget.id}
             email={impersonateTarget.email}
@@ -125,6 +127,6 @@ async function userDetailTarget(param: string | string[] | undefined) {
   }
   return db.user.findUnique({
     where: { id },
-    select: { id: true, email: true },
+    select: { id: true, email: true, linkedinPremium: true },
   });
 }

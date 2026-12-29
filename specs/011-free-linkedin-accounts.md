@@ -1,6 +1,6 @@
 # 011 — Free LinkedIn accounts
 
-- **Status:** Draft
+- **Status:** Approved. Part 1 (account type and drafts) is built; part 2 (sending) is not.
 - **Owner:**
 - **Created:** 2026-12-28
 - **Related:** product.md §3 (INV-2, INV-3, INV-12), §4.5 (AI-9, AI-10), §4.6 (SEND-6, SEND-12), §4.7 (LINK), §4.8 (HOOK-3); spec 010 (PLN-8, Q3), specs 007 and 008
@@ -52,7 +52,7 @@ Prefix: `FLA` (free LinkedIn accounts).
 Every user has a LinkedIn account type: **Premium** (default) or **Non-premium**. In this spec, a *free account* is the linked account of a user set to Non-premium, and a *paid account* is anyone else's.
 
 - New and existing users MUST be Premium until an admin changes it. The app MUST NOT detect or change the type itself.
-- An admin sets it on `/admin/user/{id}`. The `/admin/user` list MUST have a **LinkedIn type** column and filter.
+- An admin sets it in the **LinkedIn type** panel on `/admin/user/{id}`; the form's own field is read-only. The `/admin/user` list MUST have a **LinkedIn type** column and filter.
 - The type belongs to the user, so it stays when LinkedIn is unlinked or linked again.
 - A change applies at once, to the next draft and the next send. Drafts already written are not changed (FLA-3).
 - When a user goes back to Premium, messages waiting for a note are released, within the other limits. Requests already sent still count.
@@ -63,11 +63,11 @@ Every user has a LinkedIn account type: **Premium** (default) or **Non-premium**
 
 **Acceptance criteria**
 
-- [ ] Given a new user, or one from before this ships, then their type is Premium and nothing changes for them.
+- [x] Given a new user, or one from before this ships, then their type is Premium and nothing changes for them.
 - [ ] Given an admin sets a user to Non-premium, then their next draft is written for 200 characters and the free limits apply to their next send.
 - [ ] Given a Non-premium user who unlinks LinkedIn and links it again, then they are still Non-premium.
 - [ ] Given a Non-premium user with messages waiting for a note, when an admin sets them to Premium, then those messages go out within the premium limits.
-- [ ] Given a non-admin, then the route returns 404 and nothing changes.
+- [x] Given a non-admin, then the route returns 404 and nothing changes.
 
 ### FLA-2 — The limits and their configuration file
 
@@ -132,17 +132,17 @@ The 300-character limit is in two places today: the text of the draft system pro
 
 **Acceptance criteria**
 
-- [ ] Given a free account, when a draft is generated, then the prompt ends with the length block, and a 201-character candidate loses to any candidate that fits.
-- [ ] Given an admin makes a new prompt version active, then free accounts get that version with the block, with no other change.
-- [ ] Given every candidate for a free account is over 200 characters, then exactly one more attempt is made.
-- [ ] Given a 195-character draft, then C5 is 1 for a free account and 0.25 for a paid one.
-- [ ] Given a paid account, then the prompt and scores are the same as before this spec.
-- [ ] Given a prospect owned by a Non-premium user, when the admin picks it and runs a test, then the drafts are written for 200 characters, the counter shows /200, and a 201-character draft fails the judge's length gate.
-- [ ] Given the admin then picks a Premium user's prospect, then the limit is 300 again.
-- [ ] Given the admin switches the limit for a test, then the owner's type is unchanged.
+- [x] Given a free account, when a draft is generated, then the prompt ends with the length block, and a 201-character candidate loses to any candidate that fits.
+- [x] Given an admin makes a new prompt version active, then free accounts get that version with the block, with no other change.
+- [x] Given every candidate for a free account is over 200 characters, then exactly one more attempt is made.
+- [x] Given a 195-character draft, then C5 is 1 for a free account and 0.25 for a paid one.
+- [x] Given a paid account, then the prompt and scores are the same as before this spec.
+- [x] Given a prospect owned by a Non-premium user, when the admin picks it and runs a test, then the drafts are written for 200 characters, the counter shows /200, and a 201-character draft fails the judge's length gate.
+- [x] Given the admin then picks a Premium user's prospect, then the limit is 300 again.
+- [x] Given the admin switches the limit for a test, then the owner's type is unchanged.
 - [ ] Given the admin saves a prompt after a 200-character test, then the saved version doesn't contain the length block.
-- [ ] Given a free user with an old 280-character draft, then `/drafts` shows 280/200 and marks it as too long.
-- [ ] Given a free account and a 201-character approved message to someone they aren't connected to, when it would go out with a note, then nothing is sent, it stays `approved`, and the error names the 200-character limit.
+- [x] Given a free user with an old 280-character draft, then `/drafts` shows 280/200 and marks it as too long.
+- [x] Given a free account and a 201-character approved message to someone they aren't connected to, when it would go out with a note, then nothing is sent, it stays `approved`, and the error names the 200-character limit.
 
 ### FLA-4 — When the month's notes run out
 
@@ -236,11 +236,12 @@ For a **Premium** user the refusal is handled exactly as today (PLN-8): same tex
 - For a Non-premium user, `/connect-linkedin` MUST give the 200-character limit, their other limits and the choice in FLA-4.
 - Premium users keep today's text on both pages. It already says that free accounts can send only about 5 a month.
 - The numbers come from the configuration files.
+- Until part 2 ships, both pages leave out sending without a note and the choice, because they don't work yet.
 
 **Acceptance criteria**
 
 - [ ] Given a Non-premium user, then the plan form and `/connect-linkedin` show the texts above.
-- [ ] Given a Premium user, then both pages are the same as before this spec.
+- [x] Given a Premium user, then both pages are the same as before this spec.
 
 ### FLA-8 — Premium users see no change
 
@@ -258,11 +259,11 @@ Only admins see something new: the LinkedIn panel, the column and filter, and th
 
 **Acceptance criteria**
 
-- [ ] The existing tests for drafting, the judge, sending limits, messages and plans pass **without being edited**. Tests that need a change for a Premium user mean the change is wrong.
-- [ ] Given a Premium user, then the prompt sent to the AI is identical, character for character, to the active version.
+- [x] (Part 1) The existing tests for drafting, the judge, sending limits, messages and plans pass **without being edited**. Tests that need a change for a Premium user mean the change is wrong.
+- [x] Given a Premium user, then the prompt sent to the AI is identical, character for character, to the active version.
 - [ ] Given a Premium user, then no request is ever sent without a note.
 - [ ] Given a user with drafts, waiting messages and usage from before the migration, then after it they have the same drafts, waiting list, limits and usage.
-- [ ] Manual: `/drafts`, `/send`, the message page, `/connect-linkedin`, `/billing` and Settings look the same before and after, for a Premium user.
+- [x] (Part 1) Manual: `/drafts`, `/send`, the message page, `/connect-linkedin`, `/billing` and Settings look the same before and after, for a Premium user.
 
 ## 6. Invariants touched
 
@@ -275,7 +276,7 @@ Only admins see something new: the LinkedIn panel, the column and filter, and th
 
 ### Data model
 
-Migration `0023_free_linkedin_accounts`:
+Part 1's migration, `0023_linkedin_premium`, adds only `User.linkedinPremium`. Part 2's migration adds the rest:
 
 ```prisma
 model User {
@@ -363,16 +364,16 @@ One PR each, in this order.
 0. **Check on a real free account, before part 2**
    - [ ] The error for a note over 200 characters, and for one note more than the month allows
 1. **Account type and drafts**
-   - [ ] Migration, `src/config/linkedinAccounts.ts`, admin setting (FLA-1, FLA-2)
-   - [ ] Drafts, judge and counters (FLA-3)
+   - [x] Migration, `src/config/linkedinAccounts.ts`, admin setting (FLA-1, FLA-2)
+   - [x] Drafts, judge and counters (FLA-3)
    - [ ] Compare drafts at 200 characters in the playground, with the live prompt, before release: do they fit, and do they still read well?
-   - [ ] Plan form and connect page texts (FLA-7)
+   - [x] Plan form, connect page and Settings texts (FLA-1, FLA-7)
 2. **Sending**
    - [ ] Weekly and monthly limits, the choice, and refusals (FLA-2, FLA-4, FLA-6)
    - [ ] Requests without a note and what follows (FLA-5)
 3. **Verify and fold back** (with each PR)
-   - [ ] `tests/free-linkedin-accounts.test.ts`; existing `sending-limits`, `connection-judge` and `best-of-three` tests still pass
-   - [ ] Update `product.md` (INV-12, AI-7, AI-9, AI-10, SEND-6, SEND-12, LINK, HOOK-3), README, and spec 010 Q3
+   - [ ] (Part 1 done) `tests/free-linkedin-accounts.test.ts`; existing `sending-limits`, `connection-judge` and `best-of-three` tests still pass
+   - [ ] (Part 1 done) Update `product.md` (INV-12, AI-7, AI-9, AI-10, SEND-6, SEND-12, LINK, HOOK-3), README, and spec 010 Q3
 
 Until part 2 ships, a free account that runs out of notes is handled by PLN-8, as today.
 
@@ -396,3 +397,5 @@ Resolved (2026-12-28):
 - 2026-12-28 — FLA-3 detailed: how the 300 in the draft prompt and in the judge is handled.
 - 2026-12-28 — FLA-3: the admin playground uses the limit of the prospect's owner.
 - 2026-12-28 — FLA-8 added: no change for Premium users. FLA-1, FLA-2, FLA-4, FLA-6 and FLA-7 narrowed to Non-premium users to match.
+- 2026-12-28 — Approved.
+- 2026-12-29 — Part 1 built (FLA-1, FLA-3, and the parts of FLA-2, FLA-7 and FLA-8 it needs). The weekly and monthly limits, the choice and refusals come with part 2.

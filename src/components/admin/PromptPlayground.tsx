@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import {
-  CONNECTION_NOTE_LIMIT,
   DEFAULT_WEIGHTS,
   ITEM_IDS,
+  lengthDescription,
   MAX_JUDGE_BATCH,
   MAX_WEIGHT,
   MIN_WEIGHT,
@@ -18,11 +18,10 @@ import {
   type Judgement,
   type Weights,
 } from "@/modules/ai/judge";
+import { linkedinAccountLimits } from "@/config/linkedinAccounts";
+import { noteLimitBlock } from "@/modules/ai/noteLimit";
 
 /** Spec 004: the admin prompt playground (PRM-5, PRM-6), with spec 007's judge (JDG-7). */
-
-/** LinkedIn rejects connection notes longer than this; the prompt asks for it on every draft. */
-const LINKEDIN_CHAR_LIMIT = CONNECTION_NOTE_LIMIT;
 
 type Version = {
   id: string;
@@ -46,6 +45,8 @@ type ProspectOption = {
   isDemo: boolean;
   campaignName: string;
   ownerEmail: string;
+  /** The owner's LinkedIn type (spec 011, FLA-1). */
+  ownerPremium: boolean;
   recentPosts: RecentPost[];
   recentPostsFetchedAt: string | null;
 };
@@ -68,6 +69,8 @@ type DraftItem = {
 };
 
 type TestResult = {
+  /** The note limit the drafts were written and judged for (spec 011, FLA-3). */
+  noteLimit: number;
   drafts: DraftItem[];
   recentPostsUsed: number;
   latencyMs: number;
@@ -76,7 +79,7 @@ type TestResult = {
 type RunState =
   | { status: "idle" }
   | { status: "running" }
-  | { status: "done"; result: TestResult; prospectId: string; judged: boolean; rejudging?: boolean; rejudgeError?: string }
+  | { status: "done"; result: TestResult; prospectId: string; linkedinPremium: boolean; judged: boolean; rejudging?: boolean; rejudgeError?: string }
   | { status: "error"; error: string };
 
 type SetRun = Dispatch<SetStateAction<RunState>>;
@@ -138,6 +141,10 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
   const [prospect, setProspect] = useState<ProspectOption | null>(null);
   const [messageType, setMessageType] = useState<MessageType>("connection_request");
   const [draftCount, setDraftCount] = useState(3);
+  // Starts as the owner's type each time a prospect is picked (spec 011, FLA-3).
+  const [linkedinPremium, setLinkedinPremium] = useState(true);
+  const noteLimit = linkedinAccountLimits(linkedinPremium).noteMaxChars;
+  const limitBlock = noteLimitBlock(noteLimit);
   const [weights, setWeights] = useState<Weights>(DEFAULT_WEIGHTS);
   const [compare, setCompare] = useState(false);
   const [editorRun, setEditorRun] = useState<RunState>({ status: "idle" });
@@ -243,10 +250,11 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
           content: promptContent,
           count: draftCount,
           judge: judging,
+          linkedinPremium,
           ...(messageType ? { messageType } : {}),
         }),
       });
-      setRun({ status: "done", result, prospectId, judged: judging });
+      setRun({ status: "done", result, prospectId, linkedinPremium, judged: judging });
     } catch (error) {
       setRun({ status: "error", error: error instanceof Error ? error.message : "Generation failed." });
     }
@@ -267,7 +275,11 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
         "/api/admin/prompts/judge",
         {
           method: "POST",
-          body: JSON.stringify({ prospectId: run.prospectId, messages: written.map((item) => item.message) }),
+          body: JSON.stringify({
+            prospectId: run.prospectId,
+            linkedinPremium: run.linkedinPremium,
+            messages: written.map((item) => item.message),
+          }),
         },
       );
       setRun((current) => {
@@ -443,6 +455,7 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
                     }`}
                     onClick={() => {
                       setProspect(option);
+                      setLinkedinPremium(option.ownerPremium);
                       setEditorRun({ status: "idle" });
                       setActiveRun({ status: "idle" });
                     }}
@@ -450,7 +463,7 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
                     <span className="font-medium">{option.fullName}</span>
                     {option.companyName ? <span className={muted}> · {option.companyName}</span> : null}
                     <span className={`${muted} block`}>
-                      {option.campaignName} · {option.ownerEmail} · {option.recentPosts.length} cached post
+                      {option.campaignName} · {option.ownerEmail} ({linkedinTypeLabel(option.ownerPremium)}) · {option.recentPosts.length} cached post
                       {option.recentPosts.length === 1 ? "" : "s"}
                       {option.isDemo ? " · demo" : ""}
                     </span>
@@ -474,6 +487,22 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
                 <option value="connection_request">Connection request</option>
                 <option value="professional">Professional</option>
                 <option value="follow_up">Follow-up</option>
+              </select>
+            </label>
+            <label className="text-sm">
+              <span className="block font-medium">Test as LinkedIn type</span>
+              <select
+                className={`${input} mt-1 w-auto`}
+                value={linkedinPremium ? "premium" : "free"}
+                disabled={!prospect}
+                onChange={(event) => setLinkedinPremium(event.target.value === "premium")}
+              >
+                {[true, false].map((premium) => (
+                  <option key={String(premium)} value={premium ? "premium" : "free"}>
+                    {linkedinTypeLabel(premium)}
+                    {prospect?.ownerPremium === premium ? " (owner)" : ""}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="flex items-center gap-2 text-sm">
@@ -516,7 +545,14 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
               : " Only connection requests are scored."}
           </p>
 
-          {judging ? <WeightsPanel weights={weights} onChange={setWeights} /> : null}
+          {limitBlock ? (
+            <div className="mt-3 rounded-md border border-gray-200 bg-gray-50 p-2 text-xs dark:border-gray-700 dark:bg-gray-800">
+              <p className="font-medium">Added at the end of the prompt for a non-premium user (not saved with it)</p>
+              <p className="mt-1">{limitBlock}</p>
+            </div>
+          ) : null}
+
+          {judging ? <WeightsPanel weights={weights} onChange={setWeights} noteLimit={noteLimit} /> : null}
 
           <div className={`mt-3 grid gap-3 ${compare && activeRun.status !== "idle" ? "md:grid-cols-2" : ""}`}>
             <DraftResult
@@ -540,6 +576,11 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
   );
 }
 
+/** "Non-premium · 200 characters". */
+function linkedinTypeLabel(premium: boolean) {
+  return `${premium ? "Premium" : "Non-premium"} · ${linkedinAccountLimits(premium).noteMaxChars} characters`;
+}
+
 function ProspectDetails({ prospect }: { prospect: ProspectOption }) {
   return (
     <div className="mt-3 rounded-md bg-gray-50 p-3 text-sm dark:bg-gray-800">
@@ -549,7 +590,7 @@ function ProspectDetails({ prospect }: { prospect: ProspectOption }) {
         {prospect.linkedinUrl}
       </a>
       <p className={`${muted} mt-1`}>
-        Campaign: {prospect.campaignName} · Owner: {prospect.ownerEmail}
+        Campaign: {prospect.campaignName} · Owner: {prospect.ownerEmail} ({linkedinTypeLabel(prospect.ownerPremium)})
       </p>
       <div className="mt-2">
         <p className="text-xs font-medium">
@@ -583,7 +624,15 @@ function formatScore(value: number) {
   return `${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}`;
 }
 
-function WeightsPanel({ weights, onChange }: { weights: Weights; onChange: (weights: Weights) => void }) {
+function WeightsPanel({
+  weights,
+  onChange,
+  noteLimit,
+}: {
+  weights: Weights;
+  onChange: (weights: Weights) => void;
+  noteLimit: number;
+}) {
   const range = scoreRange(weights);
   const changed = ITEM_IDS.some((id) => weights[id] !== DEFAULT_WEIGHTS[id]);
   return (
@@ -603,7 +652,7 @@ function WeightsPanel({ weights, onChange }: { weights: Weights; onChange: (weig
               <td className="py-1 pr-2 font-mono">{id}</td>
               <td className="py-1 pr-2">
                 <span className="font-medium">{RUBRIC[id].label}</span>
-                <span className={`${muted} block`}>{RUBRIC[id].description}</span>
+                <span className={`${muted} block`}>{id === "C5" ? lengthDescription(noteLimit) : RUBRIC[id].description}</span>
               </td>
               <td className="py-1 text-right">
                 <input
@@ -696,11 +745,12 @@ function DraftResult({
               index={index}
               item={item}
               judged={run.judged}
+              noteLimit={run.result.noteLimit}
               score={scores[index] ?? null}
             />
           ))}
           <p className={muted}>
-            {(run.result.latencyMs / 1000).toFixed(1)} s to write · {run.result.recentPostsUsed} post
+            Limit {run.result.noteLimit} characters · {(run.result.latencyMs / 1000).toFixed(1)} s to write · {run.result.recentPostsUsed} post
             {run.result.recentPostsUsed === 1 ? "" : "s"} used
           </p>
         </div>
@@ -714,11 +764,13 @@ function DraftCard({
   item,
   judged,
   score,
+  noteLimit,
 }: {
   index: number;
   item: DraftItem;
   judged: boolean;
   score: ReturnType<typeof scoreJudgement> | null;
+  noteLimit: number;
 }) {
   if (!item.draft) {
     return (
@@ -747,8 +799,8 @@ function DraftCard({
         ) : null}
       </div>
       <p className="whitespace-pre-wrap rounded-md bg-gray-50 p-2 dark:bg-gray-800">{draft.message}</p>
-      <p className={`mt-1 text-xs font-medium ${length > LINKEDIN_CHAR_LIMIT ? "text-red-600" : "text-green-700 dark:text-green-400"}`}>
-        {length} / {LINKEDIN_CHAR_LIMIT} characters
+      <p className={`mt-1 text-xs font-medium ${length > noteLimit ? "text-red-600" : "text-green-700 dark:text-green-400"}`}>
+        {length} / {noteLimit} characters
       </p>
       {judged && item.judgeError ? <p className="mt-1 text-xs text-red-600">Not scored: {item.judgeError.replace(/^Not scored: /, "")}</p> : null}
       {judgement?.gate ? (

@@ -10,13 +10,15 @@ import {
   getLinkedInConnection,
   listConnections,
 } from "@/modules/integrations/service";
+import { getLinkedinLimits } from "@/modules/limits/linkedinAccount";
 
 export default async function SettingsPage() {
   // Open on hold, so the user can still disconnect LinkedIn (spec 006, PAY-6).
   const user = await requireUser({ allowOnHold: true });
-  const [connections, linkedin] = await Promise.all([
+  const [connections, linkedin, limits] = await Promise.all([
     listConnections(user.id),
     getLinkedInConnection(user.id),
+    getLinkedinLimits(user.id),
   ]);
 
   return (
@@ -51,6 +53,13 @@ export default async function SettingsPage() {
           connections, otherwise a connection request with your message as the
           note.
         </p>
+        {limits.premium ? null : (
+          <p style={{ color: "var(--muted)", marginBottom: 12 }}>
+            LinkedIn type: <strong>Non-premium</strong>. Notes can be up to {limits.noteMaxChars} characters, and LinkedIn
+            allows about {limits.requestsWithNotePerMonth} connection requests a month with one. If you have LinkedIn
+            Premium now, contact us.
+          </p>
+        )}
         <ConnectLinkedInPanel
           initial={{
             configured: linkedin.configured,

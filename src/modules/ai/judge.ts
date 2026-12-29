@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { buildFactPack } from "@/modules/ai/facts";
+import { DEFAULT_NOTE_LIMIT } from "@/modules/ai/noteLimit";
 import type { DraftContext } from "@/modules/ai/types";
 
 /**
@@ -17,8 +18,8 @@ import type { DraftContext } from "@/modules/ai/types";
 // Rubric
 // ---------------------------------------------------------------------------
 
-/** LinkedIn rejects connection notes longer than this. */
-export const CONNECTION_NOTE_LIMIT = 300;
+/** LinkedIn rejects connection notes longer than this; free accounts have a lower limit (spec 011). */
+export const CONNECTION_NOTE_LIMIT = DEFAULT_NOTE_LIMIT;
 export const MAX_JUDGE_BATCH = 5;
 
 export const POSITIVE_ITEMS = ["C1", "C2", "C3", "C4", "C5"] as const;
@@ -49,7 +50,7 @@ export const RUBRIC: Record<ItemId, { label: string; description: string; checke
   },
   C5: {
     label: "Length",
-    description: "288–299 → 1 · 270–287 or 300 → 0.75 · 240–269 → 0.5 · under 240 → 0.25.",
+    description: lengthDescription(CONNECTION_NOTE_LIMIT),
     checkedBy: "code",
   },
   P1: {
@@ -231,22 +232,35 @@ export function noteLength(message: string): number {
   return Array.from(message.trim()).length;
 }
 
-export function lengthValue(length: number): number {
-  if (length >= 288 && length <= 299) return 1;
-  if ((length >= 270 && length <= 287) || length === 300) return 0.75;
-  if (length >= 240 && length <= 269) return 0.5;
+/** Where the C5 bands start: 96%, 90% and 80% of the limit (288, 270 and 240 of 300). */
+function lengthBands(limit: number) {
+  return { full: Math.ceil((limit * 96) / 100), good: Math.ceil((limit * 90) / 100), fair: Math.ceil((limit * 80) / 100) };
+}
+
+export function lengthValue(length: number, limit: number = CONNECTION_NOTE_LIMIT): number {
+  const { full, good, fair } = lengthBands(limit);
+  if (length > limit) return 0.25;
+  if (length >= full && length < limit) return 1;
+  if (length >= good) return 0.75;
+  if (length >= fair) return 0.5;
   return 0.25;
 }
 
+/** The C5 bands in words, for the playground. */
+export function lengthDescription(limit: number): string {
+  const { full, good, fair } = lengthBands(limit);
+  return `${full}–${limit - 1} → 1 · ${good}–${full - 1} or ${limit} → 0.75 · ${fair}–${good - 1} → 0.5 · under ${fair} → 0.25.`;
+}
+
 /** G1, G2 and G4: checked before any LLM call. */
-export function checkGate(message: string): Judgement["gate"] {
+export function checkGate(message: string, limit: number = CONNECTION_NOTE_LIMIT): Judgement["gate"] {
   const text = message.trim();
   if (!text) {
     return { id: "G2", reason: "The message is empty." };
   }
   const length = noteLength(text);
-  if (length > CONNECTION_NOTE_LIMIT) {
-    return { id: "G1", reason: `${length} characters: over the ${CONNECTION_NOTE_LIMIT}-character LinkedIn limit.` };
+  if (length > limit) {
+    return { id: "G1", reason: `${length} characters: over the ${limit}-character LinkedIn limit.` };
   }
   const placeholder = text.match(PLACEHOLDER_PATTERN);
   if (placeholder) {
@@ -280,14 +294,14 @@ export function findAiPhrases(message: string): string[] {
   return AI_PHRASES.filter((entry) => entry.pattern.test(message)).map((entry) => entry.label);
 }
 
-function codeItems(message: string) {
+function codeItems(message: string, limit: number) {
   const length = noteLength(message);
   const banned = findBannedPhrases(message);
   const aiWords = findAiPhrases(message);
   return {
     length,
     C5: {
-      value: lengthValue(length),
+      value: lengthValue(length, limit),
       quote: "",
       reason: `${length} characters.`,
       matches: [],
@@ -552,8 +566,10 @@ export async function judgeConnectionNotes(input: {
   context: DraftContext;
   messages: string[];
   complete: StructuredCompletion | null;
+  /** The sender's note limit (spec 011, FLA-3). */
+  noteLimit?: number;
 }): Promise<JudgeResult[]> {
-  const { context, messages, complete } = input;
+  const { context, messages, complete, noteLimit = CONNECTION_NOTE_LIMIT } = input;
   if (messages.length === 0) {
     return [];
   }
@@ -564,7 +580,7 @@ export async function judgeConnectionNotes(input: {
   const started = Date.now();
   const entries = messages.map((raw, index) => {
     const message = raw.trim();
-    return { index, id: `d${index + 1}`, message, gate: checkGate(message), code: codeItems(message) };
+    return { index, id: `d${index + 1}`, message, gate: checkGate(message, noteLimit), code: codeItems(message, noteLimit) };
   });
   const toJudge = entries.filter((entry) => !entry.gate);
 

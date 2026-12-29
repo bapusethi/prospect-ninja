@@ -14,6 +14,7 @@ import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { getLinkedInConnection } from "@/modules/integrations/service";
 import { getInvitationUsage } from "@/modules/limits/invitations";
+import { getLinkedinLimits } from "@/modules/limits/linkedinAccount";
 import { sendState } from "@/modules/limits/invitationText";
 import { listReadyToSend, sendProblem } from "@/modules/outreach/service";
 
@@ -24,7 +25,7 @@ export default async function SendPage({
 }) {
   const user = await requireUser();
   const { campaignId } = await searchParams;
-  const [messages, campaigns, linkedin, invitationUsage] = await Promise.all([
+  const [messages, campaigns, linkedin, invitationUsage, linkedinLimits] = await Promise.all([
     listReadyToSend(user.id, campaignId || undefined),
     prisma.campaign.findMany({
       where: { userId: user.id },
@@ -33,6 +34,7 @@ export default async function SendPage({
     }),
     getLinkedInConnection(user.id),
     getInvitationUsage(user.id),
+    getLinkedinLimits(user.id),
   ]);
 
   return (
@@ -80,6 +82,7 @@ export default async function SendPage({
             <SendCard
               key={message.id}
               linkedinLive={linkedin.live}
+              noteLimit={linkedinLimits.noteMaxChars}
               limits={{ perDay: invitationUsage.day.limit, perWeek: invitationUsage.week.limit }}
               draft={{
                 id: message.id,

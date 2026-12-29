@@ -14,6 +14,7 @@ import { requireUser } from "@/lib/session";
 import { getLinkedInConnection } from "@/modules/integrations/service";
 import { getApprovalUsage } from "@/modules/limits/approvals";
 import { getInvitationUsage } from "@/modules/limits/invitations";
+import { getLinkedinLimits } from "@/modules/limits/linkedinAccount";
 import { sendState } from "@/modules/limits/invitationText";
 import { listDraftQueue, sendProblem } from "@/modules/outreach/service";
 
@@ -24,7 +25,7 @@ export default async function DraftQueuePage({
 }) {
   const user = await requireUser();
   const { campaignId } = await searchParams;
-  const [drafts, campaigns, linkedin, approvalUsage, invitationUsage] = await Promise.all([
+  const [drafts, campaigns, linkedin, approvalUsage, invitationUsage, linkedinLimits] = await Promise.all([
     listDraftQueue(user.id, campaignId || undefined),
     prisma.campaign.findMany({
       where: { userId: user.id },
@@ -34,6 +35,7 @@ export default async function DraftQueuePage({
     getLinkedInConnection(user.id),
     getApprovalUsage(user.id),
     getInvitationUsage(user.id),
+    getLinkedinLimits(user.id),
   ]);
 
   return (
@@ -59,6 +61,7 @@ export default async function DraftQueuePage({
         campaigns={campaigns}
         approvalsLeft={approvalUsage.remaining}
         limits={{ perDay: invitationUsage.day.limit, perWeek: invitationUsage.week.limit }}
+        noteLimit={linkedinLimits.noteMaxChars}
         campaignId={campaignId || undefined}
         drafts={drafts.map((draft) => ({
           // Remount when the stored body changes (e.g. after regenerate).

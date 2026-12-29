@@ -52,6 +52,10 @@ export type GeneratedDraft = AiDraftOutput & {
 export type GenerateOptions = {
   /** Use this system prompt instead of the active one (the admin playground, PRM-6). */
   systemPrompt?: string;
+  /** The sender's note limit (spec 011, FLA-3). Left out: the prompt's own. */
+  noteLimit?: number;
+  /** Lengths of drafts already written that were over `noteLimit`. */
+  tooLong?: number[];
 };
 
 export interface AiProvider {

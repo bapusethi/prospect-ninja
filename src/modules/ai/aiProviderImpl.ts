@@ -24,6 +24,7 @@ import {
 } from "@/modules/ai/fit";
 import { env } from "@/lib/env";
 import { buildFactPack } from "@/modules/ai/facts";
+import { withNoteLimit } from "@/modules/ai/noteLimit";
 import { getActivePrompt, PROMPT_KEYS } from "@/modules/prompts/service";
 import { parseAiDraftOutput } from "@/modules/ai/output";
 import type { AiProvider, DraftContext, GenerateOptions, GeneratedDraft } from "@/modules/ai/types";
@@ -124,12 +125,16 @@ function toProviderError(error: unknown, provider: string, model: string): Error
   return error instanceof Error ? error : new Error(`${provider} request failed.`);
 }
 
-/** The playground's prompt when given (an unsaved prompt has no version), else the active one. */
+/**
+ * The playground's prompt when given (an unsaved prompt has no version), else
+ * the active one; with the sender's note limit when it isn't the usual one.
+ */
 export async function resolveDraftPrompt(options: GenerateOptions) {
-  if (options.systemPrompt !== undefined) {
-    return { content: options.systemPrompt, version: null };
-  }
-  return getActivePrompt(PROMPT_KEYS.outreachDraft);
+  const prompt =
+    options.systemPrompt !== undefined
+      ? { content: options.systemPrompt, version: null }
+      : await getActivePrompt(PROMPT_KEYS.outreachDraft);
+  return { ...prompt, content: withNoteLimit(prompt.content, options.noteLimit, options.tooLong) };
 }
 
 export class AIProviderImpl implements AiProvider {
