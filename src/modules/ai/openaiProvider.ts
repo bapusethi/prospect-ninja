@@ -77,6 +77,7 @@ export class OpenAIProvider implements AiProvider {
         model: this.model,
         demo: false,
         promptVersion: prompt.version,
+        promptKey: prompt.promptKey,
         systemPrompt: prompt.content,
       };
     } catch (error) {

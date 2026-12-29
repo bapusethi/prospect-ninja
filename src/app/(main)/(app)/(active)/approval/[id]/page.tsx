@@ -7,6 +7,7 @@ import { formatDate } from "@/lib/dates";
 import { requireUser } from "@/lib/session";
 import { getLinkedInConnection } from "@/modules/integrations/service";
 import { getInvitationUsage } from "@/modules/limits/invitations";
+import { getLinkedinLimits } from "@/modules/limits/linkedinAccount";
 import { sendState } from "@/modules/limits/invitationText";
 import { getMessage } from "@/modules/outreach/service";
 
@@ -17,10 +18,11 @@ export default async function MessagePage({
 }) {
   const user = await requireUser();
   const { id } = await params;
-  const [message, linkedin, invitationUsage] = await Promise.all([
+  const [message, linkedin, invitationUsage, linkedinLimits] = await Promise.all([
     getMessage(user.id, id),
     getLinkedInConnection(user.id),
     getInvitationUsage(user.id),
+    getLinkedinLimits(user.id),
   ]);
   if (!message) {
     notFound();
@@ -47,6 +49,7 @@ export default async function MessagePage({
             body={message.body}
             status={message.status}
             linkedinLive={linkedin.live}
+            noteLimit={linkedinLimits.noteMaxChars}
             send={{
               state: sendState(message),
               reason: message.sendWaitReason,

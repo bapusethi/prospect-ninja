@@ -3,8 +3,11 @@ import { hashBody } from "@/lib/crypto";
 import { prisma } from "@/lib/db";
 import { assertOwned } from "@/lib/ownership";
 import { getAiProvider } from "@/modules/ai";
+import { writeBestDraft } from "@/modules/ai/bestOf";
+import type { DraftContext } from "@/modules/ai/types";
 import { leadFullName } from "@/modules/leads/schema";
 import { getLead } from "@/modules/leads/service";
+import { getLinkedinLimits } from "@/modules/limits/linkedinAccount";
 import {
   LEAD_OUTREACH_ACTION,
   LEAD_OUTREACH_GENERATION,
@@ -171,7 +174,7 @@ export async function generateLeadOutreach(
 
   const campaignContext = input.campaignContext.trim();
   const provider = getAiProvider();
-  const draft = await provider.generate({
+  const context: DraftContext = {
     firstName: lead.firstName,
     lastName: lead.lastName,
     prospectName: leadFullName(lead),
@@ -192,6 +195,14 @@ export async function generateLeadOutreach(
     productService: campaignContext || undefined,
     outreachObjective: campaignContext || undefined,
     tone: "professional",
+  };
+  // Only a connection request is a note, with a free account's lower limit (spec 011, FLA-3).
+  const noteLimit = messageType === "connection_request" ? (await getLinkedinLimits(userId)).noteMaxChars : undefined;
+  const { draft } = await writeBestDraft(context, {
+    generate: (facts, options) => provider.generate(facts, options),
+    complete: null,
+    count: 1,
+    noteLimit,
   });
 
   const payload = {
@@ -226,6 +237,7 @@ export async function generateLeadOutreach(
         model: draft.model,
         demo: draft.demo,
         promptVersion: draft.promptVersion,
+        promptKey: draft.promptKey,
         systemPrompt: draft.systemPrompt,
         regenerated: true,
         messageType,
@@ -252,6 +264,7 @@ export async function generateLeadOutreach(
       model: draft.model,
       demo: draft.demo,
       promptVersion: draft.promptVersion,
+      promptKey: draft.promptKey,
       systemPrompt: draft.systemPrompt,
       messageType,
     },

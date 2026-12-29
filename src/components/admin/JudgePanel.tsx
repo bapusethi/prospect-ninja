@@ -1,7 +1,9 @@
 import type { BestOfRecord } from "@/modules/ai/bestOf";
+import type { GateId } from "@/modules/ai/judge";
+import { DEFAULT_NOTE_LIMIT } from "@/modules/ai/noteLimit";
 import styles from "./JudgePanel.module.css";
 
-const GATE_LABEL = { G1: "over 300 characters", G2: "empty", G4: "leftover placeholder" } as const;
+const GATE_LABEL = { G2: "empty", G4: "leftover placeholder" } as const;
 
 /**
  * Spec 008, BO3-6: what the judge decided for one outreach message, on
@@ -9,6 +11,8 @@ const GATE_LABEL = { G1: "over 300 characters", G2: "empty", G4: "leftover place
  */
 export function JudgePanel({ record, storedBody }: { record: BestOfRecord | null; storedBody: string }) {
   const winner = record?.candidates[record.winnerIndex];
+  const gateLabel = (gate: GateId) =>
+    gate === "G1" ? `over ${record?.noteLimit ?? DEFAULT_NOTE_LIMIT} characters` : GATE_LABEL[gate];
   const summary = !record
     ? "not judged"
     : winner?.score === null || winner?.score === undefined
@@ -48,7 +52,7 @@ export function JudgePanel({ record, storedBody }: { record: BestOfRecord | null
                   </span>
                   <span>
                     {candidate.gate
-                      ? `Gated ${candidate.gate} (${GATE_LABEL[candidate.gate]}) · ${candidate.score ?? "—"}`
+                      ? `Gated ${candidate.gate} (${gateLabel(candidate.gate)}) · ${candidate.score ?? "—"}`
                       : candidate.score === null
                         ? "not scored"
                         : candidate.score}

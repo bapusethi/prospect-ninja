@@ -2,11 +2,13 @@ import {
   DEFAULT_WEIGHTS,
   judgeConnectionNotes,
   MAX_JUDGE_BATCH,
+  noteLength,
   pickBest,
   type GateId,
   type StructuredCompletion,
 } from "@/modules/ai/judge";
-import type { DraftContext, GeneratedDraft } from "@/modules/ai/types";
+import { DEFAULT_NOTE_LIMIT } from "@/modules/ai/noteLimit";
+import type { DraftContext, GeneratedDraft, GenerateOptions } from "@/modules/ai/types";
 
 /**
  * Spec 008: write several drafts for one prospect, judge them in one call and
@@ -28,6 +30,8 @@ export type BestOfRecord = {
   provider: string;
   model: string;
   latencyMs: number;
+  /** The note limit used, when it isn't the usual one (spec 011, FLA-3). */
+  noteLimit?: number;
 };
 
 export type BestDraft = {
@@ -40,20 +44,58 @@ function errorText(reason: unknown, fallback: string) {
   return reason instanceof Error ? reason.message : fallback;
 }
 
-export async function writeBestDraft(
+type BestDraftDeps = {
+  generate: (context: DraftContext, options: GenerateOptions) => Promise<GeneratedDraft>;
+  complete: StructuredCompletion | null;
+  count: number;
+  /** The sender's note limit (spec 011, FLA-3). */
+  noteLimit?: number;
+};
+
+export async function writeBestDraft(context: DraftContext, deps: BestDraftDeps): Promise<BestDraft> {
+  const noteLimit = deps.noteLimit ?? DEFAULT_NOTE_LIMIT;
+  const { lengths, ...first } = await writeRound(context, deps, noteLimit);
+  // Models count characters poorly. A free account's limit is tight, so when
+  // no draft fits, try once more. Paid accounts keep one round, as before.
+  if (noteLimit === DEFAULT_NOTE_LIMIT || first.draft.demo || lengths.some((length) => length <= noteLimit)) {
+    return first;
+  }
+  try {
+    const second = await writeRound(context, deps, noteLimit, lengths);
+    return { draft: second.draft, judge: joinRounds(first.judge, second.judge) };
+  } catch {
+    // The first round's draft is too long, but better than none.
+    return first;
+  }
+}
+
+/** One record with the drafts of both attempts; the second attempt's winner is kept. */
+function joinRounds(first: BestOfRecord | null, second: BestOfRecord | null): BestOfRecord | null {
+  return first && second
+    ? {
+        ...second,
+        candidates: [...first.candidates, ...second.candidates],
+        winnerIndex: first.candidates.length + second.winnerIndex,
+        latencyMs: first.latencyMs + second.latencyMs,
+      }
+    : second;
+}
+
+/** Writes `count` drafts and picks the best. `lengths` are those of the drafts written. */
+async function writeRound(
   context: DraftContext,
-  deps: {
-    generate: (context: DraftContext) => Promise<GeneratedDraft>;
-    complete: StructuredCompletion | null;
-    count: number;
-  },
-): Promise<BestDraft> {
+  deps: BestDraftDeps,
+  noteLimit: number,
+  tooLong: number[] = [],
+): Promise<BestDraft & { lengths: number[] }> {
+  const generate = () => deps.generate(context, { noteLimit, tooLong });
   const count = Math.min(MAX_JUDGE_BATCH, Math.max(1, Math.floor(deps.count)));
   if (count === 1) {
-    return { draft: await deps.generate(context), judge: null };
+    const draft = await generate();
+    return { draft, judge: null, lengths: [noteLength(draft.message)] };
   }
 
-  const settled = await Promise.allSettled(Array.from({ length: count }, () => deps.generate(context)));
+  const settled = await Promise.allSettled(Array.from({ length: count }, generate));
   const written = settled.flatMap((result, index) =>
     result.status === "fulfilled" ? [{ index, draft: result.value }] : [],
   );
@@ -78,6 +120,7 @@ export async function writeBestDraft(
       context,
       messages: written.map((item) => item.draft.message),
       complete: deps.complete,
+      noteLimit,
     });
     const pick = pickBest(results, DEFAULT_WEIGHTS);
     winner = written[pick.index];
@@ -107,7 +150,9 @@ export async function writeBestDraft(
       ...(judgeError ? { error: judgeError } : {}),
       ...meta,
       latencyMs: Date.now() - started,
+      ...(noteLimit === DEFAULT_NOTE_LIMIT ? {} : { noteLimit }),
     },
+    lengths: written.map((item) => noteLength(item.draft.message)),
   };
 }
 

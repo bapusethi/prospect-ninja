@@ -1,5 +1,5 @@
 import { HoldScreen } from "@/components/HoldScreen";
-import { getRequestBilling } from "@/lib/session";
+import { getRequestBilling, requireUser } from "@/lib/session";
 
 /**
  * Spec 006, PAY-5/PAY-6: every app page in this group is replaced by the hold
@@ -10,7 +10,8 @@ import { getRequestBilling } from "@/lib/session";
 export default async function ActiveLayout({ children }: { children: React.ReactNode }) {
   const billing = await getRequestBilling();
   if (billing?.state === "on_hold") {
-    return <HoldScreen billing={billing} />;
+    const user = await requireUser({ allowOnHold: true });
+    return <HoldScreen billing={billing} userId={user.id} />;
   }
   return children;
 }

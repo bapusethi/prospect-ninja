@@ -9,6 +9,7 @@
 import { prisma } from "../src/lib/db";
 import { env } from "../src/lib/env";
 import { DEFAULT_DRAFT_SYSTEM_PROMPT } from "../src/modules/ai/facts";
+import { withNoteLimit } from "../src/modules/ai/noteLimit";
 import { generateDraftForProspect } from "../src/modules/outreach/service";
 import { searchProspects, testDraftForProspect } from "../src/modules/prompts/playground";
 import {
@@ -205,14 +206,14 @@ async function main() {
     const fallback = await getActivePrompt(KEY);
     check(fallback.version === null && fallback.content === DEFAULT_DRAFT_SYSTEM_PROMPT, "no active version: prompt in code");
     await generateDraftForProspect(user.id, prospect.id, { replaceExisting: true });
-    check(openai.systemPrompts.at(-1) === DEFAULT_DRAFT_SYSTEM_PROMPT, "drafting still works on the fallback");
+    check(openai.systemPrompts.at(-1) === withNoteLimit(DEFAULT_DRAFT_SYSTEM_PROMPT), "drafting still works on the fallback");
     const fallbackEvent = await prisma.messageAuditEvent.findFirstOrThrow({
       where: { message: { prospectId: prospect.id }, action: "generated" },
       orderBy: { createdAt: "desc" },
     });
     const fallbackMeta = fallbackEvent.metadata as { promptVersion?: number | null; systemPrompt?: string };
     check(
-      fallbackMeta.promptVersion === null && fallbackMeta.systemPrompt === DEFAULT_DRAFT_SYSTEM_PROMPT,
+      fallbackMeta.promptVersion === null && fallbackMeta.systemPrompt === withNoteLimit(DEFAULT_DRAFT_SYSTEM_PROMPT),
       "on the fallback, the audit records version null and the prompt in code (PRM-7)",
     );
 

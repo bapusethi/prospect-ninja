@@ -13,6 +13,7 @@ import { requireUser } from "@/lib/session";
 import { getLinkedInConnection } from "@/modules/integrations/service";
 import { getApprovalUsage } from "@/modules/limits/approvals";
 import { getInvitationUsage } from "@/modules/limits/invitations";
+import { getLinkedinLimits } from "@/modules/limits/linkedinAccount";
 import { sendState } from "@/modules/limits/invitationText";
 import { draftGenerationLabel } from "@/modules/outreach/constants";
 import { getProspect } from "@/modules/prospects/service";
@@ -31,11 +32,12 @@ export default async function MessagePreviewPage({
 }) {
   const user = await requireUser();
   const { id } = await params;
-  const [prospect, linkedin, approvalUsage, invitationUsage] = await Promise.all([
+  const [prospect, linkedin, approvalUsage, invitationUsage, linkedinLimits] = await Promise.all([
     getProspect(user.id, id),
     getLinkedInConnection(user.id),
     getApprovalUsage(user.id),
     getInvitationUsage(user.id),
+    getLinkedinLimits(user.id),
   ]);
   if (!prospect) {
     notFound();
@@ -98,6 +100,7 @@ export default async function MessagePreviewPage({
                 body={draft.body}
                 status={draft.status}
                 linkedinLive={linkedin.live}
+                noteLimit={linkedinLimits.noteMaxChars}
                 approvalLimitReached={approvalUsage.remaining === 0}
                 send={{
                   state: sendState(draft),

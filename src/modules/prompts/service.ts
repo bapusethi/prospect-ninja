@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma, runInteractiveTransaction } from "@/lib/db";
-import { DEFAULT_DRAFT_SYSTEM_PROMPT } from "@/modules/ai/facts";
+import { DEFAULT_DRAFT_SYSTEM_PROMPT, DEFAULT_FREE_DRAFT_SYSTEM_PROMPT } from "@/modules/ai/facts";
 
 /**
  * Spec 004: AI system prompts stored as immutable, numbered versions, with one
@@ -10,6 +10,8 @@ import { DEFAULT_DRAFT_SYSTEM_PROMPT } from "@/modules/ai/facts";
 
 export const PROMPT_KEYS = {
   outreachDraft: "outreach_draft",
+  /** For Non-premium users (spec 011, FLA-3). */
+  outreachDraftFree: "outreach_draft_free",
 } as const;
 
 export type PromptKey = (typeof PROMPT_KEYS)[keyof typeof PROMPT_KEYS];
@@ -19,6 +21,7 @@ const PROMPT_KEY_VALUES = Object.values(PROMPT_KEYS) as [PromptKey, ...PromptKey
 /** The prompt in code for each key: the fallback when the database has none (PRM-3). */
 const CODE_PROMPTS: Record<PromptKey, string> = {
   outreach_draft: DEFAULT_DRAFT_SYSTEM_PROMPT,
+  outreach_draft_free: DEFAULT_FREE_DRAFT_SYSTEM_PROMPT,
 };
 
 export const MAX_PROMPT_CHARS = 20_000;

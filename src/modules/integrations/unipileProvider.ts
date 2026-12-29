@@ -15,9 +15,7 @@ import {
   reserveInvitation,
   type SendWait,
 } from "@/modules/limits/invitations";
-
-/** LinkedIn's limit for the note on a connection request. */
-export const INVITATION_NOTE_LIMIT = 300;
+import { getLinkedinLimits } from "@/modules/limits/linkedinAccount";
 
 /** Extracts the public identifier from a profile URL such as linkedin.com/in/jane-doe-123/. */
 export function linkedinPublicIdentifier(url: string): string | null {
@@ -169,13 +167,14 @@ export function createUnipileProvider(accountId: string, userId: string): Linked
           };
         }
 
-        if (Array.from(body).length > INVITATION_NOTE_LIMIT) {
+        const { noteMaxChars } = await getLinkedinLimits(userId);
+        if (Array.from(body).length > noteMaxChars) {
           return {
             ok: false,
             simulated: false,
             resolvedProviderId: providerId,
             retryable: true,
-            error: `Not connected on LinkedIn, so this goes out as a connection request. Its note must be ${INVITATION_NOTE_LIMIT} characters or fewer. Shorten the message and approve it again.`,
+            error: `Not connected on LinkedIn, so this goes out as a connection request. Its note must be ${noteMaxChars} characters or fewer. Shorten the message and approve it again.`,
           };
         }
         return await sendInvitation(providerId, body, approvedAt ?? null);

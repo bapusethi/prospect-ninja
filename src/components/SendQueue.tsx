@@ -18,10 +18,13 @@ export function SendCard({
   draft,
   linkedinLive,
   limits,
+  noteLimit,
 }: {
   draft: DraftCardData;
   linkedinLive: boolean;
   limits: RequestLimitNumbers;
+  /** Characters LinkedIn allows in the user's connection notes (spec 011). */
+  noteLimit: number;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState<null | "send" | "mark" | "copy">(null);
@@ -104,10 +107,10 @@ export function SendCard({
           </span>
         </Button>
         <span
-          className={`${styles.chars} ${length > 300 ? styles.over : ""}`}
-          title="Connection-request notes are limited to 300 characters"
+          className={`${styles.chars} ${length > noteLimit ? styles.over : ""}`}
+          title={`Connection-request notes are limited to ${noteLimit} characters`}
         >
-          {length}/300
+          {length}/{noteLimit}
         </span>
       </div>
       {error ? <p className={styles.error}>{error}</p> : <CardSendNote draft={draft} limits={limits} />}

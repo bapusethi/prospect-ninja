@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { BillingInfo } from "@/modules/billing/state";
 import { getPlanOptions } from "@/modules/billing/prices";
+import { isLinkedinPremium } from "@/modules/limits/linkedinAccount";
 import { Card } from "./Card";
 import { PlanForm } from "./PlanForm";
 
@@ -8,8 +9,14 @@ import { PlanForm } from "./PlanForm";
  * Specs 006 (PAY-5) and 010 (PLN-5): replaces every app page except /billing and /settings while
  * the effective user is on hold. The navigation stays around it.
  */
-export async function HoldScreen({ billing }: { billing: Pick<BillingInfo, "hadSubscription" | "ownPlan"> }) {
-  const plans = await getPlanOptions();
+export async function HoldScreen({
+  billing,
+  userId,
+}: {
+  billing: Pick<BillingInfo, "hadSubscription" | "ownPlan">;
+  userId: string;
+}) {
+  const [plans, linkedinPremium] = await Promise.all([getPlanOptions(), isLinkedinPremium(userId)]);
   return (
     <Card>
       <div style={{ maxWidth: 640, margin: "24px auto", textAlign: "center", display: "grid", gap: 14 }}>
@@ -25,6 +32,7 @@ export async function HoldScreen({ billing }: { billing: Pick<BillingInfo, "hadS
           hadSubscription={billing.hadSubscription}
           state="on_hold"
           firstChargeOn={null}
+          linkedinPremium={linkedinPremium}
         />
         <p style={{ color: "var(--muted)", fontSize: 14 }}>
           <Link href="/billing">Billing</Link> · <Link href="/settings">Settings</Link>

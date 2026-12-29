@@ -13,14 +13,16 @@ datasource db {
 }
 
 model User {
-  id             String   @id @default(cuid())
-  email          String   @unique
-  passwordHash   String
-  name           String
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id              String   @id @default(cuid())
+  email           String   @unique
+  passwordHash    String
+  name            String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
   /// Bumped on password reset; JWTs carrying an older value are rejected (spec 005, PWR-7).
-  sessionVersion Int      @default(0)
+  sessionVersion  Int      @default(0)
+  /// Has a paid LinkedIn account. Set by an admin only (spec 011, FLA-1).
+  linkedinPremium Boolean  @default(true)
 
   campaigns            Campaign[]
   connections          IntegrationConnection[]

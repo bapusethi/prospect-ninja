@@ -14,7 +14,11 @@ export const dynamic = "force-dynamic";
  * without saving, then save it as a new version and/or make it active.
  * A static segment, so it wins over the [[...nextadmin]] catch-all.
  */
-export default async function PromptPlaygroundPage() {
+export default async function PromptPlaygroundPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ for?: string }>;
+}) {
   const { user, isAdmin } = await getAdminAccess();
   if (!user) {
     redirect("/login?callbackUrl=/admin/prompts");
@@ -23,16 +27,20 @@ export default async function PromptPlaygroundPage() {
     notFound();
   }
 
+  // Each LinkedIn type has its own prompt (spec 011, FLA-3).
+  const forPremium = (await searchParams).for !== "non-premium";
+  const promptKey = forPremium ? PROMPT_KEYS.outreachDraft : PROMPT_KEYS.outreachDraftFree;
   const [layoutProps, list] = await Promise.all([
     getMainLayoutProps({ basePath: "/admin", apiBasePath: "/api/admin", options }),
-    listVersions(PROMPT_KEYS.outreachDraft),
+    listVersions(promptKey),
   ]);
   const provider = getAiProvider();
 
   return (
     <MainLayout {...layoutProps}>
       <PromptPlayground
-        promptKey={PROMPT_KEYS.outreachDraft}
+        promptKey={promptKey}
+        forPremium={forPremium}
         initialVersions={list.versions.map((version) => ({
           ...version,
           createdAt: version.createdAt.toISOString(),

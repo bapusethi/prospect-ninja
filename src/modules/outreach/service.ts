@@ -23,6 +23,7 @@ import {
 } from "@/modules/limits/approvals";
 import { SEND_CLAIM_MS, WAIT_REASON, WAITING_REASONS } from "@/modules/limits/invitationText";
 import { NOT_SENDING, planWaits } from "@/modules/limits/invitations";
+import { getLinkedinLimits } from "@/modules/limits/linkedinAccount";
 import { queueSends } from "@/modules/outreach/sendQueue";
 import {
   AUDIT_ACTION,
@@ -230,12 +231,14 @@ async function draftProspect(
 
   // Spec 008: write several drafts and keep the one the judge scores best.
   const provider = getAiProvider();
+  const { noteMaxChars } = await getLinkedinLimits(userId);
   const { draft, judge } = await writeBestDraft(
     buildProspectDraftContext(prospect, prospect.campaign, activity.posts),
     {
-      generate: (context) => provider.generate(context),
+      generate: (context, options) => provider.generate(context, options),
       complete: env.draftCandidates > 1 ? judgeCompletion() : null,
       count: env.draftCandidates,
+      noteLimit: noteMaxChars,
     },
   );
 
@@ -280,6 +283,7 @@ async function draftProspect(
           regenerated: Boolean(existing),
           recentPosts: activity.posts.length,
           promptVersion: draft.promptVersion,
+          promptKey: draft.promptKey,
           systemPrompt: draft.systemPrompt,
           ...(judge ? { judge } : {}),
         },

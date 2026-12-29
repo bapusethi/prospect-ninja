@@ -7,6 +7,7 @@ import {
   type JudgeResult,
 } from "@/modules/ai/judge";
 import { judgeCompletion } from "@/modules/ai/judgeCompletion";
+import { linkedinAccountLimits } from "@/config/linkedinAccounts";
 import { cachedPosts } from "@/modules/integrations/unipileActivity";
 import {
   assertCampaignCanDraft,
@@ -48,13 +49,14 @@ export async function searchProspects(query: string) {
       recentPosts: true,
       recentPostsFetchedAt: true,
       campaign: { select: { name: true } },
-      user: { select: { email: true } },
+      user: { select: { email: true, linkedinPremium: true } },
     },
   });
   return prospects.map(({ recentPosts, campaign, user, ...prospect }) => ({
     ...prospect,
     campaignName: campaign.name,
     ownerEmail: user.email,
+    ownerPremium: user.linkedinPremium,
     recentPosts: cachedPosts(recentPosts),
   }));
 }
@@ -67,6 +69,8 @@ export const testDraftSchema = z.object({
   count: z.number().int().min(1, "Write at least 1 draft.").max(MAX_JUDGE_BATCH, `Write at most ${MAX_JUDGE_BATCH} drafts.`).default(1),
   /** Spec 007: judge the drafts. Only connection requests are judged. */
   judge: z.boolean().default(false),
+  /** Spec 011, FLA-3: test as this LinkedIn type. Left out: the prospect owner's. */
+  linkedinPremium: z.boolean().optional(),
 });
 
 export type TestDraftInput = z.infer<typeof testDraftSchema>;
@@ -77,10 +81,14 @@ export function willJudge(input: Pick<TestDraftInput, "judge" | "messageType">) 
 }
 
 /** The prospect's draft context, exactly as the playground drafts with it. */
-async function loadDraftContext(prospectId: string, messageType: TestDraftInput["messageType"]) {
+async function loadDraftContext(
+  prospectId: string,
+  messageType: TestDraftInput["messageType"],
+  linkedinPremium: boolean | undefined,
+) {
   const prospect = await prisma.prospect.findUnique({
     where: { id: prospectId },
-    include: { campaign: true },
+    include: { campaign: true, user: { select: { linkedinPremium: true } } },
   });
   if (!prospect) {
     throw new Error("Prospect not found.");
@@ -90,7 +98,8 @@ async function loadDraftContext(prospectId: string, messageType: TestDraftInput[
   // Cached posts only: the playground never calls LinkedIn.
   const posts = prospect.isDemo ? [] : cachedPosts(prospect.recentPosts);
   const context = buildProspectDraftContext(prospect, prospect.campaign, posts, messageType);
-  return { context, posts };
+  const noteLimit = linkedinAccountLimits(linkedinPremium ?? prospect.user.linkedinPremium).noteMaxChars;
+  return { context, posts, noteLimit };
 }
 
 function errorText(reason: unknown, fallback: string) {
@@ -103,12 +112,16 @@ function errorText(reason: unknown, fallback: string) {
  */
 export async function testDraftForProspect(input: unknown) {
   const parsed = testDraftSchema.parse(input);
-  const { context, posts } = await loadDraftContext(parsed.prospectId, parsed.messageType);
+  const { context, posts, noteLimit } = await loadDraftContext(
+    parsed.prospectId,
+    parsed.messageType,
+    parsed.linkedinPremium,
+  );
 
   const provider = getAiProvider();
   const started = Date.now();
   const settled = await Promise.allSettled(
-    Array.from({ length: parsed.count }, () => provider.generate(context, { systemPrompt: parsed.content })),
+    Array.from({ length: parsed.count }, () => provider.generate(context, { systemPrompt: parsed.content, noteLimit })),
   );
   const drafts = settled.map((result) => {
     if (result.status === "rejected") {
@@ -136,6 +149,7 @@ export async function testDraftForProspect(input: unknown) {
       context,
       messages: written.map((item) => item.message),
       complete: judgeCompletion(),
+      noteLimit,
     });
     judgements = drafts.map(() => null);
     written.forEach((item, position) => {
@@ -149,6 +163,7 @@ export async function testDraftForProspect(input: unknown) {
       judgement: judgements[index]?.judgement ?? null,
       ...(judgements[index]?.judgeError ? { judgeError: judgements[index]?.judgeError } : {}),
     })),
+    noteLimit,
     recentPostsUsed: posts.length,
     latencyMs,
   };
@@ -160,18 +175,25 @@ export const judgeMessagesSchema = z.object({
     .array(z.string().max(5000))
     .min(1, "Send at least 1 draft.")
     .max(MAX_JUDGE_BATCH, `Send at most ${MAX_JUDGE_BATCH} drafts.`),
+  linkedinPremium: z.boolean().optional(),
 });
 
 /** Spec 007, Judge again: re-judges drafts already shown, in one call. Stores nothing. */
 export async function judgeMessagesForProspect(input: unknown) {
   const parsed = judgeMessagesSchema.parse(input);
-  const { context } = await loadDraftContext(parsed.prospectId, "connection_request");
+  const { context, noteLimit } = await loadDraftContext(
+    parsed.prospectId,
+    "connection_request",
+    parsed.linkedinPremium,
+  );
   const results = await judgeConnectionNotes({
     context,
     messages: parsed.messages,
     complete: judgeCompletion(),
+    noteLimit,
   });
   return {
+    noteLimit,
     judgements: results.map((result) => ({
       judgement: result.judgement,
       ...(result.judgeError ? { judgeError: result.judgeError } : {}),
