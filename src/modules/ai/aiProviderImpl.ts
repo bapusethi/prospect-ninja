@@ -127,7 +127,7 @@ function toProviderError(error: unknown, provider: string, model: string): Error
 
 /**
  * The playground's prompt when given (an unsaved prompt has no version), else
- * the active one; with the sender's note limit when it isn't the usual one.
+ * the active one; with the sender's note limit put in.
  */
 export async function resolveDraftPrompt(options: GenerateOptions) {
   const prompt =

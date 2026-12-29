@@ -139,7 +139,8 @@ export function buildFactPack(context: DraftContext) {
 /**
  * The draft prompt in code: the seed of version 1 in the database, and the
  * fallback when there is no active version (spec 004, PRM-3). Real drafting
- * reads the active version through getActivePrompt().
+ * reads the active version through getActivePrompt(). {{NOTE_LIMIT}} becomes the
+ * sender's limit when a draft is written (withNoteLimit, spec 011).
  */
 export const DEFAULT_DRAFT_SYSTEM_PROMPT = `You write professional, conversational LinkedIn outreach on behalf of the sender.
 The user JSON has verifiedProfile, recentActivity, campaign, and missing.
@@ -168,9 +169,9 @@ Rules for the "message" field (the text the prospect will read):
 - Do not make unsupported claims about the product.
 - Do not ask for a meeting, call, or time unless campaign.objectiveRequestsMeeting is "true".
 - Avoid aggressive sales language.
-- Hard limit: the message must be 300 characters or fewer in total, counting every letter, space, punctuation mark, and line break, whatever the messageType. LinkedIn rejects anything longer. Count before you answer; if it is over, cut words until it fits.
+- Hard limit: the message must be {{NOTE_LIMIT}} characters or fewer in total, counting every letter, space, punctuation mark, and line break, whatever the messageType. LinkedIn rejects anything longer. Count before you answer; if it is over, cut words until it fits.
 - To fit the limit: one or two short sentences, no greeting line beyond "Hi <firstName>," if any, no filler, no restating a point. Keep the reason for reaching out and the offering's fit, each in as few words as possible.
-- Respect campaign.messageType when present (all within the 300-character limit):
+- Respect campaign.messageType when present (all within the {{NOTE_LIMIT}}-character limit):
   - connection_request: LinkedIn connection note that still names the offering in a few words.
   - follow_up: brief follow-up that references prior outreach intent without inventing a prior conversation.
   - professional: professional outreach message.

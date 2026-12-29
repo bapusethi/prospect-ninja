@@ -1,4 +1,5 @@
 /** Spec 011, part 1: the LinkedIn type an admin sets, and drafts and notes that fit it. */
+import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as setType } from "@/app/api/admin/users/[userId]/linkedin-type/route";
 import { hashBody } from "@/lib/crypto";
@@ -59,14 +60,31 @@ function writer(...lengths: number[]) {
 }
 
 describe("the draft prompt (FLA-3)", () => {
-  it("is sent unchanged for a paid account", async () => {
+  it("for a paid account, is the prompt from before the placeholder", async () => {
+    // Migration 0013 stored that prompt as version 1.
+    const sql = readFileSync("prisma/migrations/0013_system_prompts/migration.sql", "utf8");
+    const before = sql.split("$prompt$")[1];
     for (const options of [{}, { noteLimit: 300 }, { noteLimit: 300, tooLong: [310] }]) {
-      const prompt = await resolveDraftPrompt({ systemPrompt: DEFAULT_DRAFT_SYSTEM_PROMPT, ...options });
-      expect(prompt.content).toBe(DEFAULT_DRAFT_SYSTEM_PROMPT);
+      expect((await resolveDraftPrompt({ systemPrompt: DEFAULT_DRAFT_SYSTEM_PROMPT, ...options })).content).toBe(before);
+      // A stored prompt without the placeholder isn't touched.
+      expect((await resolveDraftPrompt({ systemPrompt: before, ...options })).content).toBe(before);
     }
   });
 
-  it("ends with the length block for a free account, whatever the prompt", async () => {
+  it("has only the free limit for a free account, with no block", async () => {
+    const { content } = await resolveDraftPrompt({ systemPrompt: DEFAULT_DRAFT_SYSTEM_PROMPT, noteLimit: 200 });
+    expect(content).toContain("must be 200 characters or fewer in total");
+    expect(content).toContain("within the 200-character limit");
+    expect(content).not.toMatch(/300|NOTE_LIMIT|LENGTH LIMIT/);
+  });
+
+  it("keeps the block when a prompt with the placeholder still says 300 somewhere", async () => {
+    const systemPrompt = "At most {{ NOTE_LIMIT }} characters. Aim for 280 to 300.";
+    const { content } = await resolveDraftPrompt({ systemPrompt, noteLimit: 200 });
+    expect(content.startsWith("At most 200 characters. Aim for 280 to 300.\n\nLENGTH LIMIT")).toBe(true);
+  });
+
+  it("ends with the length block for a free account when it has no placeholder", async () => {
     const { content } = await resolveDraftPrompt({ systemPrompt: "Any prompt. 300 characters.", noteLimit: 200 });
     expect(content.startsWith("Any prompt. 300 characters.\n\nLENGTH LIMIT FOR THIS SENDER.")).toBe(true);
     expect(content).toContain("must be 200 characters or fewer");

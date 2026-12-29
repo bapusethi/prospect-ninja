@@ -1,16 +1,25 @@
 import { LINKEDIN_ACCOUNTS } from "@/config/linkedinAccounts";
 
 /**
- * Spec 011, FLA-3: the note length limit added to the draft prompt for free
- * LinkedIn accounts. No server imports: the admin playground shows it too.
+ * Spec 011, FLA-3: puts the sender's note length limit in the draft prompt. No
+ * server imports: the admin playground uses it too.
  */
 
-/** The limit the stored prompt versions are written for; it needs no block. */
+/** The limit of a paid account, which prompts without the placeholder are written for. */
 export const DEFAULT_NOTE_LIMIT = LINKEDIN_ACCOUNTS.paid.noteMaxChars;
 
-/** The text added at the end of the prompt, or null when the prompt goes out as it is. */
-export function noteLimitBlock(noteLimit: number = DEFAULT_NOTE_LIMIT): string | null {
-  if (noteLimit === DEFAULT_NOTE_LIMIT) {
+/** Written in a prompt where the number goes; replaced each time a draft is written. */
+export const NOTE_LIMIT_PLACEHOLDER = "{{NOTE_LIMIT}}";
+const PLACEHOLDER = /\{\{\s*NOTE_LIMIT\s*\}\}/g;
+
+/**
+ * The text added at the end of a prompt that doesn't adapt by itself: it has no
+ * placeholder, or still has the paid limit written in somewhere. Null when it
+ * isn't needed, and always for a paid account.
+ */
+export function noteLimitBlock(prompt: string, noteLimit: number = DEFAULT_NOTE_LIMIT): string | null {
+  const adapts = prompt.search(PLACEHOLDER) >= 0 && !new RegExp(`\\b${DEFAULT_NOTE_LIMIT}\\b`).test(prompt);
+  if (noteLimit === DEFAULT_NOTE_LIMIT || adapts) {
     return null;
   }
   return `LENGTH LIMIT FOR THIS SENDER. This replaces every other length limit or target above, including ${DEFAULT_NOTE_LIMIT} characters. The message must be ${noteLimit} characters or fewer, counting every letter, space, punctuation mark and line break. Aim for ${Math.ceil(noteLimit * 0.9)} to ${noteLimit - 1}. If everything doesn't fit, keep one specific detail about the prospect, what the sender offers and one short question, and cut the rest.`;
@@ -18,16 +27,22 @@ export function noteLimitBlock(noteLimit: number = DEFAULT_NOTE_LIMIT): string |
 
 /**
  * The system prompt with the sender's limit. `tooLong` holds the lengths of
- * drafts already written that didn't fit, for the second attempt.
+ * drafts already written that didn't fit, for a free account's second attempt.
  */
-export function withNoteLimit(prompt: string, noteLimit?: number, tooLong: number[] = []): string {
-  const block = noteLimitBlock(noteLimit);
-  if (!block) {
-    return prompt;
+export function withNoteLimit(
+  prompt: string,
+  noteLimit: number = DEFAULT_NOTE_LIMIT,
+  tooLong: number[] = [],
+): string {
+  const parts = [prompt.replace(PLACEHOLDER, String(noteLimit))];
+  const block = noteLimitBlock(prompt, noteLimit);
+  if (block) {
+    parts.push(block);
   }
-  const retry =
-    tooLong.length > 0
-      ? `\n\nEarlier drafts were ${tooLong.join(", ")} characters long: too long to send. Write a clearly shorter one.`
-      : "";
-  return `${prompt}\n\n${block}${retry}`;
+  if (noteLimit !== DEFAULT_NOTE_LIMIT && tooLong.length > 0) {
+    parts.push(
+      `Earlier drafts were ${tooLong.join(", ")} characters long: too long to send. Write a clearly shorter one.`,
+    );
+  }
+  return parts.join("\n\n");
 }

@@ -95,7 +95,9 @@ The 300-character limit is in two places today: the text of the draft system pro
 
 **The draft prompt**
 
-- The active prompt version stays as it is, for every user. For a free account, the app MUST add this block at the **end** of the prompt, with the number from `noteMaxChars`:
+- A prompt says where the limit goes with the placeholder `{{NOTE_LIMIT}}`. Each time a draft is written, the app MUST replace it with the sender's `noteMaxChars`: 300 or 200. The default prompt in code uses it, and with 300 filled in it is the same text as before.
+- The prompt in the database is not changed by a migration. An admin puts the placeholder in the live prompt, saves it as a new version and makes it active, **after** this code is deployed: older code would send the placeholder to the AI as it is.
+- As a safety net, for a free account the app MUST add this block at the **end** of a prompt that has no placeholder, or that still says 300 somewhere:
 
 > LENGTH LIMIT FOR THIS SENDER. This replaces every other length limit or target above, including 300 characters. The message must be 200 characters or fewer, counting every letter, space, punctuation mark and line break. Aim for 180 to 199. If everything doesn't fit, keep one specific detail about the prospect, what the sender offers and one short question, and cut the rest.
 
@@ -121,7 +123,7 @@ The 300-character limit is in two places today: the text of the draft system pro
 - The prospect list and details MUST show the owner's type and limit beside their email, for example *"Non-premium · 200 characters"*.
 - The admin can switch a test to the other limit, to try a prompt without changing any user. Picking another prospect goes back to its owner's limit.
 - The limit applies to the drafts (same block as real drafting), the judge, **Judge again** and the character counter. The results MUST say which limit was used, and **Judge again** uses that same one.
-- The length block is shown read-only under the prompt when it applies. It is never saved as part of a prompt version.
+- The editor explains the placeholder. The length block is shown read-only under the prompt when it applies. It is never saved as part of a prompt version.
 - The playground doesn't make the second attempt when drafts are too long, so the admin sees what the prompt really produces.
 
 **Everywhere else**
@@ -132,8 +134,8 @@ The 300-character limit is in two places today: the text of the draft system pro
 
 **Acceptance criteria**
 
-- [x] Given a free account, when a draft is generated, then the prompt ends with the length block, and a 201-character candidate loses to any candidate that fits.
-- [x] Given an admin makes a new prompt version active, then free accounts get that version with the block, with no other change.
+- [x] Given a free account, when a draft is generated, then the prompt has the 200-character limit (in place of the placeholder, or in the block at the end), and a 201-character candidate loses to any candidate that fits.
+- [x] Given an admin makes a new prompt version active, then free accounts get that version with their limit, with no other change.
 - [x] Given every candidate for a free account is over 200 characters, then exactly one more attempt is made.
 - [x] Given a 195-character draft, then C5 is 1 for a free account and 0.25 for a paid one.
 - [x] Given a paid account, then the prompt and scores are the same as before this spec.
@@ -366,6 +368,7 @@ One PR each, in this order.
 1. **Account type and drafts**
    - [x] Migration, `src/config/linkedinAccounts.ts`, admin setting (FLA-1, FLA-2)
    - [x] Drafts, judge and counters (FLA-3)
+   - [ ] After deploying: put `{{NOTE_LIMIT}}` in the live prompt and make that version active (admin, by hand)
    - [ ] Compare drafts at 200 characters in the playground, with the live prompt, before release: do they fit, and do they still read well?
    - [x] Plan form, connect page and Settings texts (FLA-1, FLA-7)
 2. **Sending**
@@ -399,3 +402,4 @@ Resolved (2026-12-28):
 - 2026-12-28 — FLA-8 added: no change for Premium users. FLA-1, FLA-2, FLA-4, FLA-6 and FLA-7 narrowed to Non-premium users to match.
 - 2026-12-28 — Approved.
 - 2026-12-29 — Part 1 built (FLA-1, FLA-3, and the parts of FLA-2, FLA-7 and FLA-8 it needs). The weekly and monthly limits, the choice and refusals come with part 2.
+- 2026-12-29 — FLA-3: the limit is a `{{NOTE_LIMIT}}` placeholder in the prompt. The block at the end is only for prompts that still have a fixed 300.

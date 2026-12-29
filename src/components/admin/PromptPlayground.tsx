@@ -19,7 +19,7 @@ import {
   type Weights,
 } from "@/modules/ai/judge";
 import { linkedinAccountLimits } from "@/config/linkedinAccounts";
-import { noteLimitBlock } from "@/modules/ai/noteLimit";
+import { NOTE_LIMIT_PLACEHOLDER, noteLimitBlock } from "@/modules/ai/noteLimit";
 
 /** Spec 004: the admin prompt playground (PRM-5, PRM-6), with spec 007's judge (JDG-7). */
 
@@ -144,7 +144,7 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
   // Starts as the owner's type each time a prospect is picked (spec 011, FLA-3).
   const [linkedinPremium, setLinkedinPremium] = useState(true);
   const noteLimit = linkedinAccountLimits(linkedinPremium).noteMaxChars;
-  const limitBlock = noteLimitBlock(noteLimit);
+  const limitBlock = noteLimitBlock(content, noteLimit);
   const [weights, setWeights] = useState<Weights>(DEFAULT_WEIGHTS);
   const [compare, setCompare] = useState(false);
   const [editorRun, setEditorRun] = useState<RunState>({ status: "idle" });
@@ -410,6 +410,10 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
             spellCheck={false}
           />
           <p className={`${muted} mt-1`}>{content.length.toLocaleString()} characters</p>
+          <p className={`${muted} mt-1`}>
+            Write {NOTE_LIMIT_PLACEHOLDER} where the length limit goes: it becomes {linkedinAccountLimits(true).noteMaxChars}{" "}
+            for Premium users and {linkedinAccountLimits(false).noteMaxChars} for Non-premium.
+          </p>
           <label className="mt-3 block text-sm font-medium" htmlFor="prompt-note">
             Note for this version
           </label>
@@ -547,7 +551,10 @@ export function PromptPlayground({ promptKey, initialVersions, initialActiveVers
 
           {limitBlock ? (
             <div className="mt-3 rounded-md border border-gray-200 bg-gray-50 p-2 text-xs dark:border-gray-700 dark:bg-gray-800">
-              <p className="font-medium">Added at the end of the prompt for a non-premium user (not saved with it)</p>
+              <p className="font-medium">
+                Added at the end of this prompt for a non-premium user (not saved with it), because the prompt has no{" "}
+                {NOTE_LIMIT_PLACEHOLDER} or still says {linkedinAccountLimits(true).noteMaxChars}
+              </p>
               <p className="mt-1">{limitBlock}</p>
             </div>
           ) : null}
