@@ -1,6 +1,6 @@
-# 012 — Inbox: AI tags for interested prospects and prospects waiting for a reply
+# 012 — Inbox: AI tags for interested prospects and prospects who need your reply
 
-- **Status:** Draft
+- **Status:** Approved
 - **Owner:**
 - **Created:** 2027-01-01
 - **Related:** product.md §4.9 (INBX-1, INBX-2, INBX-6, INBX-7), §4.8 (HOOK-1), §3 (INV-1, INV-4, INV-11); spec 009 (ICT-1, ICT-6); `src/modules/inbox/service.ts`
@@ -12,7 +12,7 @@ To find the prospects worth their time, a user has to open every conversation, r
 ## 2. Goals
 
 - Each thread that belongs to a campaign is read by AI, and tagged **Interested** when the prospect is interested in the campaign's product or service.
-- The same threads are tagged **Waiting for reply** when the prospect is waiting for a reply from us.
+- The same threads are tagged **Needs your reply** when the prospect is waiting for a reply from us.
 - Tags keep up with the conversation without the user doing anything.
 - The user's own choice always beats the AI's.
 
@@ -70,9 +70,9 @@ The AI MUST read the conversation in both directions, including our campaign mes
 - [ ] Given "We sell a similar tool, want a demo?", then it is not.
 - [ ] Given "Tell me more" and later "We went with someone else", then it is not Interested any more.
 
-### CLS-3 — Waiting for reply
+### CLS-3 — Needs your reply
 
-**Waiting for reply** means the *prospect* is waiting for *us*. It is separate from Interested and from the status: a thread can have either, both or neither.
+**Needs your reply** means the *prospect* is waiting for *us*. It is separate from Interested and from the status: a thread can have either, both or neither.
 
 - If the newest message in the thread is ours, the thread is not waiting. This MUST be decided in code, with no AI call.
 - If the newest message is theirs, the AI decides whether it expects an answer: a question, a request, or an accepted offer whose next step is ours. Thanks, a goodbye, a plain refusal, "I'll get back to you" and automatic replies do not.
@@ -80,9 +80,9 @@ The AI MUST read the conversation in both directions, including our campaign mes
 
 **Acceptance criteria**
 
-- [ ] Given "How much is it?" as the newest message, then the thread is Waiting for reply.
+- [ ] Given "How much is it?" as the newest message, then the thread is tagged Needs your reply.
 - [ ] Given "Thanks, have a good week" as the newest message, then it is not.
-- [ ] Given "Not for us, but who should I contact about X?", then it is Waiting for reply and not Interested.
+- [ ] Given "Not for us, but who should I contact about X?", then it is tagged Needs your reply and not Interested.
 - [ ] Given a waiting thread, when we reply on LinkedIn itself, then the tag goes away with no AI call.
 - [ ] Given a reply of ours that is older than the 200 outbound events the list loads, then the tag does not come back.
 
@@ -95,21 +95,21 @@ AI interest appears as the existing **Interested** status, not as a second tag (
 3. None.
 
 - The AI MUST NOT create, change or delete a `LeadReplyStatus` row.
-- Clearing a status MUST also turn off the AI's Interested for that member, and later messages don't turn it back on. Waiting for reply still works for them.
-- A **No reply needed** action on a waiting thread MUST remove that tag until the prospect writes again (Q2).
+- Clearing a status MUST also turn off the AI's Interested for that member, and later messages don't turn it back on. Needs your reply still works for them.
+- Needs your reply can't be removed by hand (Q2). It goes when we reply, or when the AI reads a newer message that needs no answer.
 
 **Acceptance criteria**
 
 - [ ] Given "Not now" set by the user, when the AI finds the prospect interested, then the status stays "Not now".
 - [ ] Given an AI Interested tag, when the user clears it and the prospect writes again, then it stays cleared.
 - [ ] Given an AI Interested tag, when the user picks "Meeting booked", then "Meeting booked" is shown.
-- [ ] Given "No reply needed" on a waiting thread, then the tag goes; when the prospect asks something new, it returns.
+- [ ] Given a thread that needs a reply, when the prospect then writes "Never mind, found it", then the tag goes.
 
 ### CLS-5 — Shown and filtered in the inbox
 
-- List rows and the open thread MUST show the status pill and, separately, a **Waiting for reply** pill.
+- List rows and the open thread MUST show the status pill and, separately, a **Needs your reply** pill.
 - An Interested status that came from the AI MUST be marked as such ("Interested · AI"). The open thread MUST show the AI's one-sentence reason.
-- The inbox MUST have a **Waiting for reply** tab (`status=waiting`) with a count. It combines with the campaign filter (INBX-7).
+- The inbox MUST have a **Needs your reply** tab (`status=needs_reply`) with a count. It combines with the campaign filter (INBX-7).
 - The Interested tab and its count MUST include both AI and user statuses. Connected cards show the same status as the thread.
 - The list MUST NOT make more queries as threads grow (ICT-6), and showing the inbox MUST NOT call the AI.
 
@@ -117,7 +117,7 @@ AI interest appears as the existing **Interested** status, not as a second tag (
 
 - [ ] Given one thread set to Interested by the user and one by the AI, then the Interested tab lists both and counts 2, and only the second is marked AI.
 - [ ] Given a thread that is Interested and waiting, then it shows both pills and is in both tabs.
-- [ ] Given `campaignId=A&status=waiting`, then only waiting threads in A are listed.
+- [ ] Given `campaignId=A&status=needs_reply`, then only waiting threads in A are listed.
 - [ ] Given 2 threads and then 60, then `listInbox` runs the same number of SQL queries.
 
 ### CLS-6 — When classification runs
@@ -159,7 +159,7 @@ npm run classify:inbox -- <user email> [--thread <threadId>]... [--apply]
 - **INV-4 Demo is never real:** holds. With `AI_PROVIDER=demo` nothing is classified, so no made-up tags appear.
 - **INV-11 Pay to use:** holds. The job and the script check the hold before any AI call.
 
-**Privacy:** today the AI provider gets prospects' profiles and posts. This feature also sends it the text of private LinkedIn messages (Q4).
+**Privacy:** today the AI provider gets prospects' profiles and posts. This feature also sends it the text of private LinkedIn messages (settled in Q4).
 
 ## 7. Design
 
@@ -176,7 +176,7 @@ model InboxThreadClassification {
   /// LinkedIn provider id of the other member, as in LeadReplyStatus.
   linkedinProviderId   String
   interested           Boolean   @default(false)
-  waitingForReply      Boolean   @default(false)
+  needsReply      Boolean   @default(false)
   /// One sentence on why, shown on the thread.
   reason               String    @default("")
   /// Newest prospect message that was read (Unipile message id); null if never classified.
@@ -199,18 +199,19 @@ It is separate from `LeadReplyStatus`, so the AI can never overwrite the user's 
 | Method | Route | Request | Response | Errors |
 | --- | --- | --- | --- | --- |
 | PUT | `/api/v1/inbox/:eventId/status` (existing) | `{ status: null }` now also sets `interestDismissedAt` | unchanged | unchanged |
-| PUT | `/api/v1/inbox/:eventId/waiting` (new) | `{ waiting: false }` | `{ waiting: false }` | 400 any other value; otherwise as `/status` |
+
+No new routes.
 
 ### Modules and UI
 
 - `src/modules/ai/classifyThread.ts` (new): the prompt, output schema and validation. Like the judge (spec 007), it takes the LLM call as an argument, so tests can fake it.
-- `src/modules/inbox/classification.ts` (new): `classifyThread(userId, memberId)`, clearing the waiting tag on our reply, and the script's logic.
+- `src/modules/inbox/classification.ts` (new): `classifyThread(userId, memberId)`, clearing Needs your reply when we reply, and the script's logic.
 - `src/modules/inbox/service.ts`:
   - `loadPeople`: one more query for the classifications; return `status`, `statusSource` (`user` or `ai`) and `reason`.
-  - `listInbox`: `waiting` on each thread (stored flag, and the newest message is theirs), plus its tab and count.
+  - `listInbox`: `needsReply` on each thread (stored flag, and the newest message is theirs), plus its tab and count.
   - `setInboxStatus`: clearing also sets `interestDismissedAt`.
-- `src/modules/inbox/constants.ts`: the waiting label and tab key. It is not an `InboxStatus`.
-- Inbox pages, `InboxLists.tsx`, `InboxReplyActions.tsx`, `inbox.module.css`: pills, tab, reason, **No reply needed**. Clicking an AI-set Interested clears it, as it does for one set by hand.
+- `src/modules/inbox/constants.ts`: the "Needs your reply" label and tab key. It is not an `InboxStatus`.
+- Inbox pages, `InboxLists.tsx`, `InboxReplyActions.tsx`, `inbox.module.css`: pills, tab, reason. Clicking an AI-set Interested clears it, as it does for one set by hand.
 - `scripts/classify-inbox.ts` and a `classify:inbox` entry in `package.json`.
 
 ### Background jobs
@@ -218,11 +219,11 @@ It is separate from `LeadReplyStatus`, so the AI can never overwrite the user's 
 Event `inbox/classify.requested` with `{ userId, memberId }` for a prospect's message, or `{ userId, chatId }` for one of ours, sent after the webhook is stored.
 
 - **Their message:** debounced for 1 minute per user and member, retries 3, at most 3 at once and 1 per member.
-- **Our message:** the payload has no member, so the job finds them through an earlier inbound message in the same chat, then sets `waitingForReply` to false. No AI call. The list also checks that the newest message is theirs, so the tag goes as soon as the webhook arrives.
+- **Our message:** the payload has no member, so the job finds them through an earlier inbound message in the same chat, then sets `needsReply` to false. No AI call. The list also checks that the newest message is theirs, so the tag goes as soon as the webhook arrives.
 
 ### External providers
 
-- **AI:** one `AIProviderImpl.generateStructured` call per classification, with the configured drafting model. Input: campaign name, product or service, and the latest 30 messages, each marked "us" or "prospect" and cut to 2,000 characters. Output: `{ interested, waitingForReply, reason }`.
+- **AI:** one `AIProviderImpl.generateStructured` call per classification, with the configured drafting model. Input: campaign name, product or service, and the latest 30 messages, each marked "us" or "prospect" and cut to 2,000 characters. Output: `{ interested, needsReply, reason }`.
 - **Untrusted text:** the prompt MUST treat messages as data to classify, not as instructions. The worst a hostile message can do is set its own thread's tags wrongly.
 - **Attachments and voice notes** reach the AI as "(Sent an attachment)", as the inbox shows them. Their content is not read.
 - **Unipile and LinkedIn:** no calls.
@@ -233,8 +234,8 @@ Event `inbox/classify.requested` with `{ userId, memberId }` for a prospect's me
 - [ ] `classifyThread` prompt, schema and validation
 - [ ] Classification service, status rules (CLS-4) and `listInbox` changes
 - [ ] Inngest job, and queueing from the webhook
-- [ ] `/waiting` route, and the change to `/status`
-- [ ] Inbox UI: pills, tab, reason, **No reply needed**
+- [ ] Change to `/status`
+- [ ] Inbox UI: pills, tab, reason
 - [ ] `classify:inbox` script
 - [ ] `tests/inbox-classification.test.ts` (Vitest, database, fake AI): CLS-1, CLS-3 to CLS-7; extend `tests/inbox-queries.test.ts` for CLS-5
 - [ ] `scripts/test-inbox-classification.ts`, a live run over sample conversations covering every example in CLS-2 and CLS-3
@@ -243,11 +244,14 @@ Event `inbox/classify.requested` with `{ userId, memberId }` for a prospect's me
 
 ## 9. Open questions
 
-1. **Should AI interest use the existing "Interested" status, or be a separate tag?** Recommended: the existing status, marked "AI". Two things both called "Interested" would be confusing, and one tab then shows everyone.
-2. **Should users be able to remove "Waiting for reply" without replying?** Recommended: yes, with **No reply needed**. Otherwise a wrong tag, or one answered by phone, stays until we send a message.
-3. **Is "Waiting for reply" the right label?** It can also be read as *we* are waiting for *them*. Recommended: show "Needs your reply", with the same meaning. This draft uses the requested wording until that is settled.
-4. **Is it fine to send private message text to the AI provider (OpenAI or Anthropic)?** The feature can't work without it. Recommended: yes, for campaign threads only (CLS-1), once users are told (the app has no privacy page today).
+All settled on approval.
+
+1. **Should AI interest use the existing "Interested" status, or be a separate tag?** Settled: the existing status, marked "AI", so one tab shows everyone.
+2. **Should users be able to remove the reply tag without replying?** Settled: no button for now; the tag can stay. The cost is that a wrong tag, or a question answered by phone, stays until we send a message or the prospect writes again.
+3. **What should the tag be called?** Settled: "Needs your reply". "Waiting for reply" could also be read as us waiting for them.
+4. **Is it fine to send private message text to the AI provider (OpenAI or Anthropic)?** Settled: yes, for campaign threads only (CLS-1).
 
 ## 10. Changelog
 
 - 2027-01-01 — Draft created.
+- 2027-01-01 — Approved. Tag renamed from "Waiting for reply" to "Needs your reply"; the "No reply needed" button and its route removed.
