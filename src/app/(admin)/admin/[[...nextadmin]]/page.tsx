@@ -10,6 +10,7 @@ import { prisma as db } from "@/lib/db";
 import { ImpersonateButton } from "@/components/ImpersonateButton";
 import { BillingPanel } from "@/components/admin/BillingPanel";
 import panelStyles from "@/components/admin/BillingPanel.module.css";
+import { InboxTagsPanel } from "@/components/admin/InboxTagsPanel";
 import { LinkedinTypePanel } from "@/components/admin/LinkedinTypePanel";
 import { JudgePanel } from "@/components/admin/JudgePanel";
 import { latestBestOf } from "@/modules/ai/bestOf";
@@ -57,6 +58,7 @@ export default async function AdminPage(props: PromisePageProps) {
           <div className={panelStyles.stack}>
             <BillingPanel userId={impersonateTarget.id} />
             <LinkedinTypePanel userId={impersonateTarget.id} premium={impersonateTarget.linkedinPremium} />
+            <InboxTagsPanel userId={impersonateTarget.id} />
           </div>
           <ImpersonateButton
             userId={impersonateTarget.id}

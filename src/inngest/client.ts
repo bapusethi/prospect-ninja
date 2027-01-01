@@ -32,6 +32,25 @@ export const sendRequested = eventType("outreach/send.requested", {
   }>(),
 });
 
+/** A prospect wrote: tag their conversation (spec 012, CLS-6). */
+export const inboxClassifyRequested = eventType("inbox/classify.requested", {
+  schema: staticSchema<{
+    userId: string;
+    /** LinkedIn provider id of the prospect. */
+    memberId: string;
+  }>(),
+});
+
+/** We wrote in this chat. Its payload doesn't say to whom (spec 012, CLS-3). */
+export const inboxReplyRecorded = eventType("inbox/reply.recorded", {
+  schema: staticSchema<{ userId: string; chatId: string }>(),
+});
+
+/** Tag all of a user's campaign threads that need it (spec 012, CLS-8). */
+export const inboxClassifyAllRequested = eventType("inbox/classify-all.requested", {
+  schema: staticSchema<{ userId: string }>(),
+});
+
 /** One event per prospect; the id dedupes repeat requests for the same prospect. */
 export function draftRequestEvents(prospectIds: string[]) {
   return prospectIds.map((prospectId) =>
@@ -56,6 +75,36 @@ export async function requestDrafts(prospectIds: string[]): Promise<boolean> {
     return true;
   } catch (error) {
     console.error("Failed to queue draft generation", error);
+    return false;
+  }
+}
+
+/**
+ * Queues the inbox job for a new LinkedIn message, theirs or ours. Failure is
+ * logged, not thrown: the message is saved, and the prospect's next message or
+ * a manual run picks the thread up.
+ */
+export async function requestInboxUpdate(
+  message: { userId: string; memberId: string } | { userId: string; chatId: string },
+): Promise<boolean> {
+  try {
+    await inngest.send(
+      "memberId" in message ? inboxClassifyRequested.create(message) : inboxReplyRecorded.create(message),
+    );
+    return true;
+  } catch (error) {
+    console.error("Failed to queue inbox tagging", error);
+    return false;
+  }
+}
+
+/** Queues tagging of all of a user's campaign threads. Returns false when Inngest can't be reached. */
+export async function requestInboxClassifyAll(userId: string): Promise<boolean> {
+  try {
+    await inngest.send(inboxClassifyAllRequested.create({ userId }));
+    return true;
+  } catch (error) {
+    console.error("Failed to queue inbox tagging for a user", error);
     return false;
   }
 }

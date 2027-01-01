@@ -225,6 +225,17 @@
   color: var(--muted);
 }
 
+.pill_needs_reply {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.aiReason {
+  margin: 10px 0 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
 .pill_meeting_booked {
   background: var(--info-soft);
   color: var(--info);

@@ -33,6 +33,7 @@ model User {
   auditEvents          MessageAuditEvent[]
   leadReplyStatuses    LeadReplyStatus[]
   inboxThreadCampaigns InboxThreadCampaign[]
+  inboxClassifications InboxThreadClassification[]
   approvalUsage        ApprovalUsage[]
   prospectEvaluations  ProspectEvaluation[]
   discoveryCandidates  DiscoveryCandidate[]
@@ -487,6 +488,31 @@ model InboxThreadCampaign {
 
   @@unique([userId, linkedinProviderId])
   @@index([campaignId])
+}
+
+/// What the AI made of a conversation with a LinkedIn member (spec 012), per user.
+/// Never holds the user's own choice; that is LeadReplyStatus, and it wins.
+model InboxThreadClassification {
+  id                  String    @id @default(cuid())
+  userId              String
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// LinkedIn provider id of the other member, as in LeadReplyStatus.
+  linkedinProviderId  String
+  interested          Boolean   @default(false)
+  /// The prospect is waiting for our answer.
+  needsReply          Boolean   @default(false)
+  /// One sentence on why, shown on the thread.
+  reason              String    @default("")
+  /// Newest prospect message that was read (Unipile message id); null if never classified.
+  classifiedMessageId String?
+  classifiedAt        DateTime?
+  model               String?
+  /// Set when the user cleared the status: the AI's Interested stays off.
+  interestDismissedAt DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@unique([userId, linkedinProviderId])
 }
 
 /// Campaign-message approvals per user per UTC day (spec 001, DAL-1).

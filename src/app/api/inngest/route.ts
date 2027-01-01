@@ -1,6 +1,7 @@
 import { serve } from "inngest/next";
 import { inngest } from "@/inngest/client";
 import { billingFunctions } from "@/inngest/functions/billing";
+import { inboxFunctions } from "@/inngest/functions/classifyInbox";
 import { discoverFunctions } from "@/inngest/functions/discover";
 import { draftFunctions } from "@/inngest/functions/generateDrafts";
 import { sendFunctions } from "@/inngest/functions/send";
@@ -15,5 +16,5 @@ export const maxDuration = 300;
 
 export const { GET, POST, PUT } = serve({
   client: inngest,
-  functions: [...discoverFunctions, ...draftFunctions, ...billingFunctions, ...sendFunctions],
+  functions: [...discoverFunctions, ...draftFunctions, ...billingFunctions, ...sendFunctions, ...inboxFunctions],
 });

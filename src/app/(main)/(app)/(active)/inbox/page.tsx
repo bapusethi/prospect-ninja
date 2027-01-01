@@ -15,6 +15,8 @@ import {
   INBOX_STATUS_LABELS,
   INBOX_STATUSES,
   isInboxStatus,
+  NEEDS_REPLY,
+  NEEDS_REPLY_LABEL,
 } from "@/modules/inbox/constants";
 import {
   listInbox,
@@ -30,6 +32,7 @@ const dateFormat = new Intl.DateTimeFormat("en-US", {
 
 const TABS = [
   { key: "all", label: "All" },
+  { key: NEEDS_REPLY, label: NEEDS_REPLY_LABEL },
   ...INBOX_STATUSES.map((status) => ({
     key: status,
     label: INBOX_STATUS_LABELS[status],
@@ -51,7 +54,7 @@ function inboxHref(tab: InboxTab | "all", selected: string[]): string {
 }
 
 function parseTab(value: string | undefined): InboxTab | undefined {
-  if (value === "connected") {
+  if (value === "connected" || value === NEEDS_REPLY) {
     return value;
   }
   return isInboxStatus(value) ? value : undefined;

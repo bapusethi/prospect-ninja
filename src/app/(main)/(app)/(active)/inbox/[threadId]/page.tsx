@@ -4,12 +4,13 @@ import { Banner } from "@/components/Banner";
 import { MessageList } from "@/components/InboxLists";
 import { InboxProfileLink } from "@/components/InboxProfileLink";
 import { InboxReplyActions } from "@/components/InboxReplyActions";
+import { InboxTags } from "@/components/InboxTags";
 import {
   DATABASE_UNREACHABLE_MESSAGE,
   isPrismaUnavailable,
 } from "@/lib/db-errors";
 import { requireUser } from "@/lib/session";
-import { INBOX_STATUS_LABELS, NO_CAMPAIGN_LABEL } from "@/modules/inbox/constants";
+import { NO_CAMPAIGN_LABEL } from "@/modules/inbox/constants";
 import { getInboxThread, type InboxThread } from "@/modules/inbox/service";
 import styles from "../inbox.module.css";
 
@@ -65,12 +66,12 @@ export default async function InboxThreadPage({
           <span className={thread.campaignId ? undefined : styles.noCampaign}>
             {thread.campaignName ?? NO_CAMPAIGN_LABEL}
           </span>
-          {thread.status ? (
-            <span className={`${styles.pill} ${styles[`pill_${thread.status}`]}`}>
-              {INBOX_STATUS_LABELS[thread.status]}
-            </span>
-          ) : null}
+          <InboxTags status={thread.status} statusSource={thread.statusSource} needsReply={thread.needsReply} />
         </div>
+
+        {thread.aiReason && (thread.statusSource === "ai" || thread.needsReply) ? (
+          <p className={styles.aiReason}>AI: {thread.aiReason}</p>
+        ) : null}
 
         <MessageList
           name={thread.name}
