@@ -201,6 +201,11 @@ const overrides: ModelOptions<ModelName> = {
       ],
     },
   },
+  // Spec 012: written by the tagging job only.
+  InboxThreadClassification: {
+    title: "Inbox AI tags",
+    permissions: [],
+  },
   // Spec 004, PRM-1: prompt versions are immutable, and activation goes
   // through /admin/prompts. Both tables are read-only here.
   SystemPromptVersion: {

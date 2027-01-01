@@ -19,3 +19,7 @@ export function isInboxStatus(value: unknown): value is InboxStatus {
 /** `campaignId` filter value for threads that belong to no campaign (spec 009). */
 export const NO_CAMPAIGN = "none";
 export const NO_CAMPAIGN_LABEL = "No campaign";
+
+/** Inbox tab and tag for prospects waiting for our answer (spec 012). Not a status: it combines with any. */
+export const NEEDS_REPLY = "needs_reply";
+export const NEEDS_REPLY_LABEL = "Needs your reply";

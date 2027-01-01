@@ -36,6 +36,7 @@ type UnipileWebhookEvent = {
     user?: { id?: unknown };
     sender?: { id?: unknown };
     is_sender?: unknown;
+    chat_id?: unknown;
   } | null;
 };
 
@@ -137,6 +138,19 @@ async function resolveOwners(event: UnipileWebhookEvent | null) {
   return { userId: connection.userId, prospectId: prospect?.id ?? null };
 }
 
+/** A new chat message of one of our users, as the inbox job needs it (spec 012, CLS-6). */
+function inboxMessage(event: UnipileWebhookEvent | null, userId: string | null) {
+  if (!userId || str(event?.type) !== "message.new") {
+    return null;
+  }
+  const memberId = counterpartyProviderId(event);
+  if (memberId) {
+    return { userId, memberId };
+  }
+  const chatId = event?.payload?.is_sender === true ? str(event.payload.chat_id) : null;
+  return chatId ? { userId, chatId } : null;
+}
+
 /**
  * Records every inbound Unipile webhook. `verified` always reflects whether the
  * signature checked out. A request is accepted (matched to users, 2xx) when it is
@@ -172,5 +186,5 @@ export async function recordUnipileWebhook(request: Request) {
     select: { id: true },
   });
 
-  return { id: record.id, accepted };
+  return { id: record.id, accepted, message: inboxMessage(event, owners.userId) };
 }

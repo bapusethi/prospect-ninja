@@ -59,6 +59,9 @@ async function seed(userId: string, from: number, to: number) {
         data: { userId, linkedinProviderId: memberId, campaignId: campaign.id },
       });
     }
+    await prisma.inboxThreadClassification.create({
+      data: { userId, linkedinProviderId: memberId, interested: true, needsReply: true, classifiedMessageId: `in-${n}` },
+    });
     const event = { provider: "unipile", externalAccountId: accountId, verified: true, rawBody: "", headers: {} };
     const person = { id: memberId, display_name: memberId, profile_url: url };
     const message = { chat_id: `chat-${n}`, text: "Hello" };

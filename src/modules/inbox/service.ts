@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { NO_CAMPAIGN, type InboxStatus } from "@/modules/inbox/constants";
+import { NEEDS_REPLY, NO_CAMPAIGN, type InboxStatus } from "@/modules/inbox/constants";
 import { prisma } from "@/lib/db";
 import { env } from "@/lib/env";
 import {
@@ -16,6 +16,8 @@ import { linkedinPublicIdentifier } from "@/modules/integrations/unipileProvider
  * (WebhookEvent) for the user's linked account.
  * Triage status (Interested / Not now / Meeting booked) lives in LeadReplyStatus,
  * one row per user + LinkedIn member, so all of a member's replies share it.
+ * The AI's tags (spec 012) live in InboxThreadClassification and are written by
+ * modules/inbox/classification.ts; the user's own status beats them.
  */
 
 const MAX_EVENTS = 200;
@@ -64,7 +66,14 @@ export type InboxPerson = {
   campaignId: string | null;
   campaignName: string | null;
   sentAt: Date | null;
+  /** The user's choice, else Interested when the AI said so (spec 012, CLS-4). */
   status: InboxStatus | null;
+  /** Who set `status`; null without one. */
+  statusSource: "user" | "ai" | null;
+  /** The prospect is waiting for our answer (CLS-3). */
+  needsReply: boolean;
+  /** The AI's one-sentence reason for its tags, or null when it has none. */
+  aiReason: string | null;
 };
 
 /** One conversation with a LinkedIn member: every message they sent and we sent, in one place. */
@@ -106,11 +115,15 @@ export type InboxThread = InboxPerson & {
   eventId: string;
   /** True when they only accepted our request and have not written yet. */
   connectionOnly: boolean;
+  /** Their newest message's id (see messageKey); null when they have not written yet. */
+  lastInboundId: string | null;
+  /** True when the newest message in the thread is one we sent. */
+  lastFromMe: boolean;
   messages: InboxThreadMessage[];
 };
 
-export type InboxTab = InboxStatus | "connected";
-export type InboxCounts = Record<InboxStatus | "all" | "connected", number>;
+export type InboxTab = InboxStatus | typeof NEEDS_REPLY | "connected";
+export type InboxCounts = Record<InboxTab | "all", number>;
 
 /** Thread ids are the member's LinkedIn provider id, base64url-encoded for the URL. */
 export function threadIdFor(memberId: string): string {
@@ -190,7 +203,7 @@ function verifiedFilter() {
 }
 
 function emptyCounts(): InboxCounts {
-  return { all: 0, interested: 0, not_now: 0, meeting_booked: 0, connected: 0 };
+  return { all: 0, interested: 0, not_now: 0, meeting_booked: 0, needs_reply: 0, connected: 0 };
 }
 
 type StoredEvent = { id: string; event: string | null; payload: unknown; receivedAt: Date };
@@ -198,6 +211,8 @@ type StoredEvent = { id: string; event: string | null; payload: unknown; receive
 /** A parsed webhook event, before it is matched to a person. */
 type ParsedItem = {
   eventId: string;
+  /** Unipile's message id, the same when a webhook is delivered twice; the event id if missing. */
+  messageId: string;
   kind: "message" | "connection";
   direction: "in" | "out";
   /** The other member; null for outbound messages (only chatId is known). */
@@ -227,6 +242,7 @@ function parseEvents(events: StoredEvent[]): ParsedItem[] {
       const createdAt = str(relation.created_at);
       items.push({
         eventId: event.id,
+        messageId: event.id,
         kind: "connection",
         direction: "in",
         memberId,
@@ -247,7 +263,8 @@ function parseEvents(events: StoredEvent[]): ParsedItem[] {
     if (!outbound && !senderId) {
       continue;
     }
-    const key = `message:${str(message.id) ?? event.id}`;
+    const messageId = str(message.id) ?? event.id;
+    const key = `message:${messageId}`;
     if (seen.has(key)) {
       continue;
     }
@@ -256,6 +273,7 @@ function parseEvents(events: StoredEvent[]): ParsedItem[] {
     const timestamp = str(message.timestamp);
     items.push({
       eventId: event.id,
+      messageId,
       kind: "message",
       direction: outbound ? "out" : "in",
       memberId: outbound ? null : senderId,
@@ -266,6 +284,14 @@ function parseEvents(events: StoredEvent[]): ParsedItem[] {
     });
   }
   return items;
+}
+
+type MessageKey = Pick<ParsedItem, "messageId" | "at">;
+
+/** Later, with ties broken by id so every reader picks the same newest message. */
+function isNewer(a: MessageKey, b: MessageKey): boolean {
+  const diff = a.at.getTime() - b.at.getTime();
+  return diff > 0 || (diff === 0 && a.messageId > b.messageId);
 }
 
 /**
@@ -383,7 +409,7 @@ async function loadPeople(
   if (memberIds.length === 0) {
     return new Map();
   }
-  const [prospectByMember, statuses, tags] = await Promise.all([
+  const [prospectByMember, statuses, tags, classifications] = await Promise.all([
     matchProspects(userId, members),
     prisma.leadReplyStatus.findMany({
       where: { userId, linkedinProviderId: { in: memberIds } },
@@ -393,15 +419,30 @@ async function loadPeople(
       where: { userId, linkedinProviderId: { in: memberIds }, campaign: { userId } },
       select: { linkedinProviderId: true, campaign: { select: { id: true, name: true } } },
     }),
+    prisma.inboxThreadClassification.findMany({
+      where: { userId, linkedinProviderId: { in: memberIds } },
+      select: {
+        linkedinProviderId: true,
+        interested: true,
+        needsReply: true,
+        reason: true,
+        interestDismissedAt: true,
+      },
+    }),
   ]);
   const statusByMember = new Map(statuses.map((s) => [s.linkedinProviderId, s.status]));
   const tagByMember = new Map(tags.map((t) => [t.linkedinProviderId, t.campaign]));
+  const aiByMember = new Map(classifications.map((c) => [c.linkedinProviderId, c]));
 
   const people = new Map<string, InboxPerson>();
   for (const [memberId, sender] of members) {
     const prospect = prospectByMember.get(memberId);
     // A real match beats the campaign filled in by the script.
     const campaign = prospect?.campaign ?? tagByMember.get(memberId);
+    // The AI's tags only count while the thread has a campaign (spec 012, CLS-1).
+    const ai = campaign ? aiByMember.get(memberId) : undefined;
+    const ownStatus = statusByMember.get(memberId) ?? null;
+    const aiInterested = Boolean(ai?.interested && !ai.interestDismissedAt);
     const name =
       prospect?.fullName ||
       str(sender.display_name) ||
@@ -422,7 +463,10 @@ async function loadPeople(
       campaignId: campaign?.id ?? null,
       campaignName: campaign?.name ?? null,
       sentAt: prospect?.messages[0]?.sentAt ?? null,
-      status: statusByMember.get(memberId) ?? null,
+      status: ownStatus ?? (aiInterested ? "interested" : null),
+      statusSource: ownStatus ? "user" : aiInterested ? "ai" : null,
+      needsReply: ai?.needsReply ?? false,
+      aiReason: ai?.reason || null,
     });
   }
   return people;
@@ -431,8 +475,8 @@ async function loadPeople(
 /**
  * The inbox for the user's linked account: one thread per LinkedIn member who
  * has written to us (newest activity first), plus everyone who accepted our
- * connection request. `tab` narrows threads to a status, or selects the
- * connections list. `selected` (campaign ids and/or NO_CAMPAIGN)
+ * connection request. `tab` narrows threads to a status or to those that need a
+ * reply, or selects the connections list. `selected` (campaign ids and/or NO_CAMPAIGN)
  * narrows threads, connections and counts to any of those; ids the user doesn't
  * own are ignored, and an empty selection means everything. Counts cover every tab.
  */
@@ -546,6 +590,8 @@ export async function listInbox(
       lastText: last.text,
       lastAt: last.at,
       lastFromMe: last.direction === "out",
+      // Our reply ends the wait, even before the background job has recorded it.
+      needsReply: person.needsReply && last.direction !== "out",
       inboundCount: group.count,
     });
   }
@@ -568,13 +614,19 @@ export async function listInbox(
     if (thread.status) {
       counts[thread.status] += 1;
     }
+    if (thread.needsReply) {
+      counts.needs_reply += 1;
+    }
   }
 
   return {
     connected: true,
     campaigns,
     selected: filter,
-    threads: tab && tab !== "connected" ? threads.filter((thread) => thread.status === tab) : threads,
+    threads:
+      !tab || tab === "connected"
+        ? threads
+        : threads.filter((thread) => (tab === NEEDS_REPLY ? thread.needsReply : thread.status === tab)),
     connections,
     counts,
   };
@@ -666,8 +718,18 @@ export async function getInboxThread(userId: string, threadId: string): Promise<
   }
   messages.sort((a, b) => a.at.getTime() - b.at.getTime());
 
+  const lastInbound = inbound
+    .filter((item) => item.kind === "message")
+    .reduce<ParsedItem | null>((best, item) => (!best || isNewer(item, best) ? item : best), null);
+  const lastFromMe = messages.some(
+    (message) => message.direction === "out" && (!lastInbound || message.at > lastInbound.at),
+  );
+
   return {
     ...person,
+    lastInboundId: lastInbound?.messageId ?? null,
+    lastFromMe,
+    needsReply: person.needsReply && !lastFromMe,
     threadId,
     eventId: (latestMessage ?? newest).eventId,
     connectionOnly: !latestMessage,
@@ -677,8 +739,79 @@ export async function getInboxThread(userId: string, threadId: string): Promise<
 
 export type FilledThread = { threadId: string; name: string; lastAt: Date };
 
-/** Events read per query by fillMissingCampaigns. */
-const FILL_BATCH = 500;
+/** Events read per query by readAllThreads. */
+const READ_BATCH = 500;
+
+/**
+ * Everyone who has written to the account, across all stored messages, with
+ * their newest message. People who only accepted a connection request have no
+ * thread, so they are left out.
+ */
+async function readAllThreads(accountId: string) {
+  const members = new Map<string, MessageSender>();
+  const last = new Map<string, MessageKey>();
+  let cursor: string | undefined;
+  for (;;) {
+    const events: StoredEvent[] = await prisma.webhookEvent.findMany({
+      where: { ...inboundEventsWhere(accountId), event: "message.new" },
+      orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+      take: READ_BATCH,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      select: { id: true, event: true, payload: true, receivedAt: true },
+    });
+    const items = parseEvents(events);
+    collectMembers(items, members);
+    for (const { memberId, messageId, at } of items) {
+      const known = last.get(memberId!);
+      if (!known || isNewer({ messageId, at }, known)) {
+        last.set(memberId!, { messageId, at });
+      }
+    }
+    if (events.length < READ_BATCH) {
+      return { members, last };
+    }
+    cursor = events[events.length - 1].id;
+  }
+}
+
+export type CampaignThread = FilledThread & { memberId: string; campaignId: string; lastInboundId: string };
+
+/** Every thread of the account that has a campaign, across all stored messages, newest first (spec 012). */
+export async function listCampaignThreads(userId: string, accountId: string) {
+  const { members, last } = await readAllThreads(accountId);
+  const people = await loadPeople(userId, members);
+  const threads: CampaignThread[] = [];
+  for (const [memberId, person] of people) {
+    if (person.campaignId) {
+      const { messageId, at } = last.get(memberId)!;
+      threads.push({
+        memberId,
+        campaignId: person.campaignId,
+        threadId: threadIdFor(memberId),
+        name: person.name,
+        lastAt: at,
+        lastInboundId: messageId,
+      });
+    }
+  }
+  threads.sort((a, b) => b.lastAt.getTime() - a.lastAt.getTime());
+  return { threads, threadIds: new Set([...members.keys()].map(threadIdFor)) };
+}
+
+/** The members who have written to the account in this chat. */
+export async function membersOfChat(accountId: string, chatId: string): Promise<string[]> {
+  const events = await prisma.webhookEvent.findMany({
+    where: {
+      ...inboundEventsWhere(accountId),
+      event: "message.new",
+      AND: [{ payload: { path: ["payload", "chat_id"], equals: chatId } }],
+    },
+    orderBy: { receivedAt: "desc" },
+    take: MAX_EVENTS,
+    select: { id: true, event: true, payload: true, receivedAt: true },
+  });
+  return [...new Set(parseEvents(events).map((item) => item.memberId!))];
+}
 
 /**
  * Gives every thread that has no campaign (spec 009, ICT-1) the campaign chosen
@@ -703,31 +836,7 @@ export async function fillMissingCampaigns(
     throw new Error("This user has no linked LinkedIn account.");
   }
 
-  // People who only accepted a connection request have no thread, so read messages only.
-  const members = new Map<string, MessageSender>();
-  const lastAt = new Map<string, Date>();
-  let cursor: string | undefined;
-  for (;;) {
-    const events: StoredEvent[] = await prisma.webhookEvent.findMany({
-      where: { ...inboundEventsWhere(accountId), event: "message.new" },
-      orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
-      take: FILL_BATCH,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      select: { id: true, event: true, payload: true, receivedAt: true },
-    });
-    const items = parseEvents(events);
-    collectMembers(items, members);
-    for (const item of items) {
-      const known = lastAt.get(item.memberId!);
-      if (!known || item.at > known) {
-        lastAt.set(item.memberId!, item.at);
-      }
-    }
-    if (events.length < FILL_BATCH) {
-      break;
-    }
-    cursor = events[events.length - 1].id;
-  }
+  const { members, last } = await readAllThreads(accountId);
 
   const wanted = new Set(threadIds);
   const known = new Set([...members.keys()].map(threadIdFor));
@@ -753,7 +862,7 @@ export async function fillMissingCampaigns(
       .map(([memberId, person]) => ({
         threadId: threadIdFor(memberId),
         name: person.name,
-        lastAt: lastAt.get(memberId)!,
+        lastAt: last.get(memberId)!.at,
       }))
       .sort((a, b) => b.lastAt.getTime() - a.lastAt.getTime()),
   };
@@ -784,12 +893,23 @@ async function findOwnInboundMessage(userId: string, eventId: string) {
   return { accountId, senderId };
 }
 
-/** Sets (or clears, with null) the status for the member who sent this message. */
+/**
+ * Sets (or clears, with null) the status for the member who sent this message.
+ * Clearing also turns off the AI's Interested for good (spec 012, CLS-4).
+ */
 export async function setInboxStatus(userId: string, eventId: string, status: InboxStatus | null) {
   const { senderId } = await findOwnInboundMessage(userId, eventId);
   const key = { userId_linkedinProviderId: { userId, linkedinProviderId: senderId } };
   if (status === null) {
-    await prisma.leadReplyStatus.deleteMany({ where: { userId, linkedinProviderId: senderId } });
+    const interestDismissedAt = new Date();
+    await prisma.$transaction([
+      prisma.leadReplyStatus.deleteMany({ where: { userId, linkedinProviderId: senderId } }),
+      prisma.inboxThreadClassification.upsert({
+        where: key,
+        create: { userId, linkedinProviderId: senderId, interestDismissedAt },
+        update: { interestDismissedAt },
+      }),
+    ]);
     return null;
   }
   await prisma.leadReplyStatus.upsert({

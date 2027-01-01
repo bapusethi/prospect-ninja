@@ -1,6 +1,6 @@
 # 012 — Inbox: AI tags for interested prospects and prospects who need your reply
 
-- **Status:** Approved
+- **Status:** Implemented
 - **Owner:**
 - **Created:** 2027-01-01
 - **Related:** product.md §4.9 (INBX-1, INBX-2, INBX-6, INBX-7), §4.8 (HOOK-1), §3 (INV-1, INV-4, INV-11); spec 009 (ICT-1, ICT-6); `src/modules/inbox/service.ts`
@@ -45,10 +45,10 @@ If a thread loses its campaign (the campaign is deleted), its AI tags MUST no lo
 
 **Acceptance criteria**
 
-- [ ] Given a thread with a campaign, when the prospect writes, then the thread is classified.
-- [ ] Given a thread with no campaign, when the person writes, then no AI call is made and no tag is shown.
-- [ ] Given a member who only accepted our connection request, then no AI call is made.
-- [ ] Given an AI-tagged thread, when its campaign is deleted, then it is still listed, without AI tags.
+- [x] Given a thread with a campaign, when the prospect writes, then the thread is classified.
+- [x] Given a thread with no campaign, when the person writes, then no AI call is made and no tag is shown.
+- [x] Given a member who only accepted our connection request, then no AI call is made.
+- [x] Given an AI-tagged thread, when its campaign is deleted, then it is still listed, without AI tags.
 
 ### CLS-2 — Interested
 
@@ -71,6 +71,8 @@ The AI MUST read the conversation in both directions, including our campaign mes
 - [ ] Given "We sell a similar tool, want a demo?", then it is not.
 - [ ] Given "Tell me more" and later "We went with someone else", then it is not Interested any more.
 
+These depend on the real model. `npm run test:inbox-classification` checks them, and has not been run yet because it needs an AI key.
+
 ### CLS-3 — Needs your reply
 
 **Needs your reply** means the *prospect* is waiting for *us*. It is separate from Interested and from the status: a thread can have either, both or neither.
@@ -81,11 +83,11 @@ The AI MUST read the conversation in both directions, including our campaign mes
 
 **Acceptance criteria**
 
-- [ ] Given "How much is it?" as the newest message, then the thread is tagged Needs your reply.
-- [ ] Given "Thanks, have a good week" as the newest message, then it is not.
-- [ ] Given "Not for us, but who should I contact about X?", then it is tagged Needs your reply and not Interested.
-- [ ] Given a waiting thread, when we reply on LinkedIn itself, then the tag goes away with no AI call.
-- [ ] Given a reply of ours that is older than the 200 outbound events the list loads, then the tag does not come back.
+- [x] Given "How much is it?" as the newest message, then the thread is tagged Needs your reply.
+- [x] Given "Thanks, have a good week" as the newest message, then it is not.
+- [x] Given "Not for us, but who should I contact about X?", then it is tagged Needs your reply and not Interested.
+- [x] Given a waiting thread, when we reply on LinkedIn itself, then the tag goes away with no AI call.
+- [x] Given a reply of ours that is older than the 200 outbound events the list loads, then the tag does not come back.
 
 ### CLS-4 — The user's choice wins
 
@@ -101,10 +103,10 @@ AI interest appears as the existing **Interested** status, not as a second tag (
 
 **Acceptance criteria**
 
-- [ ] Given "Not now" set by the user, when the AI finds the prospect interested, then the status stays "Not now".
-- [ ] Given an AI Interested tag, when the user clears it and the prospect writes again, then it stays cleared.
-- [ ] Given an AI Interested tag, when the user picks "Meeting booked", then "Meeting booked" is shown.
-- [ ] Given a thread that needs a reply, when the prospect then writes "Never mind, found it", then the tag goes.
+- [x] Given "Not now" set by the user, when the AI finds the prospect interested, then the status stays "Not now".
+- [x] Given an AI Interested tag, when the user clears it and the prospect writes again, then it stays cleared.
+- [x] Given an AI Interested tag, when the user picks "Meeting booked", then "Meeting booked" is shown.
+- [x] Given a thread that needs a reply, when the prospect then writes "Never mind, found it", then the tag goes.
 
 ### CLS-5 — Shown and filtered in the inbox
 
@@ -116,10 +118,10 @@ AI interest appears as the existing **Interested** status, not as a second tag (
 
 **Acceptance criteria**
 
-- [ ] Given one thread set to Interested by the user and one by the AI, then the Interested tab lists both and counts 2, and only the second is marked AI.
-- [ ] Given a thread that is Interested and waiting, then it shows both pills and is in both tabs.
-- [ ] Given `campaignId=A&status=needs_reply`, then only waiting threads in A are listed.
-- [ ] Given 2 threads and then 60, then `listInbox` runs the same number of SQL queries.
+- [x] Given one thread set to Interested by the user and one by the AI, then the Interested tab lists both and counts 2, and only the second is marked AI.
+- [x] Given a thread that is Interested and waiting, then it shows both pills and is in both tabs.
+- [x] Given `campaignId=A&status=needs_reply`, then only waiting threads in A are listed.
+- [x] Given 2 threads and then 60, then `listInbox` runs the same number of SQL queries.
 
 ### CLS-6 — When classification runs
 
@@ -132,10 +134,10 @@ AI interest appears as the existing **Interested** status, not as a second tag (
 
 **Acceptance criteria**
 
-- [ ] Given Inngest is unreachable, when a message arrives, then the event is stored and the webhook returns 200.
-- [ ] Given a webhook delivered twice, then the AI is called once.
-- [ ] Given a user on hold, then no AI call is made.
-- [ ] Given an AI error, then earlier tags are unchanged.
+- [x] Given Inngest is unreachable, when a message arrives, then the event is stored and the webhook returns 200.
+- [x] Given a webhook delivered twice, then the AI is called once.
+- [x] Given a user on hold, then no AI call is made.
+- [x] Given an AI error, then earlier tags are unchanged.
 
 ### CLS-7 — Script for existing conversations
 
@@ -150,8 +152,8 @@ npm run classify:inbox -- <user email> [--thread <threadId>]... [--apply]
 
 **Acceptance criteria**
 
-- [ ] Given 3 threads, 1 without a campaign, when run without `--apply`, then 2 are printed and no AI call is made.
-- [ ] Given the same with `--apply`, then those 2 are classified; a second run finds 0.
+- [x] Given 3 threads, 1 without a campaign, when run without `--apply`, then 2 are printed and no AI call is made.
+- [x] Given the same with `--apply`, then those 2 are classified; a second run finds 0.
 
 ### CLS-8 — Admin button that tags all of a user's threads
 
@@ -167,13 +169,13 @@ The user detail page in admin (`/admin/user/{id}`) MUST have an **Inbox tags** p
 
 **Acceptance criteria**
 
-- [ ] Given a user with 3 threads, 1 without a campaign, when an admin opens their page, then the panel says 2 need tagging; after confirming, those 2 are classified and the count is 0.
-- [ ] Given a click while a run is still going, then no thread is sent to the AI twice.
-- [ ] Given a thread older than the latest 200 events, then it is classified.
-- [ ] Given one thread whose AI call fails, then the others are tagged and the panel says 1 needs tagging.
-- [ ] Given a user on hold, then the button is disabled and the route returns 409 without queueing anything.
-- [ ] Given a non-admin, when they call the route, then they get 404.
-- [ ] Given Inngest is unreachable, then the admin sees an error and nothing is queued.
+- [x] Given a user with 3 threads, 1 without a campaign, when an admin opens their page, then the panel says 2 need tagging; after confirming, those 2 are classified and the count is 0.
+- [x] Given a click while a run is still going, then no thread is sent to the AI twice.
+- [x] Given a thread older than the latest 200 events, then it is classified.
+- [x] Given one thread whose AI call fails, then the others are tagged and the panel says 1 needs tagging.
+- [x] Given a user on hold, then the button is disabled and the route returns 409 without queueing anything.
+- [x] Given a non-admin, when they call the route, then they get 404.
+- [x] Given Inngest is unreachable, then the admin sees an error and nothing is queued.
 
 ## 6. Invariants touched
 
@@ -227,7 +229,7 @@ It is separate from `LeadReplyStatus`, so the AI can never overwrite the user's 
 
 ### Modules and UI
 
-- `src/modules/ai/classifyThread.ts` (new): the prompt, output schema and validation. Like the judge (spec 007), it takes the LLM call as an argument, so tests can fake it.
+- `src/modules/ai/classifyThread.ts` and `classifyCompletion.ts` (new): the prompt, output schema and validation. Like the judge (spec 007), it takes the LLM call as an argument, so tests can fake it.
 - `src/modules/inbox/classification.ts` (new): `classifyThread(userId, memberId)`, clearing Needs your reply when we reply, and finding the threads that need tagging (shared by the script and the admin button).
 - `src/modules/inbox/service.ts`:
   - `loadPeople`: one more query for the classifications; return `status`, `statusSource` (`user` or `ai`) and `reason`.
@@ -235,15 +237,15 @@ It is separate from `LeadReplyStatus`, so the AI can never overwrite the user's 
   - `setInboxStatus`: clearing also sets `interestDismissedAt`.
 - `src/modules/inbox/constants.ts`: the "Needs your reply" label and tab key. It is not an `InboxStatus`.
 - Inbox pages, `InboxLists.tsx`, `InboxReplyActions.tsx`, `inbox.module.css`: pills, tab, reason. Clicking an AI-set Interested clears it, as it does for one set by hand.
-- `src/components/admin/InboxTagsPanel.tsx` (new), shown next to `LinkedinTypePanel` in `src/app/(admin)/admin/[[...nextadmin]]/page.tsx`. It loads its counts after the page, so a large inbox doesn't slow the page down.
+- `src/components/admin/InboxTagsPanel.tsx` (new), shown next to `LinkedinTypePanel` in `src/app/(admin)/admin/[[...nextadmin]]/page.tsx`. It loads its counts when opened, so a large inbox doesn't slow the page down.
 - `scripts/classify-inbox.ts` and a `classify:inbox` entry in `package.json`.
 
 ### Background jobs
 
-Event `inbox/classify.requested` with `{ userId, memberId }` for a prospect's message, or `{ userId, chatId }` for one of ours, sent after the webhook is stored.
+Events `inbox/classify.requested` with `{ userId, memberId }` for a prospect's message, and `inbox/reply.recorded` with `{ userId, chatId }` for one of ours, sent once the webhook has been answered.
 
 - **Their message:** debounced for 1 minute per user and member, retries 3, at most 3 at once and 1 per member.
-- **Our message:** the payload has no member, so the job finds them through an earlier inbound message in the same chat, then sets `needsReply` to false. No AI call. The list also checks that the newest message is theirs, so the tag goes as soon as the webhook arrives.
+- **Our message:** the payload has no member, so the job finds them through an earlier inbound message in the same chat, then sets `needsReply` to false if our message is still the newest. No AI call. The list also checks that the newest message is theirs, so the tag goes as soon as the webhook arrives.
 
 Event `inbox/classify-all.requested` with `{ userId }`, sent by the admin button (CLS-8). Its job finds the threads that need tagging and queues one `inbox/classify.requested` per thread, so the limits, retries, hold check and "already classified" check above all apply. At most 1 runs per user.
 
@@ -256,18 +258,18 @@ Event `inbox/classify-all.requested` with `{ userId }`, sent by the admin button
 
 ## 8. Tasks
 
-- [ ] Migration
-- [ ] `classifyThread` prompt, schema and validation
-- [ ] Classification service, status rules (CLS-4) and `listInbox` changes
-- [ ] Inngest job, and queueing from the webhook
-- [ ] Change to `/status`
-- [ ] Inbox UI: pills, tab, reason
-- [ ] `classify:inbox` script
-- [ ] Admin panel, routes and the classify-all job (CLS-8)
-- [ ] `tests/inbox-classification.test.ts` (Vitest, database, fake AI): CLS-1, CLS-3 to CLS-8; extend `tests/inbox-queries.test.ts` for CLS-5
-- [ ] `scripts/test-inbox-classification.ts`, a live run over sample conversations covering every example in CLS-2 and CLS-3
-- [ ] Manual check in the browser: CLS-5, CLS-8
-- [ ] Update `product.md` (§4.9, §5 routes, §6 entities) and README (script)
+- [x] Migration
+- [x] `classifyThread` prompt, schema and validation
+- [x] Classification service, status rules (CLS-4) and `listInbox` changes
+- [x] Inngest job, and queueing from the webhook
+- [x] Change to `/status`
+- [x] Inbox UI: pills, tab, reason
+- [x] `classify:inbox` script
+- [x] Admin panel, routes and the classify-all job (CLS-8)
+- [x] `tests/inbox-classification.test.ts` (Vitest, database, fake AI): CLS-1, CLS-3 to CLS-8; extend `tests/inbox-queries.test.ts` for CLS-5
+- [ ] `scripts/test-inbox-classification.ts` (written, not run yet), a live run over sample conversations covering every example in CLS-2 and CLS-3
+- [x] Manual check in the browser: CLS-5, CLS-8
+- [x] Update `product.md` (§4.9, §5 routes, §6 entities) and README (script)
 
 ## 9. Open questions
 
@@ -283,3 +285,4 @@ All settled on approval.
 - 2027-01-01 — Draft created.
 - 2027-01-01 — Approved. Tag renamed from "Waiting for reply" to "Needs your reply"; the "No reply needed" button and its route removed.
 - 2027-01-01 — CLS-8 added (requested after approval): admin button that tags all of a user's threads.
+- 2027-01-01 — Implemented. Checks: `tests/inbox-classification.test.ts`, `tests/inbox-queries.test.ts`, and the inbox, admin button, webhooks and script by hand against a local database, an Inngest dev server and a stand-in AI endpoint. Not checked: how well the real model tags (CLS-2, CLS-3).

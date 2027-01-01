@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { requestInboxUpdate } from "@/inngest/client";
 import { env } from "@/lib/env";
 import { recordUnipileWebhook } from "@/modules/integrations/unipileWebhook";
 
@@ -18,9 +19,13 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { id, accepted } = await recordUnipileWebhook(request);
+    const { id, accepted, message } = await recordUnipileWebhook(request);
     if (!accepted) {
       return NextResponse.json({ error: "Invalid signature." }, { status: 401 });
+    }
+    if (message) {
+      // After the response, so a slow queue never makes Unipile retry.
+      after(() => requestInboxUpdate(message));
     }
     return NextResponse.json({ received: true, id });
   } catch (error) {

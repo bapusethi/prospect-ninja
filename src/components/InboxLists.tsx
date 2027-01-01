@@ -12,7 +12,8 @@ import { EmptyState } from "@/components/EmptyState";
 import { IconInbox } from "@/components/icons";
 import { InboxProfileLink } from "@/components/InboxProfileLink";
 import { InboxReplyActions } from "@/components/InboxReplyActions";
-import { INBOX_STATUS_LABELS, NO_CAMPAIGN_LABEL } from "@/modules/inbox/constants";
+import { InboxTags } from "@/components/InboxTags";
+import { INBOX_STATUS_LABELS, NEEDS_REPLY, NO_CAMPAIGN_LABEL } from "@/modules/inbox/constants";
 import type {
   InboxConnection,
   InboxTab,
@@ -31,11 +32,20 @@ export function ThreadList({
   threads: ThreadRow[];
   tab: Exclude<InboxTab, "connected"> | undefined;
 }) {
+  if (threads.length === 0 && tab === NEEDS_REPLY) {
+    return (
+      <EmptyState
+        icon={<IconInbox size={22} />}
+        title="Nobody is waiting for your reply"
+        description="Campaign conversations show up here when the prospect needs an answer from you."
+      />
+    );
+  }
   if (threads.length === 0) {
     return (
       <EmptyState
         icon={<IconInbox size={22} />}
-        title={tab ? `No conversations marked ${INBOX_STATUS_LABELS[tab]}` : "No conversations yet"}
+        title={tab && tab !== NEEDS_REPLY ? `No conversations marked ${INBOX_STATUS_LABELS[tab]}` : "No conversations yet"}
         description={
           tab
             ? "Mark a conversation with this status and it shows up here."
@@ -56,11 +66,11 @@ export function ThreadList({
             <span className={styles.threadBody}>
               <span className={styles.threadTop}>
                 <span className={styles.threadName}>{thread.name}</span>
-                {thread.status ? (
-                  <span className={`${styles.pill} ${styles[`pill_${thread.status}`]}`}>
-                    {INBOX_STATUS_LABELS[thread.status]}
-                  </span>
-                ) : null}
+                <InboxTags
+                  status={thread.status}
+                  statusSource={thread.statusSource}
+                  needsReply={thread.needsReply}
+                />
                 <time className={styles.threadTime} dateTime={thread.lastAt.toISOString()}>
                   {thread.lastLabel}
                 </time>
@@ -129,11 +139,7 @@ function ConnectionCard({ connection }: { connection: ConnectionRow }) {
             {item}
           </span>
         ))}
-        {connection.status ? (
-          <span className={`${styles.pill} ${styles[`pill_${connection.status}`]}`}>
-            {INBOX_STATUS_LABELS[connection.status]}
-          </span>
-        ) : null}
+        <InboxTags status={connection.status} statusSource={connection.statusSource} />
       </div>
 
       {connection.threadId ? (

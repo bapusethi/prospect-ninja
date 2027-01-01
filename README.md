@@ -137,6 +137,12 @@ Never put API keys in client components. Do not commit `.env` or `.env.local`.
 - To fill in threads with no campaign: `npm run tag:inbox -- <user email> <campaign id>` lists them, and adding `--apply` saves. Add `--thread <threadId>` (repeatable) to pick threads. Threads that have a campaign are never changed.
 - Tests: `npx vitest run tests/inbox-campaigns.test.ts`. See [`specs/009-inbox-campaign-tags.md`](specs/009-inbox-campaign-tags.md).
 
+## Inbox AI tags
+
+- Conversations that belong to a campaign are read by AI and tagged **Interested** and **Needs your reply**, about a minute after the prospect writes. This needs Inngest and a real AI provider; with `AI_PROVIDER=demo` nothing is tagged.
+- To tag existing conversations: open the user in `/admin`, then **Inbox tags** → **Tag all threads**. Or run `npm run classify:inbox -- <user email>` to list them, and add `--apply` to tag them (one AI call each).
+- Tests: `npx vitest run tests/inbox-classification.test.ts`. `npm run test:inbox-classification` checks the tags on sample conversations with the real AI provider. See [`specs/012-inbox-thread-classification.md`](specs/012-inbox-thread-classification.md).
+
 ## Browser tests (Playwright)
 
 - `e2e/` holds the browser tests. CI runs them against a production build on every pull request; a failed run uploads the Playwright report as an artifact.
