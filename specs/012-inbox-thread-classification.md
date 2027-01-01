@@ -30,6 +30,7 @@ To find the prospects worth their time, a user has to open every conversation, r
 - *As a user*, I want interested prospects tagged for me, so that I can go straight to them.
 - *As a user*, I want to see who is waiting for my reply, so that nobody is left hanging.
 - *As a user*, I want to correct a wrong tag and have it stay corrected, so that I can trust the inbox.
+- *As an admin*, I want a button on a user's page that tags all their existing conversations, so that I don't need the command line.
 - *As an operator*, I want to tag the conversations that already exist, after seeing how many there are.
 
 ## 5. Requirements
@@ -152,12 +153,34 @@ npm run classify:inbox -- <user email> [--thread <threadId>]... [--apply]
 - [ ] Given 3 threads, 1 without a campaign, when run without `--apply`, then 2 are printed and no AI call is made.
 - [ ] Given the same with `--apply`, then those 2 are classified; a second run finds 0.
 
+### CLS-8 — Admin button that tags all of a user's threads
+
+The user detail page in admin (`/admin/user/{id}`) MUST have an **Inbox tags** panel with a **Tag all threads** button. It does for that user what CLS-7 does with `--apply`, and uses the same code.
+
+- The panel shows how many campaign threads the user has, and how many still need tagging. The button asks for confirmation first, stating the number of AI calls.
+- It covers all stored messages, not only the threads the inbox loads. Threads with no campaign are never read (CLS-1), and threads that are already up to date are skipped, so clicking twice costs nothing extra.
+- The work runs in the background, and the admin can leave the page. While threads remain, the panel refreshes the count, so progress is visible.
+- One failed thread does not stop the rest. It still counts as needing tagging, and clicking again retries it.
+- The user's own statuses and cleared tags are respected (CLS-4).
+- The button is disabled, with the reason shown, when the user has no linked LinkedIn account, is on hold, has nothing to tag, or AI is in demo mode. The server MUST make the same checks.
+- Only admins can use it. Others get 404, as on the other admin routes.
+
+**Acceptance criteria**
+
+- [ ] Given a user with 3 threads, 1 without a campaign, when an admin opens their page, then the panel says 2 need tagging; after confirming, those 2 are classified and the count is 0.
+- [ ] Given a click while a run is still going, then no thread is sent to the AI twice.
+- [ ] Given a thread older than the latest 200 events, then it is classified.
+- [ ] Given one thread whose AI call fails, then the others are tagged and the panel says 1 needs tagging.
+- [ ] Given a user on hold, then the button is disabled and the route returns 409 without queueing anything.
+- [ ] Given a non-admin, when they call the route, then they get 404.
+- [ ] Given Inngest is unreachable, then the admin sees an error and nothing is queued.
+
 ## 6. Invariants touched
 
-- **INV-1 Ownership:** holds. The job takes the user from the linked account the event belongs to, and every lookup is scoped to that user.
+- **INV-1 Ownership:** holds. The job takes the user from the linked account the event belongs to, and every lookup is scoped to that user. The admin button acts on the one user whose page it is on, and only for admins.
 - **INV-2 Approval before send:** not affected. Classification never sends anything.
 - **INV-4 Demo is never real:** holds. With `AI_PROVIDER=demo` nothing is classified, so no made-up tags appear.
-- **INV-11 Pay to use:** holds. The job and the script check the hold before any AI call.
+- **INV-11 Pay to use:** holds. The job, the script and the admin button check the hold before any AI call.
 
 **Privacy:** today the AI provider gets prospects' profiles and posts. This feature also sends it the text of private LinkedIn messages (settled in Q4).
 
@@ -199,19 +222,20 @@ It is separate from `LeadReplyStatus`, so the AI can never overwrite the user's 
 | Method | Route | Request | Response | Errors |
 | --- | --- | --- | --- | --- |
 | PUT | `/api/v1/inbox/:eventId/status` (existing) | `{ status: null }` now also sets `interestDismissedAt` | unchanged | unchanged |
-
-No new routes.
+| GET | `/api/admin/users/:userId/classify-inbox` (new) | – | `{ total, remaining, disabledReason }` | 404 not an admin, or unknown user |
+| POST | `/api/admin/users/:userId/classify-inbox` (new) | – | 202 `{ queued }` | 404 as above; 409 with the reason when disabled; 503 if the job can't be queued |
 
 ### Modules and UI
 
 - `src/modules/ai/classifyThread.ts` (new): the prompt, output schema and validation. Like the judge (spec 007), it takes the LLM call as an argument, so tests can fake it.
-- `src/modules/inbox/classification.ts` (new): `classifyThread(userId, memberId)`, clearing Needs your reply when we reply, and the script's logic.
+- `src/modules/inbox/classification.ts` (new): `classifyThread(userId, memberId)`, clearing Needs your reply when we reply, and finding the threads that need tagging (shared by the script and the admin button).
 - `src/modules/inbox/service.ts`:
   - `loadPeople`: one more query for the classifications; return `status`, `statusSource` (`user` or `ai`) and `reason`.
   - `listInbox`: `needsReply` on each thread (stored flag, and the newest message is theirs), plus its tab and count.
   - `setInboxStatus`: clearing also sets `interestDismissedAt`.
 - `src/modules/inbox/constants.ts`: the "Needs your reply" label and tab key. It is not an `InboxStatus`.
 - Inbox pages, `InboxLists.tsx`, `InboxReplyActions.tsx`, `inbox.module.css`: pills, tab, reason. Clicking an AI-set Interested clears it, as it does for one set by hand.
+- `src/components/admin/InboxTagsPanel.tsx` (new), shown next to `LinkedinTypePanel` in `src/app/(admin)/admin/[[...nextadmin]]/page.tsx`. It loads its counts after the page, so a large inbox doesn't slow the page down.
 - `scripts/classify-inbox.ts` and a `classify:inbox` entry in `package.json`.
 
 ### Background jobs
@@ -220,6 +244,8 @@ Event `inbox/classify.requested` with `{ userId, memberId }` for a prospect's me
 
 - **Their message:** debounced for 1 minute per user and member, retries 3, at most 3 at once and 1 per member.
 - **Our message:** the payload has no member, so the job finds them through an earlier inbound message in the same chat, then sets `needsReply` to false. No AI call. The list also checks that the newest message is theirs, so the tag goes as soon as the webhook arrives.
+
+Event `inbox/classify-all.requested` with `{ userId }`, sent by the admin button (CLS-8). Its job finds the threads that need tagging and queues one `inbox/classify.requested` per thread, so the limits, retries, hold check and "already classified" check above all apply. At most 1 runs per user.
 
 ### External providers
 
@@ -237,9 +263,10 @@ Event `inbox/classify.requested` with `{ userId, memberId }` for a prospect's me
 - [ ] Change to `/status`
 - [ ] Inbox UI: pills, tab, reason
 - [ ] `classify:inbox` script
-- [ ] `tests/inbox-classification.test.ts` (Vitest, database, fake AI): CLS-1, CLS-3 to CLS-7; extend `tests/inbox-queries.test.ts` for CLS-5
+- [ ] Admin panel, routes and the classify-all job (CLS-8)
+- [ ] `tests/inbox-classification.test.ts` (Vitest, database, fake AI): CLS-1, CLS-3 to CLS-8; extend `tests/inbox-queries.test.ts` for CLS-5
 - [ ] `scripts/test-inbox-classification.ts`, a live run over sample conversations covering every example in CLS-2 and CLS-3
-- [ ] Manual check in the browser: CLS-5
+- [ ] Manual check in the browser: CLS-5, CLS-8
 - [ ] Update `product.md` (§4.9, §5 routes, §6 entities) and README (script)
 
 ## 9. Open questions
@@ -255,3 +282,4 @@ All settled on approval.
 
 - 2027-01-01 — Draft created.
 - 2027-01-01 — Approved. Tag renamed from "Waiting for reply" to "Needs your reply"; the "No reply needed" button and its route removed.
+- 2027-01-01 — CLS-8 added (requested after approval): admin button that tags all of a user's threads.
