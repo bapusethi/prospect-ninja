@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { z } from "zod";
 import { env } from "@/lib/env";
+import { REGION_NAMES, regionName } from "@/modules/discovery/regions";
 
 /** One employee-count range: "1-50" or "501+". */
 const SIZE_RANGE = /^(\d+)(?:-(\d+)|\+)$/;
@@ -11,7 +12,7 @@ export const MAX_DERIVED_KEYWORDS = 4;
 const TARGETING_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["keywords", "exclusions", "locations", "industries", "company_size"],
+  required: ["keywords", "exclusions", "regions", "locations", "industries", "company_size"],
   properties: {
     keywords: {
       type: "array",
@@ -23,10 +24,15 @@ const TARGETING_JSON_SCHEMA = {
       items: { type: "string" },
       description: "Words or phrases that rule a person out, only when the description asks for it.",
     },
+    regions: {
+      type: "array",
+      items: { type: "string", enum: REGION_NAMES },
+      description: "Regions from this list that the description names.",
+    },
     locations: {
       type: "array",
       items: { type: "string" },
-      description: 'Locations as "City, Country" or "Country" (e.g. "Sydney, Australia").',
+      description: 'Cities and countries as "City, Country" or "Country" (e.g. "Sydney, Australia", "Germany").',
     },
     industries: {
       type: "array",
@@ -49,7 +55,9 @@ keywords: 1 to 4 keyword searches. Each one is run as its own LinkedIn search an
 
 exclusions: only words or phrases the description says to avoid. Otherwise empty.
 
-locations: only places the description names. Make an ambiguous city unambiguous by adding the country when it is clear from context. Never add a place the description does not name.
+regions: every region the description names that is on the list (${REGION_NAMES.join(", ")}). Match the meaning: "Latin America" → LATAM, "Asia Pacific" → APAC, "Oceania" → ANZ, "the Nordic countries" → Nordics. Never drop a region the description names.
+
+locations: every city and country the description names. When it names a region that is not on the regions list (e.g. "the Baltics"), put that region's countries here instead. Make an ambiguous city unambiguous by adding the country when it is clear from context. Never add a place the description does not name.
 
 industries: the LinkedIn industry names of the companies these people work at, only when the description states or clearly implies them. Use LinkedIn's own industry names.
 
@@ -60,6 +68,7 @@ Leave a field empty when the description says nothing about it. Never invent cri
 const outputSchema = z.object({
   keywords: z.array(z.string()),
   exclusions: z.array(z.string()),
+  regions: z.array(z.string()).default([]),
   locations: z.array(z.string()),
   industries: z.array(z.string()),
   company_size: z.array(z.string()),
@@ -111,7 +120,8 @@ export function parseSizeRange(range: string | undefined): {
   return { companySizeMin: min, companySizeMax: max };
 }
 
-export type TargetingOutput = z.infer<typeof outputSchema>;
+/** The model's answer; `regions` may be missing from an older answer shape. */
+export type TargetingOutput = z.input<typeof outputSchema>;
 
 /** Cleans the model's answer into ICP targeting fields. */
 export function targetingFromOutput(output: TargetingOutput): DerivedTargeting {
@@ -123,7 +133,11 @@ export function targetingFromOutput(output: TargetingOutput): DerivedTargeting {
     keywords: cleanList(output.keywords, MAX_DERIVED_KEYWORDS),
     exclusions: cleanList(output.exclusions),
     industries: cleanList(output.industries),
-    locations: cleanList(output.locations),
+    // Regions are stored by name ("Europe"); discovery maps them to LinkedIn ids.
+    locations: cleanList([
+      ...(output.regions ?? []).map((region) => regionName(region) ?? region),
+      ...output.locations.map((place) => regionName(place) ?? place),
+    ]),
     ...parseSizeRange(size),
   };
 }

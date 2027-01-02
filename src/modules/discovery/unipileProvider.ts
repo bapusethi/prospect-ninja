@@ -10,6 +10,7 @@ import type {
   ProspectSearchCriteria,
   ProviderProspectRecord,
 } from "@/modules/discovery/types";
+import { regionLocationIds } from "@/modules/discovery/regions";
 
 /**
  * Prospect discovery through LinkedIn Classic people search, run on the
@@ -146,8 +147,38 @@ async function resolveAll(
   type: UnipileSearchParameterType,
   values: string[],
 ): Promise<string[]> {
-  const ids = await Promise.all(clean(values).map((value) => resolve(type, value)));
+  const ids = await Promise.all(
+    clean(values).map(async (value) => {
+      const id = await resolve(type, value);
+      if (!id) {
+        console.warn(`[discovery] no LinkedIn ${type} matches "${value}"; searching without it`);
+      }
+      return id;
+    }),
+  );
   return [...new Set(ids.filter((id): id is string => Boolean(id)))];
+}
+
+/**
+ * Location ids: a known region ("Europe", "EMEA") maps straight to its ids,
+ * since LinkedIn's lookup never finds regions; any other place is looked up.
+ */
+export async function resolveLocations(
+  resolve: ParameterResolver,
+  locations: string[],
+): Promise<string[]> {
+  const regionIds: string[] = [];
+  const places: string[] = [];
+  for (const location of clean(locations)) {
+    const ids = regionLocationIds(location);
+    if (ids) {
+      regionIds.push(...ids);
+    } else {
+      places.push(location);
+    }
+  }
+  const placeIds = await resolveAll(resolve, "LOCATION", places);
+  return [...new Set([...regionIds, ...placeIds])];
 }
 
 /** Most LinkedIn searches one campaign rotates through. */
@@ -165,7 +196,7 @@ export async function buildSearchBodies(
   resolve: ParameterResolver,
 ): Promise<UnipilePeopleSearchBody[]> {
   const [location, industry] = await Promise.all([
-    resolveAll(resolve, "LOCATION", criteria.locations),
+    resolveLocations(resolve, criteria.locations),
     resolveAll(resolve, "INDUSTRY", criteria.industries),
   ]);
   const keywords: Array<string | undefined> = clean(criteria.keywords);
